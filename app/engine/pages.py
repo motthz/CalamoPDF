@@ -30,6 +30,91 @@ def straighten(page):
     return set_box(page, "CropBox", page.mediabox)
 
 
+_pair = re.compile(r"(-?[\d.]+)\s+(-?[\d.]+)")
+
+
+def _above(doc, x, key):
+    """A property a page or a field may have from what is above it: (kind, value)."""
+    for _ in range(50):
+        got = doc.xref_get_key(x, key)
+        if got[0] != "null":
+            return got
+        up = doc.xref_get_key(x, "Parent")
+        if up[0] != "xref":
+            break
+        x = int(up[1].split()[0])
+    return "null", "null"
+
+
+def resize(doc, i, w, h):
+    """Page i of the document on a sheet of w x h (as it is seen): the content smaller or larger
+    to fit, in the middle, and with it its comments, fields and links, that stay what they are."""
+    page = doc[i]
+    c = shown_box(page)
+    if page.rotation % 180:
+        w, h = h, w
+    k = min(w / c.width, h / c.height)
+    tx, ty = (w - c.width * k) / 2 - c.x0 * k, (h - c.height * k) / 2 - c.y0 * k
+    num = lambda v: f"{v:.4f}".rstrip("0").rstrip(".")
+    points = lambda t: _pair.sub(lambda m: f"{num(float(m[1]) * k + tx)} {num(float(m[2]) * k + ty)}", t)
+    sizes = lambda t: re.sub(r"-?[\d.]+", lambda m: num(float(m[0]) * k), t)
+    here = page.xref
+    # the content becomes a picture made of its own drawings, placed on the sheet
+    kind, res = _above(doc, here, "Resources")
+    form, data = doc.get_new_xref(), page.read_contents()
+    box = " ".join(num(v) for v in c)
+    doc.update_object(form, f"<</Type/XObject/Subtype/Form/BBox[{box}]/Resources {res if kind != 'null' else '<<>>'}>>")
+    doc.update_stream(form, data)
+    body = doc.get_new_xref()
+    doc.update_object(body, "<<>>")
+    doc.update_stream(body, f"q {num(k)} 0 0 {num(k)} {num(tx)} {num(ty)} cm /Pagina Do Q".encode())
+    doc.xref_set_key(here, "Rotate", str(page.rotation))
+    doc.xref_set_key(here, "Resources", f"<</XObject<</Pagina {form} 0 R>>>>")
+    doc.xref_set_key(here, "Contents", f"{body} 0 R")
+    doc.xref_set_key(here, "MediaBox", f"[0 0 {num(w)} {num(h)}]")
+    for key in ("CropBox", "BleedBox", "TrimBox", "ArtBox", "UserUnit"):
+        if _above(doc, here, key)[0] != "null":
+            doc.xref_set_key(here, key, "null" if key != "CropBox" else f"[0 0 {num(w)} {num(h)}]")
+    val = doc.xref_get_key(here, "Annots")
+    annots = doc.xref_object(int(val[1].split()[0])) if val[0] == "xref" else val[1]
+    form_da = doc.xref_get_key(doc.pdf_catalog(), "AcroForm")
+    if form_da[0] == "xref":
+        form_da = doc.xref_get_key(int(form_da[1].split()[0]), "DA")
+    elif form_da[0] != "null":
+        form_da = doc.xref_get_key(doc.pdf_catalog(), "AcroForm/DA")
+    for x in (int(v) for v in re.findall(r"(\d+) 0 R", annots)):
+        for key, how in (("Rect", points), ("QuadPoints", points), ("Vertices", points), ("L", points), ("CL", points), ("InkList", points),
+                         ("RD", sizes), ("BS/W", sizes)):
+            kind, val = doc.xref_get_key(x, key)
+            if kind == "xref":
+                kind, val = "array", doc.xref_object(int(val.split()[0]), compressed=True)
+            if kind != "null":
+                doc.xref_set_key(x, key, how(val))
+        kind, da = _above(doc, x, "DA")
+        if kind == "null" and doc.xref_get_key(x, "Subtype")[1] == "/Widget":
+            kind, da = form_da
+        if kind == "string":                        # the size of what is written in it (0: as it fits)
+            doc.xref_set_key(x, "DA", fitz.get_pdf_str(re.sub(r"([\d.]+)(?=\s+Tf\b)", lambda m: num(float(m[1]) * k), da)))
+    # the links and bookmarks that lead to a point of the page
+    to = re.compile(rf"(\[\s*{here} 0 R\s*/)(XYZ|FitH|FitV|FitBH|FitBV|FitR)([^\[\]]*)\]")
+
+    def moved(m):
+        v = m[3].split()
+        for n in range(len(v)):
+            if re.fullmatch(r"-?[\d.]+", v[n]) and not (m[2] == "XYZ" and n == 2):
+                across = n == 0 and m[2] in ("XYZ", "FitV", "FitBV") or n in (0, 2) and m[2] == "FitR"
+                v[n] = num(float(v[n]) * k + (tx if across else ty))
+        return f"{m[1]}{m[2]} {' '.join(v)}]"
+    for x in range(1, doc.xref_length()):
+        try:
+            text = doc.xref_object(x, compressed=True, ascii=True)
+        except Exception:
+            continue
+        if f"{here} 0 R" in text and to.search(text) and not doc.xref_is_stream(x):
+            doc.update_object(x, to.sub(moved, text))
+    doc.reload_page(page)
+
+
 def insert(out, src, from_page=-1, to_page=-1, **kw):
     """out.insert_pdf(src), leaving src as it was: PyMuPDF empties the list of the fields of the
     document it copies from (and takes from its fields their page), so the second copy of a page
@@ -190,36 +275,29 @@ def _same(a, b):
     return all(abs(x - y) < 1.5 for x, y in zip(a, b))
 
 
-def _relink(src, out, pages, at, into=None):
+def _relink(src, out, pages, at):
     """The links between the copied pages, that insert_pdf leaves behind when the pages come
-    one at a time. into(k) -> how the points of page k were moved (a matrix), if they were."""
+    one at a time."""
     where = {p: k for k, p in reversed(list(enumerate(pages)))}
     for k, p in enumerate(pages):
         page, new = src[p], None
         for l in page.get_links():
-            t, inside = l.get("page", -1), l["kind"] in (fitz.LINK_GOTO, fitz.LINK_NAMED)
-            m = into(k) if into else None
-            if not (inside and t in where) and not (m and l["kind"] == fitz.LINK_URI):
+            t = l.get("page", -1)
+            if l["kind"] not in (fitz.LINK_GOTO, fitz.LINK_NAMED) or t not in where:
                 continue
             if new is None:
                 new = out[at + k]
                 there = [fitz.Rect(x["from"]) for x in new.get_links()]
             fr = fitz.Rect(l["from"])
-            if m:
-                fr = fr * m
             if any(_same(fr, x) for x in there):
                 continue
             box = fr * ~new.transformation_matrix
             rect = "[%g %g %g %g]" % tuple(box.normalize())
-            if inside:
-                to, target = l.get("to"), out[at + where[t]]
-                y = "null"
-                if to is not None and not target.rotation and not into:
-                    y = "%g" % (fitz.Point(to) * ~target.transformation_matrix).y
-                what = f"/Dest[{target.xref} 0 R/XYZ null {y} null]"
-            else:
-                what = f"/A<</S/URI/URI{fitz.get_pdf_str(l['uri'])}>>"
-            new._addAnnot_FromString((f"<</Type/Annot/Subtype/Link/Rect{rect}/Border[0 0 0]{what}>>",))
+            to, target = l.get("to"), out[at + where[t]]
+            y = "null"
+            if to is not None and not target.rotation:
+                y = "%g" % (fitz.Point(to) * ~target.transformation_matrix).y
+            new._addAnnot_FromString((f"<</Type/Annot/Subtype/Link/Rect{rect}/Border[0 0 0]/Dest[{target.xref} 0 R/XYZ null {y} null]>>",))
             there.append(fr)
         if new is not None:
             out.reload_page(new)
@@ -270,13 +348,11 @@ def add_toc(doc, src, pages, at):
         pass
 
 
-def carry_document(src, out, scaled=None, pages=None):
+def carry_document(src, out, pages=None):
     """What belongs to the whole document, from src to out, rebuilt with the same pages (or with
-    `pages` of them): links
-    (scaled: {page: matrix} for the pages whose content was moved), attachments, language,
-    page numbers."""
-    scaled, pages = scaled or {}, list(range(len(src))) if pages is None else pages
-    _relink(src, out, pages, 0, (lambda k: scaled.get(k)) if scaled else None)
+    `pages` of them): links, attachments, language, page numbers."""
+    pages = list(range(len(src))) if pages is None else pages
+    _relink(src, out, pages, 0)
     for name in src.embfile_names():
         i = src.embfile_info(name)
         out.embfile_add(name, src.embfile_get(name), filename=i.get("filename"), ufilename=i.get("ufilename"), desc=i.get("description"))

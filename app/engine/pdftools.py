@@ -20,7 +20,7 @@ from . import fonts as F
 from . import looks as LK
 from . import marks as MK
 from .editing import parse_pages
-from .pages import carry_document, insert, set_box as _set_box, shown_box as _shown_box, straighten
+from .pages import insert, resize, set_box as _set_box, shown_box as _shown_box, straighten
 from .storage import gc
 
 FIELD_TYPES = {"text": fitz.PDF_WIDGET_TYPE_TEXT, "checkbox": fitz.PDF_WIDGET_TYPE_CHECKBOX,
@@ -598,33 +598,25 @@ class PdfToolsMixin:
                                        "creationDate", "modDate") and v})
         except Exception:
             pass
+        self._take(new)
+
+    def _take(self, new):
         data = new.tobytes(garbage=gc(new, 3), deflate=True)
         self.doc = fitz.open(stream=data, filetype="pdf")
         self.doc_gen += 1                     # readings in progress were made on the old pages
         self.resolver = F.FontResolver(self.doc)
 
     def resize_pages(self, spec="", size="A4", width=None, height=None):
-        """Put pages on another paper size, scaled to fit (comments and fields are drawn
-        into the page)."""
+        """Put pages on another paper size, scaled to fit, with their comments, fields and links."""
         with self.lock:
             W, H = _size(size, width, height)
-            pages = set(parse_pages(spec, len(self.doc)))
+            pages = sorted(set(parse_pages(spec, len(self.doc))))
             self._checkpoint()
-            src = _baked(self.doc)
-            new, moved = fitz.open(), {}
-            for i in range(len(self.doc)):
-                if i in pages:
-                    r = self.doc[i].rect
-                    w, h = (H, W) if r.width > r.height else (W, H)
-                    p = new.new_page(width=w, height=h)
-                    box = _fit((r.width, r.height), p.rect)
-                    p.show_pdf_page(box, src, i)
-                    k = box.width / r.width
-                    moved[i] = self.doc[i].rotation_matrix * fitz.Matrix(k, 0, 0, k, box.x0, box.y0)
-                else:
-                    insert(new, self.doc, from_page=i, to_page=i, annots=True, links=True)
-            carry_document(self.doc, new, moved)
-            self._rebuild(new)
+            new = fitz.open(stream=self.doc.tobytes(encryption=fitz.PDF_ENCRYPT_NONE), filetype="pdf")
+            for i in pages:
+                r = new[i].rect
+                resize(new, i, *((H, W) if r.width > r.height else (W, H)))
+            self._take(new)
             self._forget_pages(pages)
             self._touch(*range(len(self.doc)))
             return {**self.info(), "resized": len(pages)}

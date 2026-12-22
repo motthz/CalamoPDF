@@ -884,6 +884,15 @@ def t_forms_stay():
     s.export_pptx(P("campi.pptx"))
     export.to_docx(s, P("campi.docx"))
     ok("copia di pagine: il modulo del documento resta", state() == before, (before, state()))
+    s.add_shape(0, "rect", [300, 100], [360, 140], "#ff0000")
+    s.resize_pages("1", "A3")
+    w = next(s.doc[0].widgets(), None)
+    k = 841.89 / 595
+    ok("ridimensiona: il campo resta un campo", w is not None and w.field_value == "valore 0" and abs(w.rect.width - 140 * k) < 1
+       and abs(w.rect.y0 - 80 * k) < 2, w and (w.rect, w.field_value))
+    ok("ridimensiona: il commento resta un commento", [a.type[1] for a in s.doc[0].annots()] == ["Square"], None)
+    s.fill_fields([{"page": 0, "id": w.xref, "value": "nuovo"}]) if w else None
+    ok("ridimensiona: il campo si compila", "nuovo" in s.doc[0].get_text() or any(w.field_value == "nuovo" for w in s.doc[0].widgets()))
 
 
 def t_second_audit():
