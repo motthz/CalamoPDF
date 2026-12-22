@@ -55,7 +55,9 @@ document.addEventListener("contextmenu", e => {
   if (th) {
     const i = +th.dataset.i;
     setCurrent(i);
-    openCtx(e.clientX, e.clientY, `Pagina ${i + 1}`, CTX_THUMB);
+    // the page is shown before it is changed: what happens to it is seen
+    openCtx(e.clientX, e.clientY, `Pagina ${i + 1}`, CTX_THUMB.map(it => it === "-" ? it
+      : [it[0], it[1], it[2], () => { goToPage(i, 0, true); it[3](); }, it[4]]));
   } else if (page) {
     const i = +page.dataset.i;
     setCurrent(i);

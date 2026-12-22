@@ -365,8 +365,56 @@ def t_audit():
        and s2.render(0, 1, "auto").startswith("data:image/png"))
 
 
+def t_second_audit():
+    """Defects found using the app as a user does (1.7.4)."""
+    d = fitz.open()
+    p = d.new_page()
+    for t in range(2):
+        y0 = 100 + t * 200
+        for i in range(4):
+            p.draw_line((60, y0 + i * 24), (420, y0 + i * 24))
+            p.draw_line((60 + i * 120, y0), (60 + i * 120, y0 + 72))
+        for r in range(3):
+            for c in range(3):
+                p.insert_text((66 + c * 120, y0 + 16 + r * 24), f"T{t + 1} {r + 1}{c + 1}", fontsize=10)
+    d.save(P("due_tabelle.pdf"))
+    s = Session()
+    s.open(P("due_tabelle.pdf"))
+    top = lambda word: next(b["bbox"][1] for b in s.blocks(0)["blocks"] if word in b["text"])  # noqa: E731
+    before = top("T2 11")
+    first = min(s.tables(0), key=lambda t: t["bbox"][1])
+    s.table_row(0, first["id"], 0, "add")
+    ok("una riga in più non sposta il testo della tabella sotto", abs(top("T2 11") - before) < 0.5, (before, top("T2 11")))
+
+    # an operation that fails half way leaves no step in undo and the document as it was
+    s = Session()
+    s.open(P("due_tabelle.pdf"))
+    mark = s.undo_mark()
+    s.stamp_pages({"footer": "a metà"})
+    s.undo_failed(mark)
+    ok("un'operazione fallita non lascia un passo da annullare", not s.undo_stack and not s.dirty
+       and "a metà" not in s.doc[0].get_text(), len(s.undo_stack))
+
+    data = open(P("due_tabelle.pdf"), "rb").read()
+    open(P("tagliato.pdf"), "wb").write(data[:int(len(data) * 0.9)])
+    s.open(P("tagliato.pdf"))
+    ok("un file danneggiato viene detto", s.info()["repaired"])
+    s.save(P("tagliato2.pdf"))
+    ok("salvato, non lo è più", not s.info()["repaired"])
+
+    open(P("finto.p12"), "wb").write(b"non sono un certificato")
+    try:
+        signing.check_certificate_file(P("finto.p12"))
+        ok("un certificato finto è rifiutato", False)
+    except RuntimeError as e:
+        ok("un certificato finto è rifiutato", "non è un certificato" in str(e), e)
+    c = signing.create_certificate("Prova", "", "", "segreta")
+    signing.check_certificate_file(c["path"])
+    ok("un certificato vero è accettato", True)
+
+
 make_form()
-for name, fn in (("audit", t_audit), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

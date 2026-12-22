@@ -499,7 +499,7 @@ kbd { font: 600 10px/1 var(--font); padding: 3px 5px; border-radius: 4px; backgr
 .toast { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 8px; background: var(--glass); border: 1px solid var(--line-2); box-shadow: var(--shadow); animation: toastIn .3s var(--ease); pointer-events: auto; max-width: 560px; }
 .toast i { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); flex: none; }
 .toast.ok i { background: var(--ok); } .toast.err i { background: var(--danger); } .toast.warn i { background: var(--warn); }
-.toast button { color: var(--text); font-weight: 600; margin-left: 6px; text-decoration: underline; text-underline-offset: 3px; }
+.toast button { flex: none; white-space: nowrap; color: var(--text); font-weight: 600; margin-left: 6px; text-decoration: underline; text-underline-offset: 3px; }
 .toast.out { animation: toastOut .25s var(--ease) forwards; }
 .tip { position: fixed; z-index: 120; padding: 4px 8px; border-radius: 5px; font-size: 11.5px; background: #000; color: #fff; pointer-events: none; white-space: pre; box-shadow: 0 4px 14px rgba(0,0,0,.3); animation: fade .12s; }
 [data-theme="light"] .tip { background: #1a1b20; }

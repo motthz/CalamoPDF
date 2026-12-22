@@ -58,6 +58,7 @@ function toast(msg, kind = "", action) {
   el.className = "toast " + kind;
   el.innerHTML = `<i></i><span>${esc(msg)}</span>`;
   if (action) {
+    if (action.doc) el.classList.add("of-doc");       // it acts on the document it speaks of: gone with it
     const b = document.createElement("button");
     b.textContent = action.label;
     b.onclick = () => { action.run(); close(); };
@@ -538,7 +539,11 @@ function box(b, s, pad = 0) {
 
 // current page tracking
 $("#pages").addEventListener("scroll", debounce(() => {
+  if (S.goingTo) return;                    // on the way to a chosen page: the pages passed do not count
   const wrap = $("#pages"), mid = wrap.scrollTop + wrap.clientHeight / 2;
+  // arrived at the page chosen: it is the current one even if another is nearer to the middle
+  if (S.landed != null && Math.abs(wrap.scrollTop - S.landed) < 2) return;
+  S.landed = null;
   let best = 0, bd = Infinity;
   S.pages.forEach(P => {
     const c = P.el.offsetTop + P.el.offsetHeight / 2;
@@ -560,12 +565,26 @@ function setCurrent(i) {
     refreshHand();          // every page has its own handwriting
   }
 }
-function goToPage(i, y) {
+// the page chosen is reached, or the user takes over with the wheel or the mouse. The browser
+// may stop a smooth scroll half way (the pages were laid out again meanwhile): it is finished here
+function arrived(e) {
+  const to = S.goingTo;
+  S.goingTo = null;
+  if (!to || !S.pages.includes(to.P) || (e && e.type !== "scrollend")) return;
+  const wrap = $("#pages"), top = Math.max(0, Math.min(to.top(), wrap.scrollHeight - wrap.clientHeight));
+  if (Math.abs(wrap.scrollTop - top) > 2) wrap.scrollTo({ top, behavior: "instant" });
+  S.landed = top;
+}
+["wheel", "pointerdown", "scrollend"].forEach(ev => $("#pages").addEventListener(ev, arrived, { passive: true }));
+function goToPage(i, y, instant) {
   const P = S.pages[i];
   if (!P) return;
   const wrap = $("#pages");
-  const top = P.el.offsetTop - 24 + (y ? y * scale() - wrap.clientHeight / 3 : 0);
-  wrap.scrollTo({ top, behavior: "smooth" });
+  const top = () => P.el.offsetTop - 24 + (y ? y * scale() - wrap.clientHeight / 3 : 0);
+  S.landed = null;
+  const to = S.goingTo = { P, top };
+  setTimeout(() => { if (S.goingTo === to) arrived(); }, 1500);      // already there: no scroll, no end of it
+  wrap.scrollTo({ top: top(), behavior: instant ? "instant" : "smooth" });
   setCurrent(i);
 }
 
@@ -578,6 +597,7 @@ function setZoom(z, anchor) {
   const ax = anchor ? anchor.x : wrap.clientWidth / 2, ay = anchor ? anchor.y : wrap.clientHeight / 2;
   const fx = (wrap.scrollLeft + ax) / old, fy = (wrap.scrollTop + ay) / old;
   S.zoom = z;
+  S.landed = null;
   S.autoFit = false;
   closeEditor(true); closePop();
   layoutPages();
@@ -586,11 +606,16 @@ function setZoom(z, anchor) {
 }
 function zoomFit() {
   if (!S.pages.length) return;
-  const w = $("#pages").clientWidth - 90;
+  const wrap = $("#pages"), w = wrap.clientWidth - 90;
   const maxW = Math.max(...S.pages.map(P => P.w));
+  // the page being read stays where it is, whatever its new size
+  const el = (S.pages[S.current] || S.pages[0]).el;
+  const at = (wrap.scrollTop - el.offsetTop) / (el.offsetHeight || 1);
   S.zoom = Math.min(2, Math.max(0.3, w / (maxW * PT)));
   S.autoFit = true;
   layoutPages();
+  if (at >= 0) wrap.scrollTop = el.offsetTop + at * el.offsetHeight;
+  else wrap.scrollTop = S.current ? el.offsetTop - 24 : 0;
 }
 $("#pages").addEventListener("wheel", e => {
   if (!e.ctrlKey || !S.doc) return;
@@ -1779,11 +1804,11 @@ document.addEventListener("keydown", e => {
   // a window is open: the keys are its own, the document under it does not move
   if (win && win.id !== "tour") return;
   if (e.ctrlKey) {
-    const map = { o: "open", s: e.shiftKey ? "saveAs" : "save", z: e.shiftKey ? "redo" : "undo", y: "redo", f: "find",
+    const map = { o: "open", n: "newDoc", s: e.shiftKey ? "saveAs" : "save", z: e.shiftKey ? "redo" : "undo", y: "redo", f: "find",
       "+": "zoomIn", "=": "zoomIn", "-": "zoomOut", "0": "zoomFit" };
     if (map[k] && !(typing && (k === "z" || k === "y"))) {
       e.preventDefault();
-      if (win || (map[k] !== "open" && !S.doc)) return;
+      if (win || (!["open", "newDoc"].includes(map[k]) && !S.doc)) return;
       cmd(map[k]);
     }
     return;

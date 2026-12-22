@@ -198,7 +198,7 @@ const ok = (name, cond, extra = "") => { console.log((cond ? "PASS " : "FAIL ") 
   await p.click('[data-cmd="markAdd"]'); await modalInput("Inizio", "Aggiungi");
   ok("aggiungi un segnalibro", (await ev(async () => (await call("bookmarks")).length)) >= 1);
   const nm = (await p.$$("#marksList .mark")).length;
-  await p.hover("#marksList .mark >> nth=0"); await p.click('#marksList .mark >> nth=0 >> [data-a="del"]'); await W(1000);
+  await p.click("#marksList .mark >> nth=0"); await W(300); await p.click('#marksList .mark >> nth=0 >> [data-a="del"]'); await W(1000);
   ok("elimina un segnalibro", (await p.$$("#marksList .mark")).length === nm - 1 || (nm === 1 && (await p.$$("#marksList .mark")).length === 0));
   await p.click('#sideSwitch [data-side="pages"]');
 
@@ -216,6 +216,30 @@ const ok = (name, cond, extra = "") => { console.log((cond ? "PASS " : "FAIL ") 
   fs.writeFileSync(path.join(WORK, "rotto.pdf"), fs.readFileSync(path.join(WORK, "modulo.pdf")).subarray(0, 3000));
   Q("rotto.pdf", "riparato.pdf"); await p.click("#btnHub"); await p.fill("#hubSearch", "ripara"); await p.keyboard.press("Enter"); await W(3000);
   ok("ripara un PDF", await ev(() => S.doc.name === "riparato.pdf"), await toasts());
+
+  // ---- windows, keys and state (1.7.4)
+  const inside = sel => ev(sel => { const r = document.querySelector(sel).getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }, sel);
+  await p.setViewportSize({ width: 1000, height: 640 }); await W(500);
+  await p.click("#btnPrint"); await W(200);
+  ok("menu di stampa dentro la finestra piccola", await inside("#printMenu"));
+  await p.keyboard.press("Escape"); await W(100);
+  ok("Esc chiude il menu di stampa", await ev(() => document.querySelector("#printMenu").hidden));
+  await ev(() => openSigModal()); await W(200);
+  ok("finestra della firma intera nella finestra piccola", await inside("#sigModal .modal"));
+  await p.keyboard.press("Escape"); await W(100);
+  ok("Esc chiude la finestra della firma", await ev(() => document.querySelector("#sigModal").hidden));
+  await p.setViewportSize({ width: 1480, height: 920 }); await W(500);
+  Q("modulo.pdf"); await p.keyboard.press("Control+o"); await W(1500);
+  await ev(() => cmd("detectFields")); await W(2000); await ev(() => setTool("fill")); await W(600);
+  await p.click(".fill-in.fk-text >> nth=0"); await p.keyboard.type("Anna"); await p.keyboard.press("Tab"); await W(900);
+  ok("Tab passa al campo dopo e ci resta", await ev(() => document.activeElement === document.querySelectorAll(".fill-in.fk-text")[1]));
+  await ev(() => { document.activeElement.blur(); setTool("edit"); });
+  await ev(() => cmd("deletePage")); await W(200); await p.keyboard.press("Escape"); await W(200);
+  ok("Esc risponde Annulla", await ev(() => document.querySelector("#modal").hidden));
+  fs.writeFileSync(path.join(WORK, "finto.pdf"), "non sono un pdf");
+  await ev(() => openBatch()); Q("modulo.pdf|finto.pdf"); await p.click("#batchAdd"); await W(600);
+  ok("un file illeggibile non ferma gli altri", (await p.$$("#batchList .merge-item")).length >= 1 && (await toasts()).includes("finto.pdf"), await toasts());
+  await p.keyboard.press("Escape");
 
   // ---- the guide
   await p.click('.titlebar [data-cmd="tutorial"]'); await W(400);

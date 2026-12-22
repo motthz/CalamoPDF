@@ -96,6 +96,16 @@ def _cn(name):
     return v[0].value if v else name.rfc4514_string()
 
 
+def check_certificate_file(path):
+    """Refuses a file that is not a .p12/.pfx at all: that can be told without its password."""
+    from asn1crypto import pkcs12
+    try:
+        with open(path, "rb") as f:
+            pkcs12.Pfx.load(f.read())["auth_safe"]["content_type"].native
+    except Exception:
+        raise RuntimeError(f"“{os.path.basename(path)}” non è un certificato digitale (.p12 o .pfx).")
+
+
 def certificate_info(path, password):
     _, cert, _ = _load(path, password)
     after = cert.not_valid_after_utc

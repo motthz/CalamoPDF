@@ -36,7 +36,7 @@ from engine.ocr import available_languages  # noqa: E402
 from engine.storage import load_json, save_json  # noqa: E402
 import updater  # noqa: E402
 
-VERSION = "1.7.3"
+VERSION = "1.7.4"
 
 _user32 = ctypes.windll.user32
 _user32.FindWindowW.restype = wintypes.HWND
@@ -966,6 +966,7 @@ class Api:
         path = self._pick("Certificati digitali", ["p12", "pfx"])
         if not path:
             return None
+        SIGN.check_certificate_file(path)
         dst = os.path.join(SIGN.cert_dir(), os.path.basename(path))
         if os.path.normcase(os.path.abspath(dst)) != os.path.normcase(os.path.abspath(path)):
             # a certificate with the same name is not overwritten: the copy gets a new name

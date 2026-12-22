@@ -473,7 +473,8 @@ async function createLink(P, rect) {
     web ? "Scrivi l'indirizzo (es. www.esempio.it) o un'email." : `Il numero della pagina (da 1 a ${S.pages.length}).`,
     [["Annulla", false, "ghost"], ["Crea", true, "primary"]], web ? "" : String(Math.min(S.current + 2, S.pages.length)));
   if (!v) return;
-  if (!web && !(+v >= 1 && +v <= S.pages.length)) return toast("Pagina non valida.", "warn");
+  if (!web && !(Number.isInteger(+v) && +v >= 1 && +v <= S.pages.length)) return toast(`Pagina non valida: scrivi un numero da 1 a ${S.pages.length}.`, "warn");
+  if (web && (/\s/.test(v.trim()) || !/^[a-z][a-z0-9+.-]*:|[^.]\.[^.]|@/i.test(v))) return toast(`“${v}” non è un indirizzo valido (es. www.esempio.it).`, "warn");
   await guarded(async () => {
     const r = await call("add_link", P.i, rect, web ? v : null, web ? null : +v - 1);
     await afterChange(r);
@@ -636,7 +637,7 @@ async function loadCerts(select) {
   try { S.certs = await call("certificates"); } catch (e) { S.certs = []; }
   const sel = $("#certSel"), cur = select || sel.value || (S.settings && S.settings.cert);
   sel.innerHTML = S.certs.length ? S.certs.map(c => `<option value="${esc(c.path)}">${esc(c.name)}</option>`).join("")
-    : `<option value="">Nessun certificato: creane uno o scegli un file</option>`;
+    : `<option value="">Nessun certificato</option>`;
   if (cur && S.certs.some(c => c.path === cur)) sel.value = cur;
 }
 $("#certSel").onchange = e => saveSetting("cert", e.target.value);
@@ -960,26 +961,28 @@ COMMANDS.save = async () => {
 const TOLD = new Set();
 const _loadDoc2 = loadDoc;
 loadDoc = function (info) {
+  $$("#toasts .of-doc").forEach(t => t.remove());
   S.fieldSel = null; S.linkSel = null; MARKS = []; markSel = -1; S.props = null;
   $("#sigResults").innerHTML = ""; $("#checkList").innerHTML = "";
   const r = _loadDoc2(info);
   if (S.sideView === "marks") loadMarks();
   showToolOpts(S.tool);
+  $("#stTool").textContent = TOOL_NAMES[S.tool];
   if (!$('[data-panel="doc"]').hidden) loadProps();
   if (!$('[data-panel="forms"]').hidden) refreshFieldList();
   updateHint();
   // what this document is: damaged, a form to fill, signed (said once, not at every change of tab)
   const gen = S.docGen, first = !TOLD.has(info.sid);
   TOLD.add(info.sid);
-  if (first && info.repaired) toast("Il file era danneggiato: Calamo ha recuperato quello che si può leggere. Salvane una copia.", "warn", { label: "Salva una copia…", run: () => cmd("saveAs") });
+  if (first && info.repaired) toast("Il file era danneggiato: Calamo ha recuperato quello che si può leggere. Salvane una copia.", "warn", { label: "Salva una copia…", run: () => cmd("saveAs"), doc: true });
   setTimeout(async () => {
     let p;
     try { p = await call("properties"); } catch (e) { return; }
     if (gen !== S.docGen) return;
     S.props = p;
     if (!first) return;
-    if (p.signatures) toast(`Questo PDF è firmato digitalmente (${plural(p.signatures, "firma", "firme")}).`, "", { label: "Verifica", run: () => { showPanel("security"); cmd("verifySigs"); } });
-    else if (p.forms && S.tool !== "fill") toast("Questo PDF è un modulo da compilare.", "", { label: "Compila", run: () => setTool("fill") });
+    if (p.signatures) toast(`Questo PDF è firmato digitalmente (${plural(p.signatures, "firma", "firme")}).`, "", { label: "Verifica", run: () => { showPanel("security"); cmd("verifySigs"); }, doc: true });
+    else if (p.forms && S.tool !== "fill") toast("Questo PDF è un modulo da compilare.", "", { label: "Compila", run: () => setTool("fill"), doc: true });
   }, 700);
   return r;
 };

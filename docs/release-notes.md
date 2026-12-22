@@ -1,3 +1,16 @@
+## Novità di Calamo PDF Studio 1.7.4
+
+**Controllo completo da utente: grafica e funzioni.** Ogni schermata, finestra, menu e strumento provato con il mouse e la tastiera, a più dimensioni della finestra e con i due temi. Corretti:
+
+- **Tabelle**: aggiungere o togliere una riga spostava il testo della tabella sotto ma non i suoi bordi. Ora si sposta solo il testo fino al primo disegno o immagine, e se non c'è spazio Calamo lo dice. Chiudere la finestra con celle modificate ma non applicate ora chiede prima di perderle.
+- **Moduli**: passando da un campo all'altro con Tab il cursore spariva e quello che scrivevi andava perso.
+- **Annulla**: un'operazione fallita lasciava un passo che non annullava niente. Dopo annulla e ripeti si aggiornano anche commenti, segnalibri, ricerca, confronto e dati sensibili trovati.
+- **Schede**: tornando a un documento si riparte dalla pagina e dallo zoom di prima; l'avviso di un documento non resta più sopra un altro; *Adatta alla larghezza* (Ctrl+0) tiene la pagina che stai leggendo.
+- **Finestre e tastiera**: Esc chiude sempre la finestra o il menu aperto, Invio conferma, Tab resta nella finestra e le scorciatoie non agiscono più sul documento sotto. Nuovo documento con Ctrl+N. La password di un PDF non si vede più mentre la scrivi.
+- **File**: aggiungendo più PDF a *Unisci* o a *Elabora più file*, uno illeggibile non ferma gli altri; il totale delle pagine da unire tiene conto degli intervalli scritti; trascinando più PDF sulla finestra si aprono tutti; un PDF danneggiato viene segnalato quando si apre; un file che non è un certificato non viene più accettato come tale; un collegamento a un indirizzo impossibile viene rifiutato.
+- **Grafica**: menu di stampa e delle calligrafie tagliati dal bordo della finestra, barra degli strumenti troppo larga, pannelli e pulsanti troncati nella finestra piccola, riquadro delle opzioni che copriva la pagina, testi poco leggibili nei due temi, pulsanti senza nome, icone delle forme.
+- Messaggi: singolari e plurali giusti, errori in italiano al posto di quelli in inglese.
+
 ## Novità di Calamo PDF Studio 1.7.3
 
 **La 1.7.2 su alcuni computer non si apriva: corretto.** La libreria che collega Calamo all'OCR di Windows porta con sé una copia vecchia di una libreria di sistema di Microsoft (il runtime C++, versione 14.29). Se l'OCR partiva prima del lettore della scrittura a mano, il lettore (che vuole la 14.40 o successiva) faceva chiudere di colpo l'app; all'avvio i due partono insieme, quindi dipendeva da chi arrivava prima. Ora Calamo carica per prima la versione più recente presente sul computer, e la usano entrambi. In più il lettore viene provato prima in un processo separato: se lì si chiudesse, l'app resta aperta, legge con l'OCR di Windows e nelle Impostazioni spiega il perché. L'uso della scheda grafica della 1.7.2 è sospeso finché non potrà essere provato senza rischi.
