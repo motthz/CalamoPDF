@@ -428,6 +428,19 @@ def t_second_audit():
     signing.check_certificate_file(c["path"])
     ok("un certificato vero è accettato", True)
 
+    import numpy as np
+    from PIL import ImageDraw
+    from engine.letters import cell_right
+    im = Im.new("RGB", (900, 400), "white")
+    dr = ImageDraw.Draw(im)
+    for x in (130, 160, 250, 280):                  # tall straight strokes, as in "Il" and "ll"
+        dr.line((x, 110, x, 158), fill="black", width=4)
+    ok("le lettere alte non sono il bordo di una cella", cell_right(np.array(im), (106, 162), 158, 45) is None)
+    for x in (100, 500, 800):
+        dr.line((x, 60, x, 340), fill="black", width=3)
+    x = cell_right(np.array(im), (106, 162), 158, 45)
+    ok("il bordo della cella è riconosciuto", x is not None and abs(x - 499) <= 3, x)
+
 
 make_form()
 for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),

@@ -71,10 +71,23 @@ function toast(msg, kind = "", action) {
     el.appendChild(b);
   }
   $("#toasts").appendChild(el);
+  placeToasts();
   const live = $$("#toasts .toast:not(.out)");
   if (live.length > 3) live[0].classList.add("out"), setTimeout(() => live[0].remove(), 260);
   const close = () => { el.classList.add("out"); setTimeout(() => el.remove(), 260); };
-  setTimeout(close, action ? 7000 : kind === "err" ? 6000 : 3400);
+  // a long message stays as long as it takes to read it
+  setTimeout(close, Math.max(action ? 7000 : kind === "err" ? 6000 : 3400, Math.min(msg.length * 55, 9000)));
+}
+// the messages leave the open popup alone: they go beside it, never over its buttons
+function placeToasts() {
+  const box = $("#toasts"), pop = $("#inkPop");
+  box.style.left = box.style.maxWidth = "";
+  if (pop.hidden || !box.children.length) return;
+  const r = pop.getBoundingClientRect(), left = r.left, right = window.innerWidth - r.right;
+  if (Math.max(left, right) < 240) return;
+  const room = Math.max(left, right) - 24;
+  box.style.maxWidth = room + "px";
+  box.style.left = (left >= right ? r.left - 12 - Math.min(room, 560) / 2 : r.right + 12 + Math.min(room, 560) / 2) + "px";
 }
 // errors of the interface: kept in the log, and said once, never a silent stop
 let lastUiError = "";
@@ -182,6 +195,8 @@ window.addEventListener("pywebviewready", async () => {
   S.settings = b.settings;
   S.fonts = b.fonts;
   applyTheme(S.settings.theme || "dark");
+  document.body.offsetWidth;                       // the colours settle before anything can animate
+  document.documentElement.classList.remove("starting");
   fillSelect($("#ebFont"), S.fonts);
   fillSelect($("#newFont"), S.fonts.filter(f => f !== "Originale"));
   $("#newFont").value = "Arial";
@@ -673,7 +688,7 @@ function bindOverlay(P) {
     if (S.suppressClick && Date.now() - S.suppressClick < 500) return;     // the end of a drag
     if (S.editing) { applyEditor(); return; }
     if (S.pop) { closePop(); return; }
-    setCurrent(P.i);
+    if (!S.goingTo) setCurrent(P.i);               // a followed link is already leading to its page
     const pt = pagePoint(P, e);
     if (S.tool === "edit") {
       const blk = e.target.closest(".blk"), ink = e.target.closest(".ink");
@@ -939,6 +954,7 @@ function positionPop() {
   top = Math.max(56, Math.min(top, window.innerHeight - h - 30));
   pop.style.top = top + "px";
   pop.style.left = Math.min(Math.max(r.left, 12), window.innerWidth - w - 12) + "px";
+  placeToasts();
 }
 // its pictures arrive later and make it taller: it must not leave the window
 if (window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(positionPop)).observe($("#inkPop"));
@@ -949,6 +965,7 @@ function closePop() {
   if (S.pop.temp) S.pop.temp.remove();
   S.pop = null;
   $("#inkPop").hidden = true;
+  placeToasts();
 }
 async function openInk(P, line, anchor) {
   if (!line) return;
@@ -1106,10 +1123,12 @@ $("#inkApply").onclick = async () => {
   if (p.kind === "new" && !text) return closePop();
   closePop();
   await guarded(async () => {
-    if (p.kind === "ink") await call("edit_ink", p.P.i, p.line.id, text, color);
+    let r = null;
+    if (p.kind === "ink") r = await call("edit_ink", p.P.i, p.line.id, text, color);
     else await call("add_hand", p.P.i, p.pt.x, p.pt.y, text, S.handHeight, color, +$("#newStyle").value || null);
     await afterChange();
-    toast(p.kind === "ink" ? "Testo riscritto con le lettere della sua scrittura" : "Testo inserito", "ok");
+    if (r && r.over) toast("Il testo nuovo è più lungo dello spazio e finisce sopra la scritta accanto: togli prima quella, oppure annulla con Ctrl+Z.", "warn");
+    else toast(p.kind !== "ink" ? "Testo inserito" : text ? "Testo riscritto con le lettere della sua scrittura" : "Scritta cancellata", "ok");
   }, "Composizione della calligrafia…");
 };
 document.addEventListener("mousedown", e => {

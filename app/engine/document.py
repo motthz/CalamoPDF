@@ -1640,15 +1640,17 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         g = a.mean(axis=2)
         return float((g < np.percentile(g, 90) - 60).mean()) < 0.004
 
-    def _place_lines(self, index, page, lib, text, x, base, xh, color, skip=(), right=None):
+    def _place_lines(self, index, page, lib, text, x, base, xh, color, skip=(), right=None, until=None):
         """Write a (multi-line) text; returns [(text, res, baseline)] for each written line.
         The following lines go below only where the page is free: otherwise the rest of the
-        text is squeezed into the last line that fits, never written over other writing."""
+        text is squeezed into the last line that fits, never written over other writing.
+        until: where the next word of the same row begins; the text is squeezed before it."""
         pitch = self._line_pitch(index, lib, xh)
         # inside a table the text stays in its cell, elsewhere within the page margin
         in_cell = bool(right)
         right = min(page.rect.x1 - 24, right - 3) if right else page.rect.x1 - 24
-        lines = self._wrap(lib, text, xh, right - x)
+        lines = self._wrap(lib, text, xh, right - x) if until is None else [text]
+        right = right if until is None else min(right, until)
         rows = 1
         while rows < len(lines):
             b = base + rows * pitch
@@ -1670,6 +1672,21 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 done.append((t, res, b))
         return done
 
+    def _beside(self, index, line_id, lib, text, xh):
+        """(until, over): a new text longer than the old one meets the next word of its row.
+        until: it fits before that word if written a little smaller; over: it cannot fit."""
+        r = fitz.Rect(self.ink[index][line_id]["bbox"])
+        mid = (r.y0 + r.y1) / 2
+        near = [l["bbox"][0] for j, l in enumerate(self.ink[index]) if j != line_id
+                and l["bbox"][1] < mid < l["bbox"][3] and l["bbox"][0] >= r.x1 - 3]
+        res = lib.render(text, xh, seed=0) if near and text.strip() and "\n" not in text else None
+        if not res:
+            return None, False
+        room = min(near) - 2 - r.x0
+        if res["width_pt"] <= room:
+            return None, False
+        return (min(near) - 2, False) if room >= res["width_pt"] * 0.7 else (None, True)
+
     def edit_ink(self, index, line_id, text, color=None):
         with self.lock:
             page = self.doc[index]
@@ -1688,11 +1705,12 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if not self._cover_letters(page, cover):
                 self._cover(page, cover)
             written = []
+            until, over = self._beside(index, line_id, lib, text, xh)
             if text.strip():
                 # the line is rewritten with the letters of ITS writing only (never mixed)
                 ink_color = _rgb(color) if color else lib.ink_color()
                 written = self._place_lines(index, page, lib, text, r.x0, base, xh, ink_color, skip=(line_id,),
-                                            right=right)
+                                            right=right, until=until)
             if written:
                 text, res, _ = written[0]
                 line["bbox"] = [r.x0, r.y0, max(r.x0 + res["width_pt"], r.x0 + 4), r.y1]
@@ -1708,7 +1726,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             line["source"] = "user"
             line["doubt"] = 0.0
             self._touch(index)
-            return self.blocks(index)
+            return {**self.blocks(index), "over": over}
 
     def add_hand(self, index, x, y, text, height=None, color=None, sid=None):
         with self.lock:

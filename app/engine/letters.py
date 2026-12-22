@@ -233,5 +233,10 @@ def cell_right(rgb, row, x_from, letter_h):
     y0, y1 = row
     letters, vert, horiz, ink = analyse(rgb, letter_h)
     cols = vert[max(y0, 0):y1].any(axis=0)
+    # a border goes on above or below the line of text; the tall straight strokes of the
+    # writing itself ("Il", "ll") end with it (a few px of slack: scans are never straight)
+    m = max(int((y1 - y0) * 0.25), 3)
+    beyond = vert[max(y0 - m, 0):max(y0 - 1, 0)].any(axis=0) | vert[y1 + 1:y1 + m].any(axis=0)
+    cols &= _dilate(beyond[None, :], 3)[0]
     xs = np.nonzero(cols[x_from:])[0]
     return int(x_from + xs[0]) if len(xs) else None
