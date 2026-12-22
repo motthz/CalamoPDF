@@ -253,7 +253,7 @@ input, select, textarea { font: inherit; color: var(--text); }
 .eb-sep { width: 1px; height: 20px; background: var(--line-2); margin: 0 3px; }
 input[type=color] { width: 30px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); cursor: pointer; }
 input[type=color]::-webkit-color-swatch-wrapper { padding: 4px; }
-input[type=color]::-webkit-color-swatch { border: 0; border-radius: 4px; }
+input[type=color]::-webkit-color-swatch { border: 1px solid color-mix(in srgb, var(--text) 45%, transparent); border-radius: 4px; }
 .toggle { width: 30px; height: 30px; border-radius: 7px; display: grid; place-items: center; color: var(--text-2); }
 .toggle svg { width: 16px; height: 16px; }
 .toggle:hover { background: var(--hover); color: var(--text); }
@@ -403,6 +403,7 @@ input[type=color]::-webkit-color-swatch { border: 0; border-radius: 4px; }
 .form { display: flex; flex-direction: column; gap: 10px; }
 .form label { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: var(--text-2); font-weight: 500; }
 .form input:not([type=color]):not([type=checkbox]), .form select { height: 32px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 7px; padding: 0 9px; outline: none; }
+.form input[type=color] { height: 32px; }
 .form p { margin: 0; }
 .switch-row { flex-direction: row !important; align-items: center; justify-content: space-between; color: var(--text) !important; font-size: 12.5px !important; }
 .switch { appearance: none; width: 36px; height: 20px; border-radius: 20px; background: var(--line-2); position: relative; cursor: pointer; transition: background .2s; flex: none; }
@@ -666,7 +667,7 @@ body.dragging-el, body.dragging-el * { cursor: grabbing !important; }
 .icon-btn.xs { width: 22px; height: 22px; }
 .icon-btn.xs svg { width: 13px; height: 13px; }
 .doc-tabs { position: absolute; top: 0; left: 0; right: 0; height: 34px; z-index: 31; display: flex; align-items: flex-end; gap: 2px;
-  padding: 0 10px; background: var(--bg-2); border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; }
+  padding: 0 0 0 10px; background: var(--bg-2); border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-padding-right: 40px; }
 .doc-tabs[hidden] { display: none; }
 .stage.has-tabs .pages { top: 34px; }
 .stage.has-tabs .tool-opts { top: 46px; }
@@ -680,8 +681,8 @@ body.dragging-el, body.dragging-el * { cursor: grabbing !important; }
 .doc-tab .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-2); flex: none; }
 .doc-tab .tab-x { width: 18px; height: 18px; border-radius: 5px; color: var(--text-3); font-size: 14px; line-height: 1; flex: none; }
 .doc-tab .tab-x:hover { background: var(--line-2); color: var(--text); }
-.doc-tab-new { width: 26px; height: 26px; margin: 0 0 2px 4px; border-radius: 7px; color: var(--text-2); font-size: 17px; flex: none; }
-.doc-tab-new:hover { background: var(--hover); color: var(--text); }
+.doc-tab-new { position: sticky; right: 0; background: var(--bg-2); width: 36px; height: 32px; margin: 0; border-radius: 0; color: var(--text-2); font-size: 17px; flex: none; }
+.doc-tab-new:hover { background: var(--raised); color: var(--text); }
 .workspace.side2 { grid-template-columns: 196px 196px 1fr 330px; }
 .sidebar2 { border-right: 1px solid var(--line); background: var(--panel-2); }
 .sidebar2[hidden] { display: none; }
@@ -804,6 +805,7 @@ button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1p
 .side-switch [data-side] { flex: 1; padding: 6px 4px; border-radius: 6px; color: var(--text-3); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .side-switch [data-side]:hover { color: var(--text); background: var(--hover); }
 .side-switch [data-side].active { color: var(--text); background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-2); }
+@media (max-width: 1250px) { .side-switch { padding: 10px 6px 8px; gap: 1px; } .side-switch [data-side] { padding: 6px 2px; font-size: 11.5px; } }
 .thumbs[hidden], .marks[hidden] { display: none; }
 .marks { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .marks-list { overflow-y: auto; flex: 1; padding: 4px 8px; display: flex; flex-direction: column; gap: 1px; }

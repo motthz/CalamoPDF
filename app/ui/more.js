@@ -26,6 +26,9 @@ async function refreshTabs() {
     else if (+el.dataset.i !== t.active) switchTab(+el.dataset.i);
   });
   $$(".doc-tab", bar).forEach(el => el.onauxclick = e => { if (e.button === 1) closeTab(+el.dataset.i); });
+  // with many documents the tabs are longer than the window: the open one is always in sight
+  const on = $(".doc-tab.active", bar);
+  if (on) on.scrollIntoView({ block: "nearest", inline: "nearest" });
   $(".doc-tab-new", bar).onclick = () => cmd("open");
   if (S.side) {
     // the document beside is followed by what it is, not by its place among the tabs
@@ -113,6 +116,8 @@ confirmDiscardAll = async function () {
   }
   return true;
 };
+
+$("#docTabs").addEventListener("wheel", e => { if (!e.deltaX) e.currentTarget.scrollLeft += e.deltaY; }, { passive: true });
 
 // ---------------------------------------------------------------- side by side
 async function fillSideSelect() {
