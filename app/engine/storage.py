@@ -1,6 +1,10 @@
+import atexit
 import errno
 import json
 import os
+import shutil
+import tempfile
+import time
 
 APP_DIR = os.environ.get("CALAMO_DATA") or os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "CalamoPDF")
 
@@ -8,6 +12,29 @@ APP_DIR = os.environ.get("CALAMO_DATA") or os.path.join(os.environ.get("APPDATA"
 def path(name):
     os.makedirs(APP_DIR, exist_ok=True)
     return os.path.join(APP_DIR, name)
+
+
+def work_folder(kind):
+    """A temporary folder for a conversion or a signature. It holds copies of the user's
+    documents, so it goes when Calamo is closed; those left by a crash, a day later."""
+    root = tempfile.gettempdir()
+    if not _swept:
+        _swept.append(True)
+        for name in os.listdir(root):
+            try:
+                old = os.path.join(root, name)
+                if name.startswith(_KINDS) and os.path.isdir(old) and not os.path.islink(old) \
+                        and time.time() - os.path.getmtime(old) > 86400:
+                    shutil.rmtree(old, ignore_errors=True)
+            except OSError:
+                pass
+    made = tempfile.mkdtemp(prefix=f"calamo-{kind}-")
+    atexit.register(shutil.rmtree, made, ignore_errors=True)
+    return made
+
+
+_swept = []
+_KINDS = tuple(f"calamo-{k}-" for k in ("conv", "web", "lo", "word", "firma"))
 
 
 def load_json(name, default):

@@ -9,7 +9,7 @@ import datetime
 import io
 import os
 
-from .storage import path as data_path
+from .storage import path as data_path, work_folder
 
 
 def cert_dir():
@@ -118,13 +118,12 @@ def certificate_info(path, password):
 def _text_page(lines, width, height):
     """A small PDF with these lines, in letters of any alphabet: the picture of a signature."""
     import html
-    import tempfile
     import pymupdf as fitz
     d = fitz.open()
     p = d.new_page(width=width, height=height)
     p.insert_htmlbox(p.rect + (6, 4, -6, -4), "<div style='font-family:sans-serif;font-size:9pt;line-height:1.25'>"
                      + "<br>".join(html.escape(x) for x in lines) + "</div>", scale_low=0)
-    path = os.path.join(tempfile.mkdtemp(prefix="calamo-firma-"), "firma.pdf")
+    path = os.path.join(work_folder("firma"), "firma.pdf")
     d.save(path)
     return path
 

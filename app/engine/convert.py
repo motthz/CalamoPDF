@@ -9,13 +9,12 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import traceback
 import urllib.parse
 import urllib.request
 
 import pymupdf as fitz
-from .storage import gc
+from .storage import gc, work_folder
 
 IMAGE_EXT = {"jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff", "webp"}
 OFFICE_EXT = {"doc", "docx", "rtf", "odt", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp"}
@@ -179,7 +178,7 @@ def url_to_pdf(url, out_path=None):
         charset = r.headers.get_content_charset()
         final = r.geturl() or url              # after the redirects
     text = _decode_html(raw, charset)
-    tmp = tempfile.mkdtemp(prefix="calamo-web-")
+    tmp = work_folder("web")
     # pictures are fetched (relative addresses from the page's own); the page keeps text, headings, tables
 
     def fetch(m):
@@ -206,7 +205,7 @@ def mht_to_pdf(path, out_path):
     import email.policy
     with open(path, "rb") as f:
         msg = email.message_from_binary_file(f, policy=email.policy.default)
-    page, tmp = None, tempfile.mkdtemp(prefix="calamo-web-")
+    page, tmp = None, work_folder("web")
     pics = {}
     for part in msg.walk():
         kind = part.get_content_type()
@@ -289,7 +288,7 @@ def _libreoffice(path, out_path):
     exe = _soffice()
     if not exe:
         return False
-    tmp = tempfile.mkdtemp(prefix="calamo-lo-")
+    tmp = work_folder("lo")
     try:
         subprocess.run([exe, "--headless", "--convert-to", "pdf", "--outdir", tmp, path], timeout=180,
                        capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -480,7 +479,7 @@ def _to_pdf(path, out_path):
         if _libreoffice(path, out_path):
             return "libreoffice"
         if ext == "docx":
-            media = tempfile.mkdtemp(prefix="calamo-word-")
+            media = work_folder("word")
             html_to_pdf(docx_to_html(path, media), out_path, base=media)
             return "builtin"
         if ext == "xlsx":
@@ -499,7 +498,7 @@ def files_to_pdf(paths, out_path):
         images_to_pdf(paths, out_path)
         return {"path": out_path, "how": ["image"] * len(paths)}
     out, how = fitz.open(), []
-    tmp = tempfile.mkdtemp(prefix="calamo-conv-")
+    tmp = work_folder("conv")
     for k, p in enumerate(paths):
         one = os.path.join(tmp, f"{k}.pdf")
         how.append(to_pdf(p, one))

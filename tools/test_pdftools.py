@@ -718,6 +718,55 @@ def t_follow():
            and got == "Una riga strana con il carattere del documento", (b["font"], names, got))
 
 
+def t_paragraphs():
+    """A paragraph is one paragraph, before and after it is changed: justified, centred, lists."""
+    text = ("Il fornitore si impegna a consegnare i prodotti entro i termini stabiliti dal contratto, salvo cause di forza "
+            "maggiore comunicate per iscritto con almeno dieci giorni di anticipo rispetto alla data prevista.")
+    for name, align in (("a sinistra", 0), ("centrato", 1), ("a destra", 2), ("giustificato", 3)):
+        d = fitz.open()
+        p = d.new_page()
+        p.insert_textbox((60, 60, 330, 300), text, fontsize=11, align=align)
+        s = Session()
+        s.open_bytes(d.tobytes(), "par.pdf")
+        flat = lambda b: " ".join(b["text"].split())
+        bs = s.blocks(0)["blocks"]
+        ok(f"paragrafo {name}: uno solo", len(bs) == 1 and flat(bs[0]) == text, [b["text"] for b in bs])
+        if len(bs) != 1:
+            continue
+        box = bs[0]["bbox"]
+        s.edit_block(0, box, bs[0]["text"].replace("almeno", "un preavviso minimo di almeno"))
+        bs = s.blocks(0)["blocks"]
+        ok(f"paragrafo {name}: ancora uno dopo una modifica", len(bs) == 1 and flat(bs[0]) == text.replace("almeno", "un preavviso minimo di almeno"),
+           [b["text"] for b in bs])
+        lines = {}
+        for w in s.doc[0].get_text("words"):
+            r = lines.setdefault(round(w[3]), [w[0], w[2]])
+            r[0], r[1] = min(r[0], w[0]), max(r[1], w[2])
+        rows = [lines[k] for k in sorted(lines)]
+        good = {0: all(abs(a - rows[0][0]) < 1 for a, _ in rows), 1: all(abs(a + b - rows[0][0] - rows[0][1]) < 3 for a, b in rows),
+                2: all(abs(b - rows[0][1]) < 1.5 for _, b in rows),
+                3: all(abs(a - rows[0][0]) < 1 for a, _ in rows) and all(abs(b - rows[0][1]) < 1.5 for _, b in rows[:-1])}[align]
+        ok(f"paragrafo {name}: resta {name}", good, rows)
+        s.move_block(0, bs[0]["bbox"], 0, 200)
+        after = {}
+        for w in s.doc[0].get_text("words"):
+            after.setdefault(round(w[3]), []).append(w)
+        moved = [(min(w[0] for w in v), max(w[2] for w in v)) for _, v in sorted(after.items())]
+        ok(f"paragrafo {name}: spostato com'era", len(moved) == len(rows) and all(abs(a - c) < 0.5 and abs(b - e) < 0.5 for (a, b), (c, e) in zip(moved, rows)),
+           (rows, moved))
+    d = fitz.open()
+    p = d.new_page()
+    items = ["1. Consegna entro 30 giorni dalla firma.", "2. Pagamento a 60 giorni fine mese.", "3. Garanzia di due anni su tutti i componenti."]
+    for k, t in enumerate(items):
+        p.insert_text((60, 80 + 15 * k), t, fontsize=11)
+    s = Session()
+    s.open_bytes(d.tobytes(), "elenco.pdf")
+    b = s.blocks(0)["blocks"][0]
+    ok("elenco: una voce per riga", b["text"] == "\n".join(items), b["text"])
+    s.edit_block(0, b["bbox"], b["text"].replace("componenti.", "componenti elettrici e meccanici."))
+    ok("elenco: la voce più lunga resta su una riga", "3. Garanzia di due anni su tutti i componenti elettrici e meccanici." in s.doc[0].get_text(), s.doc[0].get_text())
+
+
 def t_second_audit():
     """Defects found using the app as a user does (1.7.4)."""
     d = fitz.open()
@@ -821,7 +870,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

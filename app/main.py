@@ -33,7 +33,7 @@ from engine.handreader import READER  # noqa: E402
 from engine.document import Session  # noqa: E402
 from engine.sync import PDF_LOCK  # noqa: E402
 from engine.ocr import available_languages  # noqa: E402
-from engine.storage import friendly, load_json, save_json  # noqa: E402
+from engine.storage import friendly, load_json, save_json, work_folder  # noqa: E402
 import updater  # noqa: E402
 
 VERSION = "1.7.4"
@@ -546,11 +546,10 @@ class Api:
     @safe
     def convert_files(self):
         """Word, Excel, PowerPoint, images, web pages... to PDF: opened in a new tab."""
-        import tempfile
         paths = self._pick("Documenti e immagini", CONVERT.ALL_EXT, multiple=True)
         if not paths:
             return None
-        out = os.path.join(tempfile.mkdtemp(prefix="calamo-conv-"), "conv.pdf")
+        out = os.path.join(work_folder("conv"), "conv.pdf")
         res = CONVERT.files_to_pdf(paths, out)
         with open(out, "rb") as f:
             data = f.read()
@@ -560,8 +559,7 @@ class Api:
 
     @safe
     def convert_url(self, url):
-        import tempfile
-        out = os.path.join(tempfile.mkdtemp(prefix="calamo-web-"), "web.pdf")
+        out = os.path.join(work_folder("web"), "web.pdf")
         try:
             CONVERT.url_to_pdf(url, out)
         except RuntimeError:

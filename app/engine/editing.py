@@ -386,11 +386,7 @@ class EditingMixin:
                 return self.blocks(index)
             if checkpoint:
                 self._checkpoint(index)
-            pieces = []
-            for l in lines:
-                for sp in l["spans"]:
-                    if sp["text"].strip():
-                        pieces.append(sp)
+            pieces = self._spans_of(page, lines)
             marks = MK.find(page, lines, self.TEXT_FLAGS)
             for l in lines:
                 page.add_redact_annot(_to_text(page, self._shrink(l["bbox"])))
@@ -401,6 +397,7 @@ class EditingMixin:
             for tw in tws:
                 _write_upright(page, tw)
             MK.place(page, marks, lambda m: [m["rect"] + (dx, dy, dx, dy)])
+            self._keep_whole(page, old + (dx, dy, dx, dy), "".join(l["text"] for l in lines))
             self._touch(index)
             res = self.blocks(index)
             res["moved"] = [old.x0 + dx, old.y0 + dy, old.x1 + dx, old.y1 + dy]

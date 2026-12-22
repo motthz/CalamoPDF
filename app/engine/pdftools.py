@@ -1084,6 +1084,7 @@ class PdfToolsMixin:
             if not todo:
                 self._page_back(page, aside, cut, rot)
                 continue
+            resolver.note(page)
             for l in todo:
                 r = fitz.Rect(l["bbox"])
                 # narrowed across the text, so the lines next to it are not touched

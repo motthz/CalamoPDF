@@ -1500,6 +1500,7 @@ $("#lettersCanvas").addEventListener("mousedown", e => {
     const i = +boxEl.dataset.i, left = handle.classList.contains("l"), sg = L.segs[i];
     L.sel = i;
     const move = ev => {
+      if (!L.data) return up();                   // closed (Esc) with the button still down
       const x = lettersPoint(ev);
       if (left) sg.x0 = Math.min(Math.max(x, i > 0 ? L.segs[i - 1].x0 + minW : L.data.rect[0]), sg.x1 - minW);
       else sg.x1 = Math.max(Math.min(x, i < L.segs.length - 1 ? L.segs[i + 1].x1 - minW : L.data.rect[2]), sg.x0 + minW);
@@ -1522,6 +1523,7 @@ $("#lettersCanvas").addEventListener("mousedown", e => {
   L.segs.sort((p, q) => p.x0 - q.x0);
   L.sel = L.segs.indexOf(sg);
   const move = ev => {
+    if (!L.data) return up();
     const x = lettersPoint(ev);
     sg.x0 = Math.min(a, x); sg.x1 = Math.max(a, x, sg.x0 + minW);
     L.segs.sort((p, q) => p.x0 - q.x0);

@@ -255,7 +255,22 @@ class FontResolver:
 
     def __init__(self, doc):
         self.doc = doc
-        self._embedded, self._loaded = {}, {}
+        self._embedded, self._loaded, self._listed = {}, {}, {}
+
+    def note(self, page):
+        """Remember the fonts of the page: to be called before text is taken off it. A font
+        nobody uses any more leaves the page with the last word written with it, and the words
+        that go elsewhere would be written with another one."""
+        known = self._listed.setdefault(page.xref, [])
+        try:
+            new = [f for f in page.get_fonts(full=True) if f[0] not in {k[0] for k in known}]
+        except Exception:
+            return known
+        if new:
+            known += new
+            for key in [k for k in self._embedded if k[0] == page.xref]:
+                del self._embedded[key]
+        return known
 
     def embedded(self, page, fontname, flags=None, text=""):
         """The font of the file called so on this page. More than one may have the same name
@@ -265,8 +280,8 @@ class FontResolver:
         if key not in self._embedded:
             found = []
             try:
-                listed = page.get_fonts(full=True)
-                same = [f for f in listed if clean_name(f[3]) == key[1]] or [f for f in listed if _bare(f[3]) == _bare(key[1])]
+                listed = self.note(page)
+                same = sorted((f for f in listed if _bare(f[3]) == _bare(key[1])), key=lambda f: clean_name(f[3]) != key[1])
                 for f in same:
                     # a CID-keyed CFF font has no table from characters to glyphs: writing with
                     # it would put the wrong letters in the text (the glyphs look right, the
@@ -307,7 +322,7 @@ class FontResolver:
         args = (family_override, bold, italic)
         whole = self.resolve(page, fontname, flags, text, *args)
         own = self.embedded(page, fontname, flags, text)
-        if own is None or can_write(own, text) or " " not in text.strip():
+        if own is None or can_write(own, text):
             return [(text, whole)]
         fonts = self._embedded[(page.xref, clean_name(fontname))]
         parts = []
@@ -319,6 +334,8 @@ class FontResolver:
             else:                               # the pieces of the font have it, between them
                 parts += zip(t, each)
         words = [(t, f) for t, f in parts if t.strip()]
+        if not words:
+            return [(text, whole)]
         if sum(len(t) for t, f in words if f in fonts) * 2 < sum(len(t) for t, _ in words):
             return [(text, whole)]
         out = []

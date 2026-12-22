@@ -474,7 +474,7 @@ class GraphicsMixin:
                 raise RuntimeError("Troppo piccolo.")
             if checkpoint:
                 self._checkpoint(index)
-            pieces = [sp for l in lines for sp in l["spans"] if sp["text"].strip()]
+            pieces = self._spans_of(page, lines)
             marks = MK.find(page, lines, self.TEXT_FLAGS)
             for l in lines:
                 page.add_redact_annot(_to_text(page, self._shrink(l["bbox"])))
@@ -488,6 +488,7 @@ class GraphicsMixin:
             for m in marks:
                 m["k"] = k
             MK.place(page, marks, lambda m: [place(m["rect"].x0, m["rect"].y0) + place(m["rect"].x1, m["rect"].y1)])
+            self._keep_whole(page, place(old.x0, old.y0) + place(old.x1, old.y1), "".join(l["text"] for l in lines))
             self._touch(index)
             res = self.blocks(index)
             res["moved"] = [new.x0, new.y0, new.x0 + old.width * k, new.y0 + old.height * k]
@@ -548,14 +549,15 @@ class GraphicsMixin:
                  if (p.get("fill") is not None or p.get("color") is not None) and _inside(_reach(p), red)]
         P = lambda p: f.unrot_point(page, p)          # noqa: E731  a point of the page, where it goes
         # text wholly inside (a table's cells, the label of a box)
+        self.resolver.note(page)
         d = page.get_text("dict", flags=self.TEXT_FLAGS)
-        pieces, lines = [], []
+        lines = []
         for b in d["blocks"]:
             if b.get("type") != 0 or not _inside(fitz.Rect(b["bbox"]), area):
                 continue
             for l in self._line_list(b, page):
                 lines.append(l)
-                pieces += [sp for sp in l["spans"] if sp["text"].strip()]
+        pieces = self._spans_of(page, lines)
         images = [(r, im) for r, im in self._content_images(page) if _inside(r, area)]
         fields = [w for w in (page.widgets() or []) if _inside(fitz.Rect(w.rect), area)]
         pngs = []

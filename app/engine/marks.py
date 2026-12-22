@@ -14,12 +14,25 @@ def _shown(page, r):
 
 
 def _chars(page, flags):
-    """{box of a line: [(x0, x1) of its characters]}, displayed coordinates."""
+    """{box of a line: [(x0, x1, origin) of its characters]}, displayed coordinates."""
     out = {}
     for b in page.get_text("rawdict", flags=flags)["blocks"]:
         for l in b.get("lines", []):
-            boxes = [_shown(page, c["bbox"]) for s in l["spans"] if s.get("alpha", 255) > 0 for c in s["chars"]]
-            out[tuple(round(v, 1) for v in _shown(page, l["bbox"]))] = [(r.x0, r.x1) for r in boxes]
+            boxes = [(_shown(page, c["bbox"]), (fitz.Point(c["origin"]) * page.rotation_matrix).x) for s in l["spans"] if s.get("alpha", 255) > 0 for c in s["chars"]]
+            out[tuple(round(v, 1) for v in _shown(page, l["bbox"]))] = [(r.x0, r.x1, x) for r, x in boxes]
+    return out
+
+
+def places(page, lines, flags):
+    """For every line (Session._line_list) the (x0, x1, origin) of its characters, None when unknown."""
+    chars, out = _chars(page, flags), []
+    for l in lines:
+        xs = []
+        for part in l["parts"]:                     # a justified row: its words, with a space between
+            if xs and len(xs) < len(l["text"]) and l["text"][len(xs)] == " ":
+                xs.append((xs[-1][1], part.x0, xs[-1][1]))
+            xs += chars.get(tuple(round(v, 1) for v in part), [])
+        out.append(xs if len(xs) == len(l["text"]) else None)
     return out
 
 
@@ -93,7 +106,7 @@ def find(page, lines, flags):
             found.append({"kind": "link", "rect": r, "d": l})
     if not found:
         return []
-    chars = _chars(page, flags)
+    chars = places(page, lines, flags)
     out = []
     for m in found:
         r = m["rect"]
@@ -106,10 +119,10 @@ def find(page, lines, flags):
                     continue
             elif not l["bbox"].y0 < mid < l["bbox"].y1 or r.height > size * 2.2:
                 continue
-            xs = chars.get(tuple(round(v, 1) for v in l["bbox"]))
-            if not xs or len(xs) != len(l["text"]):
+            xs = chars[j]
+            if not xs:
                 continue
-            on = [k for k, (a, b) in enumerate(xs) if r.x0 - 0.5 <= (a + b) / 2 <= r.x1 + 0.5]
+            on = [k for k, (a, b, _) in enumerate(xs) if r.x0 - 0.5 <= (a + b) / 2 <= r.x1 + 0.5]
             while on and l["text"][on[-1]] == " ":
                 on.pop()
             while on and l["text"][on[0]] == " ":

@@ -199,6 +199,7 @@ class ExtrasMixin:
 
     def _spans(self, page):
         """Visible spans of the page in displayed coordinates, by line."""
+        self.resolver.note(page)
         out = []
         for b in page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)["blocks"]:
             for l in b.get("lines", []):
