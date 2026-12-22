@@ -54,8 +54,9 @@ async function switchTab(i) {
 }
 async function closeTab(i) {
   if (!S.tabs) return;
+  await closeEditor(true);                         // a text half written makes the document "changed"
   const t = S.tabs.tabs[i];
-  if (t && t.dirty) {
+  if (t && (t.dirty || (i === S.tabs.active && S.doc && S.doc.dirty))) {
     if (i !== S.tabs.active) await switchTab(i);
     if (!(await confirmDiscard())) return;
   }
@@ -76,7 +77,7 @@ function showWelcome() {
   closeSide();
   setDocUI(false);
   document.title = "Calamo PDF Studio";
-  $("#docName").textContent = ""; $("#dirtyDot").hidden = true;
+  $("#docName").textContent = $("#docName").title = ""; $("#dirtyDot").hidden = true;
   $("#docTabs").hidden = true; $("#stage").classList.remove("has-tabs");
   $("#stPage").textContent = "—"; $("#stTool").textContent = "";
   refreshRecent();
@@ -254,13 +255,15 @@ document.addEventListener("keydown", e => {
   }
   if (e.key === "F5" && S.doc && !topModal() && !e.target.closest("textarea, [contenteditable]")) { e.preventDefault(); e.stopImmediatePropagation(); presentStart(); return; }
   if (topModal()) return;
-  if (!S.doc || e.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (!S.doc) return;
+  // these belong to the window: they work while writing too (what is written goes in first)
   if (e.ctrlKey && e.key.toLowerCase() === "w") { e.preventDefault(); e.stopImmediatePropagation(); if (S.tabs) closeTab(S.tabs.active); }
   if (e.ctrlKey && e.key === "Tab" && S.tabs && S.tabs.tabs.length > 1) {
     e.preventDefault(); e.stopImmediatePropagation();
     const n = S.tabs.tabs.length;
     switchTab((S.tabs.active + (e.shiftKey ? n - 1 : 1)) % n);
   }
+  if (e.target.closest("input, textarea, select, [contenteditable]")) return;
   if (e.key === "Escape" && S.speak) stopSpeak();
 }, true);
 

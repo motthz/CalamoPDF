@@ -258,6 +258,7 @@ function autoPanel() {
 
 // ---------------------------------------------------------------- document
 async function openPath(path) {
+  await closeEditor(true);
   if (!(await confirmDiscard())) return;
   await guarded(async () => openResult(await call("open_path", path)), "Apertura del documento…");
 }
@@ -330,7 +331,7 @@ function loadDoc(info) {
 
 function updateInfo(info) {
   S.doc = info;
-  $("#docName").textContent = info.name;
+  $("#docName").textContent = info.name; $("#docName").title = info.path || info.name;
   $("#dirtyDot").hidden = !info.dirty;
   $("#btnUndo").disabled = !info.canUndo;
   $("#btnRedo").disabled = !info.canRedo;
@@ -621,6 +622,8 @@ function goToPage(i, at, instant) {
   S.landed = null;
   const to = S.goingTo = { P, top };
   setTimeout(() => { if (S.goingTo === to) arrived(); }, 1500);      // already there: no scroll, no end of it
+  // far away it jumps: gliding over hundreds of pages would draw every one of them first
+  if (Math.abs(i - S.current) > 3) instant = true;
   wrap.scrollTo({ top: top(), left, behavior: instant ? "instant" : "smooth" });
   setCurrent(i);
 }
@@ -629,7 +632,7 @@ function goToPage(i, at, instant) {
 function setZoom(z, anchor) {
   const wrap = $("#pages");
   const old = S.zoom;
-  z = Math.min(4, Math.max(0.25, z));
+  z = Math.min(4, Math.max(0.1, z));
   if (Math.abs(z - old) < 0.001) return;
   if (!S.pages.length) { S.zoom = z; $("#zoomVal").textContent = Math.round(z * 100) + "%"; return; }
   const ax = anchor ? anchor.x : wrap.clientWidth / 2, ay = anchor ? anchor.y : wrap.clientHeight / 2;
@@ -653,7 +656,7 @@ function zoomFit() {
   // the page being read stays where it is, whatever its new size
   const el = (S.pages[S.current] || S.pages[0]).el;
   const at = (wrap.scrollTop - el.offsetTop) / (el.offsetHeight || 1);
-  S.zoom = Math.min(2, Math.max(0.3, w / (maxW * PT)));
+  S.zoom = Math.min(2, Math.max(0.1, w / (maxW * PT)));      // a poster (A0) fits too
   S.autoFit = true;
   layoutPages();
   if (at >= 0) wrap.scrollTop = el.offsetTop + at * el.offsetHeight;
@@ -846,6 +849,7 @@ function placeCaret(ed, ev) {
 function editorKeys(e) {
   if (e.key === "Escape") { e.preventDefault(); closeEditor(false); }
   else if (e.key === "Enter" && e.ctrlKey) { e.preventDefault(); applyEditor(); }
+  if (e.ctrlKey && ["n", "w", "tab"].includes(e.key.toLowerCase())) return;       // of the window, not of the text
   e.stopPropagation();
 }
 function openEditBar(b, isNew) {
@@ -929,6 +933,15 @@ function closeEditor(apply) {
   E.ed.remove();
   $("#editBar").hidden = true;
   $$(".blk", E.P.overlay).forEach(n => n.style.visibility = "");
+}
+// "Annulla" while writing takes back what is being written, not the change made before it
+function dropTyped() {
+  const E = S.editing;
+  if (!E) return false;
+  const text = E.ed.innerText.replace(/\u00a0/g, " ").trim();
+  if (text === (E.kind === "edit" ? E.b.text.trim() : "")) return false;
+  closeEditor(false);
+  return true;
 }
 async function applyEditor() {
   const E = S.editing;
@@ -1715,7 +1728,7 @@ const COMMANDS = {
   open: openDialog, newDoc,
   save: () => save(),
   saveAs: async () => { $("#exportMenu").hidden = true; await commitPending(); await guarded(async () => { const i = await call("save_as"); if (i) { updateInfo(i); toast("Copia salvata", "ok"); } }); },
-  undo: () => guarded(async () => { closeEditor(false); closePop(); S.sel = null; S.multi = []; await afterChange(await call("undo")); updateObjButtons(); updateMulti(); }),
+  undo: () => guarded(async () => { if (dropTyped()) return; closeEditor(false); closePop(); S.sel = null; S.multi = []; await afterChange(await call("undo")); updateObjButtons(); updateMulti(); }),
   redo: () => guarded(async () => { closeEditor(false); closePop(); S.sel = null; S.multi = []; await afterChange(await call("redo")); updateObjButtons(); updateMulti(); }),
   zoomIn: () => setZoom(S.zoom * 1.2), zoomOut: () => setZoom(S.zoom / 1.2), zoomFit,
   find: () => { const was = $("#findbar").hidden; $("#findbar").hidden = false; $("#findInput").focus(); $("#findInput").select(); if (was && $("#findInput").value) searchAgain(); },
@@ -1783,7 +1796,13 @@ const COMMANDS = {
     if (ok) guarded(async () => updateLearning(await call("reset_learning")));
   },
 };
-function cmd(name) { const f = COMMANDS[name]; if (f) f(); }
+function cmd(name) {
+  const f = COMMANDS[name];
+  if (!f) return;
+  // the text being written goes in before anything else happens (another document opens, a page moves…)
+  if (S.editing && name !== "undo" && name !== "redo") Promise.resolve(closeEditor(true)).then(f);
+  else f();
+}
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-cmd]");
   if (b && !b.disabled) { cmd(b.dataset.cmd); return; }
@@ -1881,6 +1900,16 @@ document.addEventListener("keydown", e => {
   if (e.key === "F6" && S.doc) { e.preventDefault(); cmd("togglePanel"); }
   if (e.key === "PageDown") goToPage(Math.min(S.current + 1, S.pages.length - 1));
   if (e.key === "PageUp") goToPage(Math.max(S.current - 1, 0));
+  if (e.key === "Home") { e.preventDefault(); goToPage(0); }
+  if (e.key === "End") { e.preventDefault(); goToPage(S.pages.length - 1); }
+  // the arrows and the space bar move the pages, as in every reader (on a button the space presses it)
+  const wrap = $("#pages"), page = wrap.clientHeight * 0.85;
+  const by = { ArrowDown: [0, 60], ArrowUp: [0, -60], ArrowRight: [60, 0], ArrowLeft: [-60, 0], " ": [0, e.shiftKey ? -page : page] }[e.key];
+  if (by && !e.altKey && !(e.key === " " && e.target.closest("button, a, summary"))) {
+    e.preventDefault();
+    arrived();                                    // the user takes over, as with the wheel
+    wrap.scrollBy({ left: by[0], top: by[1], behavior: e.key === " " ? "smooth" : "instant" });
+  }
 });
 
 // tooltips
