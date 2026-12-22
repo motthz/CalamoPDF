@@ -568,7 +568,7 @@ async function cropRect(P, rect) {
 Object.assign(COMMANDS, {
   cropTool: () => setTool("crop"),
   cropMargins: () => guarded(async () => {
-    const m = ["cropT", "cropR", "cropB", "cropL"].map(id => +$("#" + id).value || 0);
+    const m = ["cropT", "cropR", "cropB", "cropL"].map(id => numOf("#" + id, 0));
     const r = await call("crop_pages", $("#cropPages").value, null, m, false);
     S.inkCache = {};
     await afterChange(r);
@@ -735,7 +735,7 @@ Object.assign(COMMANDS, {
   bates: () => guarded(async () => {
     const [where, align] = $("#batesPos").value.split("-");
     const r = await call("stamp_pages", { [where]: "{bates}", align, size: 9, bates_prefix: $("#batesPrefix").value,
-      bates_start: +$("#batesStart").value || 1, bates_digits: +$("#batesDigits").value || 6 });
+      bates_start: Math.floor(numOf("#batesStart", 1)), bates_digits: Math.floor(numOf("#batesDigits", 6)) });
     await afterChange(r);
     toast(`Numerate ${plural(r.stamped, "pagina", "pagine")} (Ctrl+Z per annullare)`, "ok");
   }),

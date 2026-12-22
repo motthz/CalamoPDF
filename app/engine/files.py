@@ -6,7 +6,7 @@ import re
 import pymupdf as fitz
 
 from .editing import parse_pages
-from .storage import gc
+from .storage import gc, open_pdf
 
 
 def _open(src, password=None):
@@ -14,7 +14,7 @@ def _open(src, password=None):
     if isinstance(src, (tuple, list)):
         doc = fitz.open(stream=src[1], filetype="pdf")
     else:
-        doc = fitz.open(src)
+        doc = open_pdf(src)
     if doc.needs_pass and not (password and doc.authenticate(password)):
         name = src[0] if isinstance(src, (tuple, list)) else os.path.basename(src)
         raise RuntimeError(f"“{name}” è protetto da password: aprilo e salvane una copia senza password.")
@@ -23,12 +23,9 @@ def _open(src, password=None):
 
 def describe(path):
     """Name, pages and size of a PDF, for the list of files to merge."""
-    try:
-        doc = fitz.open(path)
-        locked = doc.needs_pass
-        pages = 0 if locked else len(doc)
-    except Exception:
-        raise RuntimeError(f"“{os.path.basename(path)}” non è un PDF valido.")
+    doc = open_pdf(path)
+    locked = doc.needs_pass
+    pages = 0 if locked else len(doc)
     return {"path": path, "name": os.path.basename(path), "pages": pages, "locked": bool(locked),
             "size": os.path.getsize(path)}
 

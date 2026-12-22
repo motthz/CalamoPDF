@@ -95,6 +95,12 @@ const objOf = (P, id) => P && P.data && (P.data.objects || []).find(o => String(
 function selectObj(sel) {
   const old = S.sel;
   S.sel = sel;
+  if (S.multi && S.multi.length) {          // another choice, an empty point, another tool
+    const Q = pageOf(S.multi[0].page);
+    S.multi = [];
+    if (Q) drawOverlay(Q);
+    updateMulti();
+  }
   if (old && pageOf(old.page)) drawOverlay(pageOf(old.page));
   if (sel && pageOf(sel.page) && (!old || old.page !== sel.page)) drawOverlay(pageOf(sel.page));
   updateObjButtons();
@@ -384,7 +390,7 @@ Object.assign(COMMANDS, {
   stampPages: () => guarded(async () => {
     const r = await call("stamp_pages", {
       header: $("#stHeader").value, footer: $("#stFooter").value, align: $("#stAlign").value,
-      size: parseFloat($("#stSize").value) || 10, pages: $("#stPages").value, start: parseInt($("#stStart").value) || 1,
+      size: numOf("#stSize", 10), pages: $("#stPages").value, start: Math.floor(numOf("#stStart", 1)),
       watermark: $("#stWatermark").value, wm_opacity: (+$("#stOpacity").value || 18) / 100, wm_color: $("#stWmColor").value,
     });
     await afterChange(r);
@@ -599,7 +605,7 @@ $$("#splitModes input:not([type=radio])").forEach(i => {
 });
 $("#splitGo").onclick = () => guarded(async () => {
   const mode = $("#splitModes input[type=radio]:checked").value;
-  const value = { every: +$("#splitN").value || 1, ranges: $("#splitRanges").value, size: +$("#splitMB").value || 10 }[mode] ?? null;
+  const value = { every: Math.floor(numOf("#splitN", 1)), ranges: $("#splitRanges").value, size: numOf("#splitMB", 10) }[mode] ?? null;
   const r = await call("split_file", FM.split.path, mode, value);
   if (!r) return;
   $("#filesModal").hidden = true;
@@ -743,7 +749,7 @@ function startElementDrag(P, e) {
     document.body.classList.remove("dragging-el");
     clearGuides(P);
     if (!ghost) {
-      if (isGfx && S.tool === "select") selectObj(null);     // a click on a drawing: nothing chosen
+      if (S.tool === "select") pickOne(P, isGfx ? "gfx" : isInk ? "ink" : "blk", item.id);     // chosen: it can be aligned
       return;
     }
     S.suppressClick = Date.now();

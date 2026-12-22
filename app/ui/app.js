@@ -48,6 +48,12 @@ async function guarded(fn, busyText) {
 }
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 const scale = () => S.zoom * PT;
+// the number written in a field, within its limits; empty or not a number = the usual value
+function numOf(sel, usual) {
+  const i = $(sel), v = parseFloat(i.value);
+  if (Number.isNaN(v)) return usual;
+  return Math.min(i.max === "" ? Infinity : +i.max, Math.max(i.min === "" ? -Infinity : +i.min, v));
+}
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -61,7 +67,7 @@ function toast(msg, kind = "", action) {
     if (action.doc) el.classList.add("of-doc");       // it acts on the document it speaks of: gone with it
     const b = document.createElement("button");
     b.textContent = action.label;
-    b.onclick = () => { action.run(); close(); };
+    b.onclick = () => { guarded(async () => action.run()); close(); };
     el.appendChild(b);
   }
   $("#toasts").appendChild(el);
@@ -109,10 +115,12 @@ function modal(title, text, buttons, input, type) {
     const back = document.activeElement;
     const done = value => {
       $("#modal").hidden = true; inp.onkeydown = null; S.modalDone = null;
+      if (busyCount) $("#busy").hidden = false;
       if (back && back.isConnected && back.closest(".modal-back")) back.focus(); else if (document.activeElement) document.activeElement.blur();
       resolve(input == null ? value : (value ? inp.value.trim() : null));
     };
     S.modalDone = done;
+    $("#busy").hidden = true;                 // while Calamo waits for an answer it is not working
     buttons.forEach(([label, value, cls]) => {
       const b = document.createElement("button");
       b.className = "btn sm " + (cls || "");
@@ -671,6 +679,8 @@ function bindOverlay(P) {
       const blk = e.target.closest(".blk"), ink = e.target.closest(".ink");
       if (ink) return openInk(P, (P.data.ink || []).find(l => l.id === +ink.dataset.id), ink);
       if (blk) return startEdit(P, P.data.blocks.find(b => b.id === +blk.dataset.id), e);
+      if ((P.data.turned || []).some(r => pt.x >= r[0] && pt.x <= r[2] && pt.y >= r[1] && pt.y <= r[3]))
+        toast("Questo testo è scritto di traverso: per modificarlo ruota la pagina finché è diritto.");
     } else if (S.tool === "text") {
       startNewText(P, pt);
     } else if (toolClick(P, e, pt)) {
@@ -930,6 +940,8 @@ function positionPop() {
   pop.style.top = top + "px";
   pop.style.left = Math.min(Math.max(r.left, 12), window.innerWidth - w - 12) + "px";
 }
+// its pictures arrive later and make it taller: it must not leave the window
+if (window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(positionPop)).observe($("#inkPop"));
 function closePop() {
   if (!S.pop) return;
   // give the keyboard back to the page, so the shortcuts work again
@@ -1653,6 +1665,7 @@ async function doExport(kind) {
     if (!r) return;
     pagesRead();
     const extra = kind === "xlsx" ? ` (${plural(r.sheets, "foglio", "fogli")})` : "";
+    if (kind === "xlsx" && !r.sheets) return toast(`In questo documento non c'è testo da mettere in un foglio: “${r.name}” è vuoto.`, "warn");
     toast(`Esportato “${r.name}”${extra}`, "ok", { label: "Apri", run: () => call("reveal", r.path) });
   }, `Esportazione in ${kind === "docx" ? "Word" : "Excel"}…`);
 }
@@ -1746,6 +1759,7 @@ $$("#tabs button").forEach(b => b.onclick = () => {
 // new-text style panel
 $("#newFont").onchange = e => S.newStyle.family = e.target.value;
 $("#newSize").oninput = e => { const v = parseFloat(e.target.value); if (v >= 1 && v <= 400) S.newStyle.size = v; };
+$("#newSize").onchange = e => { e.target.value = S.newStyle.size; };      // empty or out of limits: the size really used
 $("#newColor").oninput = e => S.newStyle.color = e.target.value;
 $("#newBold").onclick = e => { S.newStyle.bold = e.currentTarget.classList.toggle("on"); };
 $("#newItalic").onclick = e => { S.newStyle.italic = e.currentTarget.classList.toggle("on"); };
@@ -1822,6 +1836,7 @@ document.addEventListener("keydown", e => {
   const tools = { n: "view", m: "edit", t: "text", h: "hand", e: "erase", r: "mark", a: "annotate", f: "insert", x: "redact", o: "select" };
   if (tools[k]) setTool(tools[k]);
   if ((e.key === "Delete" || e.key === "Backspace") && S.sel) { e.preventDefault(); deleteSelected(); }
+  else if (e.key === "Delete" && S.tool === "select" && S.multi.length) toast("Testi e disegni della pagina si cancellano con la Gomma (E).");
   if (e.key === "Escape") { if (!$("#findbar").hidden) cmd("findClose"); closePop(); }
   if (e.key === "F6" && S.doc) { e.preventDefault(); cmd("togglePanel"); }
   if (e.key === "PageDown") goToPage(Math.min(S.current + 1, S.pages.length - 1));

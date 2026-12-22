@@ -16,7 +16,7 @@ import pymupdf as fitz
 from PIL import Image
 
 from .storage import path as data_path
-from .storage import gc
+from .storage import gc, open_pdf
 
 MARK_TYPES = {"highlight": fitz.PDF_ANNOT_HIGHLIGHT, "underline": fitz.PDF_ANNOT_UNDERLINE,
               "strike": fitz.PDF_ANNOT_STRIKE_OUT}
@@ -153,7 +153,7 @@ class EditingMixin:
     def merge_pdf(self, path, after=None):
         """Add the pages of another PDF (at the end, or after page `after`)."""
         with self.lock:
-            other = fitz.open(path)
+            other = open_pdf(path)
             if other.needs_pass:
                 raise RuntimeError("Il PDF da unire è protetto da password.")
             n, m = len(self.doc), len(other)
@@ -822,16 +822,16 @@ class EditingMixin:
         with self.lock:
             n = len(self.doc)
             pages = parse_pages(spec.get("pages", ""), n)
-            start = int(spec.get("start") or 1)
+            start = int(spec.get("start", 1))
             size = float(spec.get("size") or 10)
             color = _hex(spec.get("color") or "#333333", (0.2, 0.2, 0.2))
             align = spec.get("align", "center")
             margin = float(spec.get("margin") or 24)
             font = fitz.Font("helv")
             today = datetime.date.today().strftime("%d/%m/%Y")
-            fname = os.path.splitext(os.path.basename(self.path or "Documento.pdf"))[0]
+            fname = os.path.splitext(os.path.basename(self.path or self.title or "Documento.pdf"))[0]
             wm = (spec.get("watermark") or "").strip()
-            bates0 = int(spec.get("bates_start") or 1)          # Bates numbering: PREFIX000001...
+            bates0 = int(spec.get("bates_start", 1))          # Bates numbering: PREFIX000001...
             digits = max(1, min(int(spec.get("bates_digits") or 6), 12))
             if not (spec.get("header") or "").strip() and not (spec.get("footer") or "").strip() and not wm:
                 raise RuntimeError("Scrivi un'intestazione, un piè di pagina o una filigrana.")
@@ -871,7 +871,7 @@ class EditingMixin:
         """What changed between this document and another version of it: per page, the
         boxes (on this document) of what differs, and the text added / removed."""
         with self.lock:
-            other = fitz.open(path)
+            other = open_pdf(path)
             if other.needs_pass:
                 raise RuntimeError("Il PDF da confrontare è protetto da password.")
             pages = []

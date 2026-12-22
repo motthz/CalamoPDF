@@ -402,6 +402,22 @@ def t_second_audit():
     s.save(P("tagliato2.pdf"))
     ok("salvato, non lo è più", not s.info()["repaired"])
 
+    # a picture renamed .pdf: MuPDF would open it, and fail at the first change
+    from PIL import Image as Im
+    from engine import storage
+    buf = io.BytesIO()
+    Im.new("RGB", (60, 40), (200, 0, 0)).save(buf, "PNG")
+    open(P("foto.pdf"), "wb").write(buf.getvalue())
+    for what, fn in (("aprire", lambda: Session().open(P("foto.pdf"))), ("unire", lambda: files.describe(P("foto.pdf"))),
+                     ("inserire", lambda: s.merge_pdf(P("foto.pdf"))), ("confrontare", lambda: s.compare_with(P("foto.pdf")))):
+        try:
+            fn()
+            ok(f"un'immagine chiamata .pdf è rifiutata: {what}", False)
+        except Exception as e:
+            ok(f"un'immagine chiamata .pdf è rifiutata: {what}", "non è un PDF" in storage.friendly(e), e)
+    ok("errori del sistema detti in italiano", "non c'è più" in storage.friendly(FileNotFoundError(2, "No such file", "/x/a.pdf"))
+       and "a.pdf" in storage.friendly(FileNotFoundError(2, "No such file", "/x/a.pdf")))
+
     open(P("finto.p12"), "wb").write(b"non sono un certificato")
     try:
         signing.check_certificate_file(P("finto.p12"))

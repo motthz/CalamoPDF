@@ -247,7 +247,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 raise RuntimeError(f"Non ho il permesso di leggere “{os.path.basename(path)}”.")
             try:
                 doc = fitz.open(stream=data, filetype="pdf")
-                if not doc.needs_pass and not len(doc):
+                if not doc.is_pdf or (not doc.needs_pass and not len(doc)):
                     raise ValueError("no pages")
             except Exception:
                 raise RuntimeError(f"“{os.path.basename(path)}” non è un PDF valido o è troppo danneggiato. "
@@ -682,7 +682,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             # page text: it is filled in with Compila or moved as an object
             over = [_shown(page, w.rect) for w in (page.widgets() or [])]
             over += [_shown(page, a.rect) for a in page.annots() if a.type[1] in ("FreeText", "Stamp")]
-            out = []
+            out, turned = [], []             # turned: text not horizontal on screen, not editable as it is
             for bi, b in enumerate(d["blocks"]):
                 if b.get("type") != 0:
                     continue
@@ -693,6 +693,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                         continue
                 lines = self._line_list(b, page)
                 if not lines or not "".join(x["text"] for x in lines).strip():
+                    if not lines and any(s["text"].strip() and s.get("alpha", 255) > 0 for l in b["lines"] for s in l["spans"]):
+                        turned.append(list(_shown(page, b["bbox"])))
                     continue
                 brect = _shown(page, b["bbox"])
                 text, _, _ = self._paragraph(lines, brect)
@@ -710,7 +712,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     "firstBaseline": o0[1],
                 })
             styles = self.hands[index].listing(self.ink.get(index, [])) if index in self.hands else []
-            return {"blocks": out, "ink": self._ink_public(index), "styles": styles,
+            return {"blocks": out, "turned": turned, "ink": self._ink_public(index), "styles": styles,
                     "objects": self.objects(index), "links": self.links(index),
                     "version": self.page_versions.get(index, 0)}
 

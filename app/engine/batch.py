@@ -4,6 +4,7 @@ flatten, grayscale. Every result is a new file in the chosen folder; the origina
 import os
 
 from . import files as FILES
+from .storage import friendly
 
 ACTIONS = {
     "compress": "leggero", "repair": "riparato", "pdfa": "PDF-A", "unlock": "senza password",
@@ -80,5 +81,5 @@ def run(paths, action, opts, folder, progress=None, cancelled=None):
                 s.save(out)
             results.append({"name": name, "ok": True, "out": out, "note": note})
         except Exception as e:
-            results.append({"name": name, "ok": False, "error": str(e) or e.__class__.__name__})
+            results.append({"name": name, "ok": False, "error": friendly(e)})
     return {"results": results, "folder": folder, "ok": sum(1 for r in results if r["ok"]), "total": len(paths)}

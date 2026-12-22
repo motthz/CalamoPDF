@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 
@@ -22,6 +23,48 @@ def save_json(name, data):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
     os.replace(tmp, path(name))
+
+
+def friendly(e):
+    """What to tell the user about an error: ours are already sentences in Italian, those of
+    Python and of the libraries are not."""
+    if type(e) is RuntimeError and str(e):
+        return str(e)
+    name = os.path.basename(str(getattr(e, "filename", None) or ""))
+    if isinstance(e, FileNotFoundError):
+        return f"Il file “{name}” non c'è più: è stato spostato o eliminato." if name else "Il file non c'è più."
+    if isinstance(e, PermissionError):
+        return f"Non posso usare “{name or 'il file'}”: è aperto in un altro programma o protetto. Chiudilo e riprova."
+    if isinstance(e, OSError) and e.errno == errno.ENOSPC:
+        return "Non c'è più spazio sul disco."
+    if e.__class__.__name__ == "UnidentifiedImageError":
+        return "Il file scelto non è un'immagine che si può leggere."
+    return f"Operazione non riuscita ({e.__class__.__name__}{': ' + str(e)[:140] if str(e) else ''})."
+
+
+def open_pdf(path):
+    """A PDF chosen by the user. MuPDF looks at the content, not at the name: a picture
+    renamed .pdf would open, and every page operation on it would fail later."""
+    name = os.path.basename(path)
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except FileNotFoundError:
+        raise RuntimeError(f"Il file “{name}” non c'è più: è stato spostato o eliminato.")
+    except PermissionError:
+        raise RuntimeError(f"Non ho il permesso di leggere “{name}”.")
+    return pdf_from(data, name)
+
+
+def pdf_from(data, name):
+    import pymupdf as fitz
+    try:
+        doc = fitz.open(stream=data, filetype="pdf")
+        if not doc.is_pdf:
+            raise RuntimeError
+    except Exception:
+        raise RuntimeError(f"“{name}” non è un PDF valido.")
+    return doc
 
 
 def gc(doc, best=3):

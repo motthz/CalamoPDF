@@ -569,6 +569,14 @@ function snapDrag(P, rect, d, self) {
 }
 function clearGuides(P) { $$(".guide", P ? P.overlay : document).forEach(n => n.remove()); }
 
+// a simple click on a text or a drawing chooses it alone
+function pickOne(P, kind, id) {
+  selectObj(null);
+  const it = itemsOf(P).find(x => x.kind === kind && String(x.id) === String(id));
+  S.multi = it ? [{ page: P.i, ...it }] : [];
+  S.pages.forEach(drawOverlay);
+  updateMulti();
+}
 // Maiusc+clic: choose several elements of a page
 function multiSelectDown(P, e) {
   if (S.tool !== "select" || !e.shiftKey) return false;

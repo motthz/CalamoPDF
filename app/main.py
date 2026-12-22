@@ -33,7 +33,7 @@ from engine.handreader import READER  # noqa: E402
 from engine.document import Session  # noqa: E402
 from engine.sync import PDF_LOCK  # noqa: E402
 from engine.ocr import available_languages  # noqa: E402
-from engine.storage import load_json, save_json  # noqa: E402
+from engine.storage import friendly, load_json, save_json  # noqa: E402
 import updater  # noqa: E402
 
 VERSION = "1.7.4"
@@ -89,7 +89,7 @@ def safe(fn):
             return {"ok": True, "data": fn(self, *args)}
         except Exception as e:  # surface every engine error as a toast in the UI
             traceback.print_exc()
-            return {"ok": False, "error": str(e) or e.__class__.__name__}
+            return {"ok": False, "error": friendly(e)}
     wrapper.__name__ = fn.__name__
     return wrapper
 
@@ -276,7 +276,7 @@ class Api:
             self._js(f"app.updateReady({json.dumps(info)})")
         except Exception as e:
             traceback.print_exc()
-            self._js(f"app.updateFailed({json.dumps(str(e))})")
+            self._js(f"app.updateFailed({json.dumps(friendly(e))})")
         finally:
             self._downloading = False
 
@@ -442,7 +442,7 @@ class Api:
         return path if path.lower().endswith("." + ext) else path + "." + ext
 
     def _base(self):
-        return os.path.splitext(os.path.basename(self._s.path or "Documento.pdf"))[0]
+        return os.path.splitext(os.path.basename(self._s.path or self._s.title or "Documento.pdf"))[0]
 
     # ---------------------------------------------------------------- pages
     @safe
@@ -475,7 +475,7 @@ class Api:
         if not self._s.doc:
             raise RuntimeError("Nessun documento aperto.")
         with self._s.lock:
-            return (os.path.basename(self._s.path or "Documento.pdf"), self._s.doc.tobytes())
+            return (os.path.basename(self._s.path or self._s.title or "Documento.pdf"), self._s.doc.tobytes())
 
     @safe
     def pick_pdfs(self, multiple=True):
@@ -771,7 +771,7 @@ class Api:
         return self._s.save_protected(path, user_pw, owner_pw, allow_print, allow_copy, allow_edit) if path else None
 
     def _ask_export_path(self, ext, label):
-        base = os.path.splitext(os.path.basename(self._s.path or "Documento.pdf"))[0]
+        base = os.path.splitext(os.path.basename(self._s.path or self._s.title or "Documento.pdf"))[0]
         res = self._window.create_file_dialog(_dialog_kind("SAVE"), save_filename=f"{base}.{ext}",
                                              file_types=(f"{label} (*.{ext})",))
         if not res:
