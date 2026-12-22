@@ -456,7 +456,12 @@ function sizePage(P) {
   return tw;
 }
 function layoutPages() {
-  S.pages.forEach(P => { sizePage(P); P.renderKey = null; });
+  // the marks over a page follow its new size at once; those of the pages out of sight are put
+  // away until they are drawn again: at the old size they would stick out and widen the area
+  S.pages.forEach(P => {
+    sizePage(P); P.renderKey = null;
+    if (P.visible && P.data) drawOverlay(P); else P.overlay.hidden = true;
+  });
   S.pages.filter(P => P.visible).forEach(P => loadPage(P));
   $("#zoomVal").textContent = Math.round(S.zoom * 100) + "%";
 }
@@ -518,6 +523,7 @@ async function loadThumb(P) {
 function drawOverlay(P) {
   if (!P.data) return;
   const s = scale(), ov = P.overlay;
+  ov.hidden = false;
   $$(".gfx, .blk, .ink, .hit, .obj, .diff, .multi-box, .ruler, .guide", ov).forEach(n => n.remove());
   const frag = document.createDocumentFragment();
   drawGraphics(P, frag, s);
@@ -599,15 +605,23 @@ function arrived(e) {
   S.landed = top;
 }
 ["wheel", "pointerdown", "scrollend"].forEach(ev => $("#pages").addEventListener(ev, arrived, { passive: true }));
-function goToPage(i, y, instant) {
+// at: a height of the page, or the box [x0, y0, x1, y1] to bring in sight
+function goToPage(i, at, instant) {
   const P = S.pages[i];
   if (!P) return;
   const wrap = $("#pages");
+  const box = Array.isArray(at) ? at : null, y = box ? box[1] : at;
+  // on a page wider than the window the box may be off to one side
+  let left = wrap.scrollLeft;
+  if (box) {
+    const x0 = P.el.offsetLeft + box[0] * scale() - 30, x1 = P.el.offsetLeft + box[2] * scale() + 30;
+    if (x0 < left || x1 > left + wrap.clientWidth) left = x1 - x0 > wrap.clientWidth ? x0 : (x0 + x1 - wrap.clientWidth) / 2;
+  }
   const top = () => P.el.offsetTop - 24 + (y ? y * scale() - wrap.clientHeight / 3 : 0);
   S.landed = null;
   const to = S.goingTo = { P, top };
   setTimeout(() => { if (S.goingTo === to) arrived(); }, 1500);      // already there: no scroll, no end of it
-  wrap.scrollTo({ top: top(), behavior: instant ? "instant" : "smooth" });
+  wrap.scrollTo({ top: top(), left, behavior: instant ? "instant" : "smooth" });
   setCurrent(i);
 }
 
@@ -617,15 +631,20 @@ function setZoom(z, anchor) {
   const old = S.zoom;
   z = Math.min(4, Math.max(0.25, z));
   if (Math.abs(z - old) < 0.001) return;
+  if (!S.pages.length) { S.zoom = z; $("#zoomVal").textContent = Math.round(z * 100) + "%"; return; }
   const ax = anchor ? anchor.x : wrap.clientWidth / 2, ay = anchor ? anchor.y : wrap.clientHeight / 2;
-  const fx = (wrap.scrollLeft + ax) / old, fy = (wrap.scrollTop + ay) / old;
+  // the point under the mouse (or in the middle) stays there: it is a point of a page, since
+  // the space around the pages does not grow with them
+  const X = wrap.scrollLeft + ax, Y = wrap.scrollTop + ay;
+  const P = S.pages.find(p => p.el.offsetTop + p.el.offsetHeight + 28 >= Y) || S.pages[S.pages.length - 1];
+  const fx = (X - P.el.offsetLeft) / P.el.offsetWidth, fy = (Y - P.el.offsetTop) / P.el.offsetHeight;
   S.zoom = z;
   S.landed = null;
   S.autoFit = false;
   closeEditor(true); closePop();
   layoutPages();
-  wrap.scrollLeft = fx * z - ax;
-  wrap.scrollTop = fy * z - ay;
+  wrap.scrollLeft = P.el.offsetLeft + fx * P.el.offsetWidth - ax;
+  wrap.scrollTop = P.el.offsetTop + fy * P.el.offsetHeight - ay;
 }
 function zoomFit() {
   if (!S.pages.length) return;
@@ -736,13 +755,14 @@ function startRect(P, e, done) {
   r.className = "sel-rect";
   P.overlay.appendChild(r);
   let b = a;
+  const quit = onEscape(() => { stop(); r.remove(); });
+  const stop = () => { quit(); window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
   const move = ev => {
-    b = pagePoint(P, ev);
+    b = inPage(P, pagePoint(P, ev));
     Object.assign(r.style, box([Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)], s));
   };
   const up = async () => {
-    window.removeEventListener("mousemove", move);
-    window.removeEventListener("mouseup", up);
+    stop();
     r.remove();
     const rect = [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)];
     if (rect[2] - rect[0] < 3 && rect[3] - rect[1] < 3) return;
@@ -1206,7 +1226,7 @@ function highlightInkItem(id) {
 function flashInk(page, id) {
   const l = (S.inkCache[page] || []).find(x => x.id === id);
   if (!l) return;
-  goToPage(page, l.bbox[1]);
+  goToPage(page, l.bbox);
   const el = $(`.ink[data-id="${id}"]`, S.pages[page].overlay);
   if (el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
 }
@@ -1647,7 +1667,7 @@ function goToHit() {
   $("#findCount").textContent = `${S.hitIdx + 1} di ${S.hits.length}${h.fuzzy ? " · simile" : ""}`;
   $("#findCount").title = h.fuzzy ? "Parola scritta a mano quasi uguale a quella cercata (la lettura può contenere errori)" : "";
   S.pages.forEach(drawOverlay);
-  goToPage(h.page, h.bbox[1]);
+  goToPage(h.page, h.bbox);
 }
 $("#findInput").addEventListener("input", runSearch);
 $("#findInput").addEventListener("keydown", e => {

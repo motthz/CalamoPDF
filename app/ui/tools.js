@@ -126,6 +126,19 @@ function flatRect(r) {
   toast("Trascina in diagonale: il riquadro deve avere una larghezza e un'altezza.");
   return true;
 }
+// Esc while the mouse is dragging leaves everything as it was; returns how to stop listening
+function onEscape(fn) {
+  const key = e => {
+    if (e.key !== "Escape") return;
+    e.preventDefault(); e.stopPropagation();
+    window.addEventListener("mouseup", () => { S.suppressClick = Date.now(); }, { once: true, capture: true });   // not a click
+    fn();
+  };
+  window.addEventListener("keydown", key, true);
+  return () => window.removeEventListener("keydown", key, true);
+}
+// a drag that goes off the page ends at its edge: what is outside would not be seen
+function inPage(P, pt) { return { x: Math.min(Math.max(pt.x, 0), P.w), y: Math.min(Math.max(pt.y, 0), P.h) }; }
 // a drag on the page: rectangle (and the two end points, for arrows)
 function startDrag(P, e, done, cls = "sel-rect") {
   e.preventDefault();
@@ -134,11 +147,12 @@ function startDrag(P, e, done, cls = "sel-rect") {
   r.className = cls;
   P.overlay.appendChild(r);
   let b = a;
+  const quit = onEscape(() => { stop(); r.remove(); });
+  const stop = () => { quit(); window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
   const rectOf = () => [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)];
-  const move = ev => { b = pagePoint(P, ev); Object.assign(r.style, box(rectOf(), s)); };
+  const move = ev => { b = inPage(P, pagePoint(P, ev)); Object.assign(r.style, box(rectOf(), s)); };
   const up = async () => {
-    window.removeEventListener("mousemove", move);
-    window.removeEventListener("mouseup", up);
+    stop();
     r.remove();
     const rect = rectOf();
     if (rect[2] - rect[0] < 3 && rect[3] - rect[1] < 3) return;
@@ -199,10 +213,10 @@ function dragObject(P, o, e, resize) {
     }
     if (el) Object.assign(el.style, box(rect, s, 2));
   };
+  const quit = onEscape(() => { stop(); if (el) Object.assign(el.style, box(r0, s, 2)); });
+  const stop = () => { quit(); clearGuides(P); window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
   const up = async () => {
-    window.removeEventListener("mousemove", move);
-    window.removeEventListener("mouseup", up);
-    clearGuides(P);
+    stop();
     if (!moved) return;
     await guarded(async () => objectsChanged(P, await call("move_object", P.i, o.src, o.id, rect)));
   };
@@ -412,7 +426,7 @@ Object.assign(COMMANDS, {
     renderSensitive();
     if (hits.length) toast(`Trovati ${plural(hits.length, "dato", "dati")} da oscurare: controllali e premi Oscura i selezionati.`, "ok");
     S.pages.forEach(drawOverlay);
-    if (hits.length) goToPage(hits[0].page, hits[0].bbox[1]);
+    if (hits.length) goToPage(hits[0].page, hits[0].bbox);
     else toast("Nessun dato sensibile trovato.", "ok");
   }, "Ricerca dei dati sensibili…"),
   redactSelected: async () => {
@@ -464,7 +478,7 @@ function renderSensitive() {
     <span><b>${esc(h.text)}</b><small>${esc(h.label)} · pagina ${h.page + 1}</small></span></label>`).join("")
     + (S.sens.length > MAX ? `<p class="muted small">…e altri ${S.sens.length - MAX} (${S.sens.slice(MAX).filter(h => h.on).length} selezionati). Sono tutti segnati sulle pagine.</p>` : "");
   $$("input", L).forEach(c => c.onchange = () => { S.sens[+c.dataset.k].on = c.checked; S.pages.forEach(drawOverlay); $("#redactBtn").disabled = !S.sens.some(h => h.on); });
-  $$(".sens-item span", L).forEach((sp, k) => sp.onclick = e => { e.preventDefault(); goToPage(S.sens[k].page, S.sens[k].bbox[1]); });
+  $$(".sens-item span", L).forEach((sp, k) => sp.onclick = e => { e.preventDefault(); goToPage(S.sens[k].page, S.sens[k].bbox); });
   $("#redactBtn").disabled = !S.sens.some(h => h.on);
 }
 function renderCompare(r) {
@@ -474,7 +488,7 @@ function renderCompare(r) {
       ${p.added.length ? `<span class="add">+ ${esc(p.added.join(" ").slice(0, 160))}</span>` : ""}
       ${p.removed.length ? `<span class="del">− ${esc(p.removed.join(" ").slice(0, 160))}</span>` : ""}</button>`).join("")
     + (S.diffs.length ? `<button class="btn ghost sm" id="cmpClear">Togli i segni del confronto</button>` : "");
-  $$("#cmpList .cmp-item").forEach(b => b.onclick = () => { const p = r.pages.filter(x => x.status !== "same")[+b.dataset.k]; if (p.page < S.pages.length) goToPage(p.page, p.boxes[0] && p.boxes[0][1]); });
+  $$("#cmpList .cmp-item").forEach(b => b.onclick = () => { const p = r.pages.filter(x => x.status !== "same")[+b.dataset.k]; if (p.page < S.pages.length) goToPage(p.page, p.boxes[0]); });
   const c = $("#cmpClear");
   if (c) c.onclick = () => { S.diffs = []; $("#cmpList").innerHTML = ""; S.pages.forEach(drawOverlay); };
 }
@@ -497,7 +511,7 @@ async function refreshComments() {
     const c = list[+el.dataset.k];
     el.onclick = async e => {
       const a = e.target.closest("[data-a]");
-      if (!a) { goToPage(c.page, c.rect[1]); flashBox(c.page, c.rect); return; }
+      if (!a) { goToPage(c.page, c.rect); flashBox(c.page, c.rect); return; }
       if (a.dataset.a === "del") {
         await guarded(async () => { await call("delete_object", c.page, "annot", c.id); await afterChange(); refreshComments(); });
       } else editNote(c.page, { id: c.id, label: c.type, content: c.text });
@@ -687,10 +701,13 @@ function startResize(P, e, el, item, kind) {
     rect = [bb[0], bb[1], bb[0] + w, bb[1] + h];
     Object.assign(out.style, box(rect, s, 2));
   };
-  const up = async () => {
-    window.removeEventListener("mousemove", move);
-    window.removeEventListener("mouseup", up);
+  const quit = onEscape(() => { stop(); out.remove(); el.classList.remove("drag-src"); });
+  const stop = () => {
+    quit(); window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up);
     document.body.classList.remove("resizing-el");
+  };
+  const up = async () => {
+    stop();
     S.suppressClick = Date.now();
     if (Math.abs(rect[2] - bb[2]) + Math.abs(rect[3] - bb[3]) < 1) { out.remove(); el.classList.remove("drag-src"); return; }
     await guarded(async () => {
@@ -751,11 +768,14 @@ function startElementDrag(P, e) {
     }
     ghost.style.transform = `translate(${d.x * s}px, ${d.y * s}px)`;
   };
-  const up = async () => {
-    window.removeEventListener("mousemove", move);
-    window.removeEventListener("mouseup", up);
+  const quit = onEscape(() => { stop(); if (ghost) ghost.remove(); el.classList.remove("drag-src"); });
+  const stop = () => {
+    quit(); window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up);
     document.body.classList.remove("dragging-el");
     clearGuides(P);
+  };
+  const up = async () => {
+    stop();
     if (!ghost) {
       if (S.tool === "select") pickOne(P, isGfx ? "gfx" : isInk ? "ink" : "blk", item.id);     // chosen: it can be aligned
       return;

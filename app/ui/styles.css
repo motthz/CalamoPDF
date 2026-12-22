@@ -209,9 +209,10 @@ input, select, textarea { font: inherit; color: var(--text); }
 
 /* ---------- Stage ---------- */
 .stage { position: relative; min-width: 0; background: var(--stage); }
-.pages { position: absolute; inset: 0; overflow: auto; padding: 34px 40px 80px; display: flex; flex-direction: column; align-items: center; gap: 28px; }
+.pages { position: absolute; inset: 0; overflow: auto; padding: 34px 40px 80px; display: flex; flex-direction: column; align-items: flex-start; gap: 28px; }
 .page {
   position: relative; background: #fff; box-shadow: var(--page-shadow); border-radius: 2px; flex: none;
+  margin-inline: auto;                    /* centred, and when wider than the window nothing is cut on the left */
   transition: box-shadow .2s;
 }
 .page > img.render { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }

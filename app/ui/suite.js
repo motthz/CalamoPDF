@@ -442,7 +442,7 @@ function renderFieldList(list) {
     const f = list[+el.dataset.k];
     el.onclick = async e => {
       const a = e.target.closest("[data-a]");
-      if (!a) { goToPage(f.page, f.rect[1]); flashBox(f.page, f.rect); return; }
+      if (!a) { goToPage(f.page, f.rect); flashBox(f.page, f.rect); return; }
       if (a.dataset.a === "del") await guarded(async () => fieldsChanged(await call("delete_field", f.page, f.id)));
       else renameField(f);
     };
