@@ -421,8 +421,10 @@ class GraphicsMixin:
         with self.lock:
             page = self.doc[index]
             box = fitz.Rect(item["bbox"])
-            target = fitz.Rect(rect) & page.rect
-            if target.width < 2 or target.height < 2:
+            target = fitz.Rect(rect)
+            R = page.rect
+            target = fitz.Rect(max(target.x0, R.x0), max(target.y0, R.y0), min(target.x1, R.x1), min(target.y1, R.y1))
+            if target.width < min(2, box.width) - 0.01 or target.height < min(2, box.height) - 0.01:        # (a line has no height)
                 raise RuntimeError("Troppo piccolo.")
             kind = item.get("kind")
             if checkpoint:

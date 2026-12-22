@@ -34,7 +34,7 @@ def settle(doc):
     """Small things some programs leave out, that make PyMuPDF go wrong when a page is changed
     or copied: fonts kept in the page tree and not in the page (what is written on the page hid
     them, and its text became unreadable), comments and links written inside the page and not as
-    objects of their own (they got lost). Returns doc."""
+    objects of their own (they got lost), sizes in units of their own. Returns doc."""
     from pymupdf import mupdf
     pdf = fitz._as_pdf_document(doc)
     res, annots = fitz.PDF_NAME("Resources"), fitz.PDF_NAME("Annots")
@@ -49,6 +49,11 @@ def settle(doc):
                 one = mupdf.pdf_array_get(those, k)
                 if mupdf.pdf_is_dict(one) and not mupdf.pdf_is_indirect(one):
                     mupdf.pdf_array_put(those, k, mupdf.pdf_add_object(pdf, one))
+            # a sheet measured in larger units (a drawing of a machine, of a building)
+            unit = mupdf.pdf_dict_get_real(page, fitz.PDF_NAME("UserUnit"))
+            if unit and abs(unit - 1) > 1e-6:
+                r = doc[i].rect
+                resize(doc, i, r.width, r.height)
         except Exception:                           # a damaged page: as it is
             pass
     return doc

@@ -696,7 +696,7 @@ function startResize(P, e, el, item, kind) {
   const move = ev => {
     const b = pagePoint(P, ev);
     let w = Math.max(6, w0 + b.x - a.x), h = Math.max(4, h0 + b.y - a.y);
-    if (keep || ev.shiftKey) { const k = Math.max(w / w0, h / h0); w = w0 * k; h = h0 * k; }
+    if (keep || ev.shiftKey) { const k = h0 < 4 ? w / w0 : w0 < 6 ? h / h0 : Math.max(w / w0, h / h0); w = w0 * k; h = h0 * k; }
     w = Math.min(w, P.w - bb[0]); h = Math.min(h, P.h - bb[1]);
     rect = [bb[0], bb[1], bb[0] + w, bb[1] + h];
     Object.assign(out.style, box(rect, s, 2));

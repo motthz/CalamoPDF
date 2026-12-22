@@ -820,6 +820,10 @@ def t_looks():
     d.save(P("aspetto.pdf"))
     s = Session()
     s.open(P("aspetto.pdf"))
+    g = next(g for g in s.graphics(0) if g["bbox"][3] - g["bbox"][1] < 2 and g["bbox"][2] - g["bbox"][0] > 400)
+    s.move_graphic(0, g, 0, 5)
+    ok("una linea si sposta", any(abs(q["bbox"][1] - g["bbox"][1] - 5) < 0.2 and q["bbox"][2] - q["bbox"][0] > 400 for q in s.graphics(0)))
+    s.undo()
     export.to_docx(s, P("aspetto.docx"))
     w = Document(P("aspetto.docx"))
     paras = [q for q in w.paragraphs if q.text.strip()]
@@ -923,6 +927,16 @@ def t_loose():
     s.doc[0].get_pixmap(dpi=20)
     ok("caratteri nell'albero delle pagine: timbro", there(s.doc) == (True, 1, ["Square", "Stamp"]) and "Testo della pagina" in s.doc[1].get_text()
        and "syntax" not in fitz.TOOLS.mupdf_warnings(), there(s.doc))
+    d = fitz.open(P("albero.pdf"))
+    d.xref_set_key(d[0].xref, "UserUnit", "2")
+    d.save(P("unita.pdf"))
+    s.open(P("unita.pdf"))
+    was = s.doc[0].rect
+    s.save_pdfa(P("unita-a.pdf"))
+    d = fitz.open(P("unita-a.pdf"))
+    r = d[0].search_for("Testo della pagina")
+    ok("pagina con le sue unità di misura", was == fitz.Rect(0, 0, 1224, 1584) == d[0].rect and r and abs(r[0].x0 - 144) < 3 and there(s.doc) == (True, 1, ["Square"]),
+       (was, r))
     files.merge([{"src": P("albero.pdf"), "name": "a"}], P("albero2.pdf"))
     ok("commento scritto nella pagina: unisci", there(fitz.open(P("albero2.pdf"))) == (True, 1, ["Square"]), there(fitz.open(P("albero2.pdf"))))
 
