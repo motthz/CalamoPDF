@@ -16,6 +16,7 @@ import numpy as np
 import pymupdf as fitz
 from PIL import Image, ImageOps
 
+from . import marks as MK
 from . import pages as PG
 from .convert import on_white
 from .storage import path as data_path
@@ -371,7 +372,7 @@ class EditingMixin:
     def move_block(self, index, bbox, dx, dy, checkpoint=True):
         """Drag a block of digital text: every piece is written again, with its own font,
         size and colour, dx/dy further on (displayed coordinates); the original is removed."""
-        from .document import REDACT_KW, _redact, _append_words, _to_text, _write_upright
+        from .document import REDACT_KW, _redact, _to_text, _write_upright
         with self.lock:
             page = self.doc[index]
             b, lines = self._raw_block(page, bbox)
@@ -390,18 +391,16 @@ class EditingMixin:
                 for sp in l["spans"]:
                     if sp["text"].strip():
                         pieces.append(sp)
+            marks = MK.find(page, lines, self.TEXT_FLAGS)
             for l in lines:
                 page.add_redact_annot(_to_text(page, self._shrink(l["bbox"])))
             _redact(page, **REDACT_KW)
             tws = []
             for sp in pieces:
-                font = self._font_for(page, sp, sp["text"], {})
-                color = tuple(((sp["color"] >> k) & 255) / 255 for k in (16, 8, 0))
-                tw = fitz.TextWriter(page.rect, color=color)
-                _append_words(tw, (sp["origin"][0] + dx, sp["origin"][1] + dy), sp["text"], font, sp["size"])
-                tws.append(tw)
+                self._write_again(page, tws, sp, (sp["origin"][0] + dx, sp["origin"][1] + dy))
             for tw in tws:
                 _write_upright(page, tw)
+            MK.place(page, marks, lambda m: [m["rect"] + (dx, dy, dx, dy)])
             self._touch(index)
             res = self.blocks(index)
             res["moved"] = [old.x0 + dx, old.y0 + dy, old.x1 + dx, old.y1 + dy]
@@ -848,7 +847,7 @@ class EditingMixin:
                 for r in rects:
                     page.add_redact_annot(self._text_rect(page, fitz.Rect(r.x0 - 1, r.y0 - 1, r.x1 + 1, r.y1 + 1)),
                                           fill=(0, 0, 0))
-                _redact(page, images=fitz.PDF_REDACT_IMAGE_PIXELS,
+                _redact(page, keep_links=False, images=fitz.PDF_REDACT_IMAGE_PIXELS,
                                       graphics=fitz.PDF_REDACT_LINE_ART_NONE,
                                       text=fitz.PDF_REDACT_TEXT_REMOVE)
                 # what was read on the page under the black boxes is gone too

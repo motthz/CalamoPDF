@@ -3,6 +3,7 @@ grayscale, PDF/A, export, digital signatures, repair and batch. Runs anywhere (n
 OCR needed).   python tools/test_pdftools.py"""
 import io
 import os
+import re
 import shutil
 import sys
 import traceback
@@ -620,6 +621,103 @@ def t_titles():
     ok("segnalibri dai titoli: in ordine, solo i titoli", got == ["Primo titolo", "Secondo titolo"], got)
 
 
+def t_follow():
+    """What goes with the words follows them (underlines, links), and so do the font of the
+    file, the edges of a justified paragraph and of a column of numbers."""
+    for rot in (0, 90, 180, 270):
+        d = fitz.open()
+        p = d.new_page(width=420, height=400)
+        p.insert_text((50, 60), "Per i dettagli vedere il sito della ditta, che si trova in", fontsize=12)
+        p.insert_text((50, 76), "fondo alla pagina.", fontsize=12)
+        x0 = 50 + fitz.get_text_length("Per i dettagli vedere ", fontsize=12)
+        x1 = x0 + fitz.get_text_length("il sito", fontsize=12)
+        p.draw_rect((x0, 61.5, x1, 62.2), color=None, fill=(0, 0, 1))
+        p.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(x0, 49, x1, 64), "uri": "https://esempio.it/"})
+        if rot:                                     # the same page, stored turned
+            q = fitz.open()
+            size = (420, 400) if rot == 180 else (400, 420)
+            t = q.new_page(width=size[0], height=size[1])
+            t.show_pdf_page(t.rect, d, 0, rotate=rot)
+            t.set_rotation(rot)
+            r = fitz.Rect(x0, 49, x1, 64) * t.derotation_matrix
+            t.insert_link({"kind": fitz.LINK_URI, "from": r, "uri": "https://esempio.it/"})
+            d = q
+        s = Session()
+        s.open_bytes(d.tobytes(), "segue.pdf")
+
+        def where(word):
+            pg = s.doc[0]
+            w = [fitz.Rect(r) * pg.rotation_matrix for r in pg.search_for(word)]
+            rules = [fitz.Rect(g["rect"]) * pg.rotation_matrix for g in pg.get_drawings()]
+            links = [fitz.Rect(k["rect"]) for k in s.links(0)]
+            on = lambda a, b: abs(a.x0 - b.x0) < 2 and abs(a.x1 - b.x1) < 2 and b.y0 - 2 < (a.y0 + a.y1) / 2 < b.y1 + 2
+            return len(w) == len(rules) == len(links) and all(any(on(r, x) for x in w) for r in rules + links), (w, rules, links)
+        b = s.blocks(0)["blocks"][0]
+        s.edit_block(0, b["bbox"], b["text"].replace("i dettagli", "tutti gli altri"))
+        good, info = where("il sito")
+        ok(f"sottolineatura e link seguono le parole, pagina a {rot}", good, info)
+        b = s.blocks(0)["blocks"][0]
+        s.move_block(0, b["bbox"], 10, 90)
+        good, info = where("il sito")
+        ok(f"e quando il testo si sposta, pagina a {rot}", good, info)
+        s.delete_block(0, s.blocks(0)["blocks"][0]["bbox"])
+        ok(f"e spariscono con lui, pagina a {rot}", not s.links(0) and not s.doc[0].get_drawings(), (s.links(0), s.doc[0].get_drawings()))
+    # a link pushed on two lines is two links
+    d = fitz.open()
+    p = d.new_page(width=420, height=400)
+    p.insert_text((50, 60), "Per i dettagli vedere il sito della ditta, che si trova in", fontsize=12)
+    p.insert_text((50, 76), "fondo alla pagina.", fontsize=12)
+    x0 = 50 + fitz.get_text_length("Per i dettagli vedere ", fontsize=12)
+    p.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(x0, 49, x0 + fitz.get_text_length("il sito della ditta", fontsize=12), 64), "uri": "https://esempio.it/"})
+    s = Session()
+    s.open_bytes(d.tobytes(), "due.pdf")
+    b = s.blocks(0)["blocks"][0]
+    s.edit_block(0, b["bbox"], b["text"].replace("i dettagli", "avere tutti i dettagli che servono"))
+    ls = s.links(0)
+    ok("un link spezzato su due righe resta su tutte e due", len(ls) == 2 and len({round(k["rect"][1]) for k in ls}) == 2, ls)
+    # a table: the price stays on the right, a row is added under a heading of merged cells
+    d = fitz.open()
+    p = d.new_page()
+    for y in (100, 124, 148, 172):
+        p.draw_line((60, y), (420, y))
+    for x in (60, 240, 420):
+        p.draw_line((x, 100 if x != 240 else 124), (x, 172))
+    p.insert_text((200, 116), "Preventivo", fontsize=11)
+    for k, (a, b) in enumerate((("Sedia", "1.250,00"), ("Tavolo", "99,90"))):
+        p.insert_text((66, 140 + 24 * k), a, fontsize=11)
+        p.insert_text((413 - fitz.get_text_length(b, fontsize=11), 140 + 24 * k), b, fontsize=11)
+    s = Session()
+    s.open_bytes(d.tobytes(), "tabella.pdf")
+    s.edit_table(0, 0, [{"r": 1, "c": 1, "text": "7,50"}])
+    r = s.doc[0].search_for("7,50")[0]
+    ok("una cella allineata a destra resta a destra", abs(r.x1 - 413) < 1, r)
+    t = s.table_row(0, 0, 1, "add")
+    ok("riga in più sotto un'intestazione unita", len(t["cells"]) == 4 and t["cells"][3][0] == "Tavolo", t["cells"])
+    r = s.doc[0].search_for("99,90")[0]
+    ok("e i numeri scesi restano a destra", abs(r.x1 - 413) < 1, r)
+    # a font of the file without its table of the characters
+    from engine import fonts as F
+    path = next((f for f in (os.path.join(F.WIN_FONTS, "georgia.ttf"), "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf") if os.path.exists(f)), None)
+    if path:
+        d = fitz.open()
+        p = d.new_page()
+        p.insert_font(fontname="F9", fontfile=path)
+        p.insert_text((50, 60), "Una riga scritta con il carattere del documento", fontsize=12, fontname="F9")
+        x = p.get_fonts(full=True)[0][0]
+        down = int(re.search(r"(\d+) 0 R", d.xref_get_key(x, "DescendantFonts")[1]).group(1))
+        desc = int(d.xref_get_key(down, "FontDescriptor")[1].split()[0])
+        ff = int(d.xref_get_key(desc, "FontFile2")[1].split()[0])
+        d.update_stream(ff, d.xref_stream(ff).replace(b"cmap", b"cmaq", 1))
+        s = Session()
+        s.open_bytes(d.tobytes(), "carattere.pdf")
+        b = s.blocks(0)["blocks"][0]
+        s.edit_block(0, b["bbox"], b["text"].replace("scritta", "strana"))
+        names = {F.family_key(sp["font"]) + sp["font"] for bl in s.doc[0].get_text("dict")["blocks"] for l in bl["lines"] for sp in l["spans"]}
+        got = s.doc[0].get_text().strip()
+        ok("il carattere del documento resta suo", len(names) == 1 and F.clean_name(b["font"]).lower()[:6] in list(names)[0].lower()
+           and got == "Una riga strana con il carattere del documento", (b["font"], names, got))
+
+
 def t_second_audit():
     """Defects found using the app as a user does (1.7.4)."""
     d = fitz.open()
@@ -723,7 +821,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

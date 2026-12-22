@@ -13,6 +13,7 @@ import numpy as np
 
 from . import fonts as F
 from . import handwriting as HW
+from . import marks as MK
 from . import pages as PG
 from . import writers as WR
 from .handwriting import HandwritingLibrary, PageWritings
@@ -105,9 +106,11 @@ def _append_words(tw, pos, text, font, size):
     return x
 
 
-def _redact(page, **kw):
+def _redact(page, keep_links=True, **kw):
     """page.apply_redactions(): on a page both turned and with its edges cut PyMuPDF paints the
-    boxes in the wrong place, so the page is put straight meanwhile."""
+    boxes in the wrong place, so the page is put straight meanwhile. MuPDF also deletes every
+    link the boxes touch: they are set aside, unless what is under them must go for good."""
+    links = MK.hide_links(page) if keep_links else None
     rot = page.rotation
     if rot:
         page.set_rotation(0)
@@ -116,6 +119,8 @@ def _redact(page, **kw):
     finally:
         if rot:
             page.set_rotation(rot)
+        if links:
+            MK.show_links(page, links)
 
 
 def _write_upright(page, tw, opacity=-1, pre=None):
@@ -658,6 +663,43 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                               "text": "".join(s["text"] for s in spans)})
         return lines
 
+    def _text_blocks(self, page, flags=None):
+        """The blocks of the page (get_text "dict"). MuPDF now and then cuts a paragraph in two
+        in the middle of a sentence: the parts are put together again."""
+        out = []
+        for b in page.get_text("dict", flags=self.TEXT_FLAGS if flags is None else flags)["blocks"]:
+            if out and b.get("type") == 0 and out[-1].get("type") == 0 and self._continues(page, out[-1], b):
+                a = out[-1]
+                out[-1] = dict(a, lines=a["lines"] + b["lines"], bbox=tuple(fitz.Rect(a["bbox"]) | fitz.Rect(b["bbox"])))
+            else:
+                out.append(b)
+        return out
+
+    def _continues(self, page, a, b):
+        """Is block b the rest of the paragraph a?"""
+        ra, rb = _shown(page, a["bbox"]), _shown(page, b["bbox"])
+        if abs(ra.x0 - rb.x0) > 1.5 or not -2 < rb.y0 - ra.y1 < 30:
+            return False
+        la, lb = self._line_list(a, page), self._line_list(b, page)
+        if not la or not lb:
+            return False
+        last, first = la[-1], lb[0]
+        sa, sb = last["spans"][-1], first["spans"][0]
+        text = last["text"].rstrip()
+        if not text or text[-1] in ".:;!?" or not first["text"][:1].islower() or abs(sa["size"] - sb["size"]) > 0.1 \
+                or F.family_key(sa["font"]) != F.family_key(sb["font"]):
+            return False
+        # both edges, and the same distance from line to line
+        if abs(last["bbox"].x1 - ra.x1) > 1.5 or abs(last["bbox"].x0 - ra.x0) > 1.5 or abs(first["bbox"].x0 - ra.x0) > 1.5 \
+                or (len(lb) > 1 and abs(ra.x1 - rb.x1) > 1.5):
+            return False
+        y = lambda l: l["spans"][0]["origin"][1]
+        if len(la) == 1:
+            return last["bbox"].width > sa["size"] * 15 and lb[0]["bbox"].x1 < ra.x1 + sa["size"] * 4 \
+                and sa["size"] < y(first) - y(last) < sa["size"] * 1.7
+        step = (y(last) - y(la[0])) / (len(la) - 1)
+        return step > 0 and abs(y(first) - y(last) - step) < sa["size"] * 0.08
+
     @staticmethod
     def _paragraph(lines, block_rect):
         """Join visual lines into paragraph text. Returns (text, styles, starts)
@@ -691,13 +733,12 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def blocks(self, index):
         with self.lock:
             page = self.doc[index]
-            d = page.get_text("dict", flags=self.TEXT_FLAGS)
             # the text of form fields and text boxes is extracted with the page, but it is not
             # page text: it is filled in with Compila or moved as an object
             over = [_shown(page, w.rect) for w in (page.widgets() or [])]
             over += [_shown(page, a.rect) for a in page.annots() if a.type[1] in ("FreeText", "Stamp")]
             out, turned = [], []             # turned: text not horizontal on screen, not editable as it is
-            for bi, b in enumerate(d["blocks"]):
+            for bi, b in enumerate(self._text_blocks(page)):
                 if b.get("type") != 0:
                     continue
                 if over:
@@ -732,11 +773,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
 
     def _raw_block(self, page, ref):
         """ref: block bbox (preferred - indices shift after edits) or index."""
-        d = page.get_text("dict", flags=self.TEXT_FLAGS)
+        blocks = self._text_blocks(page)
         if isinstance(ref, (list, tuple)):
             target = fitz.Rect(ref)
             b, score = None, 0.0
-            for cand in d["blocks"]:
+            for cand in blocks:
                 if cand.get("type") != 0:
                     continue
                 r = _shown(page, cand["bbox"])
@@ -749,7 +790,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if b is None or score < 0.5:
                 raise RuntimeError("Il testo è cambiato nel frattempo: riprova.")
         else:
-            b = d["blocks"][ref]
+            b = blocks[ref]
         return b, self._line_list(b, page)
 
     @staticmethod
@@ -766,27 +807,42 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         return self.resolver.resolve(page, s["font"], s["flags"], text,
                                      override.get("family"), override.get("bold"), override.get("italic"))
 
-    def _measure(self, page, runs, override):
-        w = 0.0
+    def _pieces(self, page, runs, override):
+        """The runs with the font of each: (text, span, font)."""
         for text, s in runs:
             if text:
-                font = self._font_for(page, s, text, override)
-                w += font.text_length(text, fontsize=override.get("size") or s["size"])
-        return w
+                for t, font in self.resolver.pieces(page, s["font"], s["flags"], text, override.get("family"),
+                                                    override.get("bold"), override.get("italic")):
+                    yield t, s, font
 
-    def _write_runs(self, page, writers, x, y, runs, override):
-        for text, s in runs:
-            if not text:
-                continue
-            font = self._font_for(page, s, text, override)
+    def _measure(self, page, runs, override):
+        return sum(font.text_length(t, fontsize=override.get("size") or s["size"]) for t, s, font in self._pieces(page, runs, override))
+
+    def _write_runs(self, page, writers, x, y, runs, override, wider=0.0):
+        """wider: added to every space (a justified line)."""
+        for text, s, font in self._pieces(page, runs, override):
             size = override.get("size") or s["size"]
             color = _rgb(override["color"]) if override.get("color") else \
                 tuple(((s["color"] >> k) & 255) / 255 for k in (16, 8, 0))
             tw = fitz.TextWriter(page.rect, color=color)
-            _append_words(tw, (x, y), text, font, size)
+            for t in re.findall(r" |[^ ]+", text) if wider else [text]:
+                if t == " ":
+                    x += wider
+                else:
+                    _append_words(tw, (x, y), t, font, size)
+                x += font.text_length(t, fontsize=size)
             writers.append(tw)
-            x += font.text_length(text, fontsize=size)
         return x
+
+    def _write_again(self, page, writers, span, pos, k=1.0):
+        """A piece of text of the page at another place, k times as large, with its spaces
+        as wide as they were (a justified line)."""
+        text, size = span["text"], {"size": span["size"] * k}
+        gaps, wider = text.rstrip().count(" "), 0.0
+        if gaps:
+            w = _shown(page, span["bbox"]).width * k - self._measure(page, [(text, span)], size)
+            wider = w / gaps if abs(w) < gaps * size["size"] else 0.0
+        self._write_runs(page, writers, pos[0], pos[1], [(text, span)], size, wider if abs(wider) > 0.02 * size["size"] else 0.0)
 
     def _take_line(self, page, text, styles, pos, width, override):
         """Greedy word wrap: returns end offset of the line starting at pos and
@@ -858,6 +914,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if not restyle and first_dirty > 0 and p - starts[first_dirty] < 1:
                 first_dirty -= 1
 
+            # every line but the last reaches both edges: the lines written again do too
+            justified = not style.get("align") and len(lines) > 2 and all(
+                abs(l["bbox"].x1 - brect.x1) < 1.2 and l["bbox"].x0 - brect.x0 < first["size"] * 4 for l in lines[:-1])
+
             writers, redact = [], []
             pos = starts[first_dirty]
             j = first_dirty
@@ -889,7 +949,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     x = brect.x0 + (brect.width - w) / 2
                 elif align == "right":
                     x = brect.x1 - w
-                writers.append((x, y, runs))
+                wider = 0.0
+                if justified and nxt < len(new_text) and new_text[nxt - 1] != "\n":
+                    gaps = sum(t.count(" ") for t, _ in runs)
+                    wider = max((brect.x1 - x - w) / gaps, 0) if gaps and brect.x1 - x - w < brect.width * 0.35 else 0.0
+                writers.append((x, y, runs, wider, pos))
                 pos = nxt
                 j += 1
                 if pos >= len(new_text):
@@ -897,15 +961,40 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     for k in range(j, len(lines)):
                         redact.append(lines[k]["bbox"])
                     break
+            gone = [l for l in lines if l["bbox"] in redact]
+            marks = MK.find(page, gone, self.TEXT_FLAGS)
             for r in redact:
                 page.add_redact_annot(_to_text(page, self._shrink(r)))
             if redact:
                 _redact(page, **REDACT_KW)
             tws = []
-            for x, y, runs in writers:
-                self._write_runs(page, tws, x, y, runs, style)
+            for x, y, runs, wider, _ in writers:
+                self._write_runs(page, tws, x, y, runs, style, wider)
             for tw in tws:
                 _write_upright(page, tw)
+
+            def follow(m):
+                """Where the words of an underline or of a link are now."""
+                at = starts[lines.index(gone[m["line"]])]
+                a, b, end = at + m["first"], at + m["last"], len(old) - q
+                a = a if a < p or a == p < end else a + shift if a >= end else p
+                b = b if b <= p else b + shift if b >= end else p + len(ins)
+                m["k"] = size_ratio
+                out = []
+                for x, y, runs, wider, start in writers:
+                    text = "".join(t for t, _ in runs)
+                    i, e = max(a - start, 0), min(b - start, len(text))
+                    while i < e and text[i] == " ":
+                        i += 1
+                    while i < e and text[e - 1] == " ":
+                        e -= 1
+                    if i >= e:
+                        continue
+                    to = lambda n: x + self._measure(page, self._runs(text[:n], styles[start:start + n]), style) + wider * text[:n].count(" ")
+                    r, dy = m["rect"], lambda v: y + (v - m["base"]) * size_ratio
+                    out.append((to(i) + m["left"], dy(r.y0), to(e) + m["right"], dy(r.y1)))
+                return out
+            MK.place(page, marks, follow, _rgb(style["color"]) if style.get("color") else None)
             self._touch(index)
             res = self.blocks(index)
             grown = len(writers) + first_dirty > len(lines)
@@ -934,9 +1023,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             page = self.doc[index]
             b, lines = self._raw_block(page, block_id)
             self._checkpoint(index)
+            marks = MK.find(page, lines, self.TEXT_FLAGS)
             for l in lines:
                 page.add_redact_annot(_to_text(page, self._shrink(l["bbox"])))
             _redact(page, **REDACT_KW)
+            MK.place(page, marks, lambda m: [])
             self._touch(index)
             return self.blocks(index)
 
@@ -963,7 +1054,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             r = fitz.Rect(rect)
             self._checkpoint(index)
             page.add_redact_annot(_to_text(page, r), fill=False)
-            _redact(page, **REDACT_KW)
+            _redact(page, keep_links=False, **REDACT_KW)
             self._cover(page, r)
             self._touch(index)
             return self.blocks(index)
@@ -990,9 +1081,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             count, touched = 0, []
             self._checkpoint()
             for i, page in enumerate(self.doc):
-                d = page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE | fitz.TEXT_PRESERVE_LIGATURES)
                 targets = []
-                for b in d["blocks"]:
+                for b in self._text_blocks(page, fitz.TEXT_PRESERVE_WHITESPACE | fitz.TEXT_PRESERVE_LIGATURES):
                     if b.get("type") != 0:
                         continue
                     # the text as edit_block sees it: invisible or rotated text is not editable

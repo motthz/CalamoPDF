@@ -1104,7 +1104,7 @@ class PdfToolsMixin:
                     b_, it_, serif, mono = F.style_from(name, s["flags"])
                     font = None
                     if name not in bad:
-                        font = resolver.embedded(page, s["font"])
+                        font = resolver.embedded(page, s["font"], s["flags"], text)
                         if font is not None and not all(font.has_glyph(ord(c)) for c in text if not c.isspace()):
                             font = None
                     if font is None:

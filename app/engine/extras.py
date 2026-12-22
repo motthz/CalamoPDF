@@ -11,6 +11,7 @@ import numpy as np
 import pymupdf as fitz
 
 from . import fonts as F
+from . import marks as MK
 from . import pages as PG
 from .pages import table_page
 
@@ -230,9 +231,8 @@ class ExtrasMixin:
             for c in col + [c for row in t["rows"][::-1] for c in row if c is not None]:
                 lines = self._cell_lines(spans, c)
                 if lines:
-                    s = lines[0]["spans"][0]
-                    return {"span": s, "align": "left", "pad": max(min(s["sbbox"].x0 - c.x0, 8), 2),
-                            "base": s["origin"][1] - c.y0}
+                    st = self._cell_style(spans, c, t)
+                    return st if abs(c.x0 - cell.x0) < 1.5 else dict(st, align="left", pad=min(st["pad"], 4))
             return {"span": None, "align": "left", "pad": 3, "base": None}
         first = min(lines, key=lambda l: l["bbox"].y0)
         s = first["spans"][0]
@@ -243,7 +243,17 @@ class ExtrasMixin:
             align = "center"
         elif right < 4 < left:
             align = "right"
-        return {"span": s, "align": align, "pad": max(min(left, 8), 2), "base": s["origin"][1] - cell.y0}
+        elif right <= 12 and left > right + 6:
+            # against the right edge, or a long text that starts far from the left one like the
+            # others of its column
+            align = "right"
+            for row in t["rows"]:
+                for c in row:
+                    if c is not None and c != cell and abs(c.x0 - cell.x0) < 1.5 and abs(c.x1 - cell.x1) < 1.5:
+                        for l in self._cell_lines(spans, c):
+                            if abs(l["bbox"].x0 - lb.x0) < 1 < abs(l["bbox"].x1 - lb.x1):
+                                align = "left"
+        return {"span": s, "align": align, "pad": max(min(right if align == "right" else left, 12 if align == "right" else 8), 2), "base": s["origin"][1] - cell.y0}
 
     def _clear_cell(self, page, spans, cell):
         from .document import _to_text
@@ -262,12 +272,12 @@ class ExtrasMixin:
             return
         s = st["span"]
         if s is not None:
-            font = self._font_for(page, s, text, {})
             size = s["size"]
-            color = tuple(((s["color"] >> k) & 255) / 255 for k in (16, 8, 0))
+            measure = lambda l, sz: self._measure(page, [(l, s)], {"size": sz})
         else:
             font, _ = F.system_font("Arial")
-            size, color = min(10.0, cell.height * 0.6), (0, 0, 0)
+            size = min(10.0, cell.height * 0.6)
+            measure = lambda l, sz: font.text_length(l, fontsize=sz)
         pad = st["pad"]
         width = max(cell.width - 2 * pad, 6)
 
@@ -277,7 +287,7 @@ class ExtrasMixin:
                 line = ""
                 for w in para.split(" "):
                     t = (line + " " + w).strip()
-                    if line and font.text_length(t, fontsize=sz) > width:
+                    if line and measure(t, sz) > width:
                         out.append(line)
                         line = w
                     else:
@@ -286,7 +296,7 @@ class ExtrasMixin:
             return out
         lines = wrap(size)
         for _ in range(12):
-            too_wide = any(font.text_length(l, fontsize=size) > width for l in lines)
+            too_wide = any(measure(l, size) > width for l in lines)
             if len(lines) * size * 1.18 <= cell.height - 1 and not too_wide or size < 5:
                 break
             size *= 0.92
@@ -296,12 +306,17 @@ class ExtrasMixin:
             y = cell.y0 + st["base"]
         else:
             y = cell.y0 + (cell.height - lh * len(lines)) / 2 + size * 0.9
-        tw = fitz.TextWriter(page.rect, color=color)
+        tws = []
         for k, l in enumerate(lines):
-            w = font.text_length(l, fontsize=size)
+            w = measure(l, size)
             x = {"center": cell.x0 + (cell.width - w) / 2, "right": cell.x1 - pad - w}.get(st["align"], cell.x0 + pad)
-            _append_words(tw, (x, y + k * lh), l, font, size)
-        _write_upright(page, tw)
+            if s is not None:
+                self._write_runs(page, tws, x, y + k * lh, [(l, s)], {"size": size})
+            else:
+                tws.append(fitz.TextWriter(page.rect, color=(0, 0, 0)))
+                _append_words(tws[-1], (x, y + k * lh), l, font, size)
+        for tw in tws:
+            _write_upright(page, tw)
 
     def edit_table(self, index, tid, changes):
         """changes: [{r, c, text}] - new text of some cells, written with the cell's style."""
@@ -388,17 +403,19 @@ class ExtrasMixin:
             r = int(r)
             if not (0 <= r < len(rows)):
                 raise RuntimeError("Riga non trovata.")
-            if any(c is None for c in rows[-1]) or len({len(x) for x in rows}) != 1:
+            touched = rows[r:] if op == "delete" else rows[r + 1:] or rows[-1:]
+            if any(c is None for row in touched for c in row) or len({len(x) for x in rows}) != 1:
                 raise RuntimeError("Questa tabella ha celle unite: modifica le righe a mano.")
             if op == "delete" and len(rows) < 2:
                 raise RuntimeError("La tabella deve avere almeno una riga.")
             spans = self._spans(page)
-            texts = [[self._cell_text(spans, c) for c in row] for row in rows]
-            styles = [[self._cell_style(spans, c, t) for c in row] for row in rows]
+            texts = [[self._cell_text(spans, c) if c else "" for c in row] for row in rows]
+            styles = [[self._cell_style(spans, c, t) if c else None for c in row] for row in rows]
             last = fitz.Rect(rows[-1][0].x0, rows[-1][0].y0, rows[-1][-1].x1, rows[-1][0].y1)
             h = last.height
             box = t["bbox"]
             self._checkpoint(index)
+            links = {j: [m for c in rows[j] for m in MK.links_in(page, c)] for j in range(r if op == "delete" else r + 1, len(rows))}
             if op == "add":
                 self._shift_below(index, page, t, h)
                 color, lw = self._table_lines(page, t)
@@ -426,6 +443,7 @@ class ExtrasMixin:
                 if cleared:
                     _redact(page, **REDACT_KW)
                 for j in moved:
+                    MK.place(page, links[j], lambda m: [m["rect"] + (0, h, 0, h)])
                     for c, cell in enumerate(new_rows[j + 1]):
                         self._write_cell(page, cell, texts[j][c], styles[j][c])
             else:
@@ -433,7 +451,10 @@ class ExtrasMixin:
                 cleared = sum(self._clear_cell(page, spans, c) for j in [r] + moved for c in rows[j])
                 if cleared:
                     _redact(page, **REDACT_KW)
+                MK.place(page, links[r], lambda m: [])
                 for j in moved:
+                    up = rows[j - 1][0].y0 - rows[j][0].y0
+                    MK.place(page, links[j], lambda m: [m["rect"] + (0, up, 0, up)])
                     for c, cell in enumerate(rows[j - 1]):
                         self._write_cell(page, cell, texts[j][c], styles[j][c])
                 # the last row goes: its own lines are removed, what is left of the borders

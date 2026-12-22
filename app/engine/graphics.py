@@ -11,6 +11,7 @@ import numpy as np
 import pymupdf as fitz
 from PIL import Image
 
+from . import marks as MK
 from .pdftools import update_field
 
 ROLE_KEY = "CalamoRole"          # set on the pictures Calamo itself puts on a page
@@ -427,6 +428,7 @@ class GraphicsMixin:
             if checkpoint:
                 self._checkpoint(index)
             f = _mapping(box, target)
+            links = MK.links_in(page, box)              # a logo that opens a site
             if kind == "vector":
                 self._move_vector(page, index, box, f)
             elif kind == "image":
@@ -441,6 +443,7 @@ class GraphicsMixin:
                 self._move_scan(page, box, f)
             else:
                 raise RuntimeError("Elemento sconosciuto.")
+            MK.place(page, links, lambda m: [f.rect(m["rect"])])
             # what Calamo read of the scan inside the element went with it
             for l in self.ink.get(index, []):
                 if _overlap(l["bbox"], list(box)) > 0.8 and kind in ("vector", "scan"):
@@ -457,7 +460,7 @@ class GraphicsMixin:
     def resize_block(self, index, bbox, rect, checkpoint=True):
         """A block of digital text made bigger or smaller: every piece is written again with
         its font and colour, its size and position scaled (the proportions are kept)."""
-        from .document import REDACT_KW, _redact, _append_words, _to_text, _write_upright
+        from .document import REDACT_KW, _redact, _to_text, _write_upright
         from .editing import _shown_rect
         with self.lock:
             page = self.doc[index]
@@ -472,19 +475,19 @@ class GraphicsMixin:
             if checkpoint:
                 self._checkpoint(index)
             pieces = [sp for l in lines for sp in l["spans"] if sp["text"].strip()]
+            marks = MK.find(page, lines, self.TEXT_FLAGS)
             for l in lines:
                 page.add_redact_annot(_to_text(page, self._shrink(l["bbox"])))
             _redact(page, **REDACT_KW)
             tws = []
+            place = lambda x, y: (new.x0 + (x - old.x0) * k, new.y0 + (y - old.y0) * k)
             for sp in pieces:
-                font = self._font_for(page, sp, sp["text"], {})
-                color = tuple(((sp["color"] >> j) & 255) / 255 for j in (16, 8, 0))
-                tw = fitz.TextWriter(page.rect, color=color)
-                ox, oy = sp["origin"]
-                _append_words(tw, (new.x0 + (ox - old.x0) * k, new.y0 + (oy - old.y0) * k), sp["text"], font, sp["size"] * k)
-                tws.append(tw)
+                self._write_again(page, tws, sp, place(*sp["origin"]), k)
             for tw in tws:
                 _write_upright(page, tw)
+            for m in marks:
+                m["k"] = k
+            MK.place(page, marks, lambda m: [place(m["rect"].x0, m["rect"].y0) + place(m["rect"].x1, m["rect"].y1)])
             self._touch(index)
             res = self.blocks(index)
             res["moved"] = [new.x0, new.y0, new.x0 + old.width * k, new.y0 + old.height * k]
@@ -526,7 +529,7 @@ class GraphicsMixin:
 
     def _move_vector(self, page, index, box, f):
         """The drawings of a group, and the text, pictures and fields inside it."""
-        from .document import REDACT_KW, _redact, _append_words, _to_text, _write_upright
+        from .document import REDACT_KW, _redact, _to_text, _write_upright
         own = box * page.derotation_matrix
         best, score = None, 0.0
         for rect, paths in self._vector_groups(page):
@@ -603,11 +606,7 @@ class GraphicsMixin:
             update_field(w)
         tws = []
         for sp in pieces:
-            font = self._font_for(page, sp, sp["text"], {})
-            color = tuple(((sp["color"] >> k) & 255) / 255 for k in (16, 8, 0))
-            tw = fitz.TextWriter(page.rect, color=color)
-            _append_words(tw, tuple(f.point(sp["origin"])), sp["text"], font, sp["size"] * min(f.sx, f.sy))
-            tws.append(tw)
+            self._write_again(page, tws, sp, tuple(f.point(sp["origin"])), min(f.sx, f.sy))
         for tw in tws:
             _write_upright(page, tw)
 
