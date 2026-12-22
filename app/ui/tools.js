@@ -10,7 +10,7 @@ Object.assign(S, { ann: "highlight", annColor: null, ins: "signature", sig: null
                    sens: [], diffs: [], dragPage: null });
 
 function resetExtras() {
-  S.sel = null; S.sens = []; S.diffs = [];
+  S.sel = null; S.sens = []; S.sensQuery = null; S.diffs = [];
   $("#sensList").innerHTML = ""; $("#cmpList").innerHTML = "";
   $("#redactBtn").disabled = true;
   updateObjButtons();
@@ -232,7 +232,7 @@ async function editNote(page, o) {
 async function deleteSelected() {
   const sel = S.sel, P = sel && pageOf(sel.page), o = P && objOf(P, sel.id);
   if (!o) return;
-  await guarded(async () => { const r = await call("delete_object", P.i, o.src, o.id); S.sel = null; await objectsChanged(P, r); toast(`${o.label} eliminata`, "ok"); });
+  await guarded(async () => { const r = await call("delete_object", P.i, o.src, o.id); S.sel = null; await objectsChanged(P, r); toast("Elemento eliminato (Ctrl+Z per annullare)", "ok"); });
 }
 $("#objDelete").onclick = deleteSelected;
 $("#objReplace").onclick = () => {
@@ -281,6 +281,7 @@ let sigMode = "draw", sigInk = false;
 function openSigModal() {
   $("#sigModal").hidden = false;
   clearSig();
+  setTimeout(() => $("#sigName").select(), 30);
   $("#sigName").value = S.sigs.length ? `Firma ${S.sigs.length + 1}` : "La mia firma";
 }
 function clearSig() {
@@ -371,9 +372,12 @@ Object.assign(COMMANDS, {
     if (r) toast(`${r.pages === 1 ? "Salvata 1 pagina" : `Salvate ${r.pages} pagine`} in un nuovo PDF`, "ok", reveal(r));
   }),
   deletePages: async () => {
-    const spec = pageSpec();
-    const ok = await modal("Eliminare le pagine?", `Le pagine ${spec} verranno rimosse. Puoi annullare con Ctrl+Z.`, [["Annulla", false, "ghost"], ["Elimina", true, "primary"]]);
-    if (ok) guarded(async () => { S.inkCache = {}; await afterChange(await call("delete_pages", spec)); setCurrent(Math.min(S.current, S.pages.length - 1)); });
+    const spec = pageSpec(), n = S.pages.length, pages = parseSpec(spec, n).map(i => i + 1);
+    if (!pages.length) return toast(`Pagine non valide: “${spec}”. Scrivi numeri da 1 a ${n}, per esempio 1-3, 5.`, "warn");
+    if (pages.length >= n) return toast("Il documento deve avere almeno una pagina.", "warn");
+    const ok = await modal(pages.length === 1 ? "Eliminare la pagina?" : `Eliminare ${pages.length} pagine?`,
+      `${pages.length === 1 ? `La pagina ${pages[0]} verrà rimossa` : `Le pagine ${spec} verranno rimosse`}. Puoi annullare con Ctrl+Z.`, [["Annulla", false, "ghost"], ["Elimina", true, "primary"]]);
+    if (ok) guarded(async () => { S.inkCache = {}; await afterChange(await call("delete_pages", spec)); $("#pageSpec").value = ""; toast(`${pages.length === 1 ? "Eliminata 1 pagina" : `Eliminate ${pages.length} pagine`} (Ctrl+Z per annullare)`, "ok"); });
   },
   filesTool: () => openFilesModal("merge"),
   splitCurrent: () => openFilesModal("split", true),
@@ -388,7 +392,8 @@ Object.assign(COMMANDS, {
   }, "Applicazione alle pagine…"),
   findSensitive: () => guarded(async () => {
     const kinds = $$("#sensKinds input:checked").map(x => x.value);
-    const hits = await call("find_sensitive", kinds, $("#sensTerm").value);
+    S.sensQuery = [kinds, $("#sensTerm").value];
+    const hits = await call("find_sensitive", ...S.sensQuery);
     S.sens = hits.map(h => ({ ...h, on: true }));
     renderSensitive();
     if (hits.length) toast(`Trovati ${plural(hits.length, "dato", "dati")} da oscurare: controllali e premi Oscura i selezionati.`, "ok");
@@ -426,6 +431,18 @@ Object.assign(COMMANDS, {
   }),
 });
 
+// the pages changed: the same search again, what was left out stays out
+const sensitiveAgain = debounce(async () => {
+  if (!S.sens.length || !S.sensQuery || !S.doc) return;
+  const doc = S.docGen, key = h => `${h.page}|${h.label}|${h.text}`;
+  const off = new Set(S.sens.filter(h => !h.on).map(key));
+  let hits;
+  try { hits = await call("find_sensitive", ...S.sensQuery); } catch (e) { return; }
+  if (doc !== S.docGen || !S.sens.length) return;
+  S.sens = hits.map(h => ({ ...h, on: !off.has(key(h)) }));
+  renderSensitive();
+  S.pages.forEach(drawOverlay);
+}, 200);
 function renderSensitive() {
   const L = $("#sensList");
   const MAX = 300;
@@ -439,11 +456,11 @@ function renderSensitive() {
 function renderCompare(r) {
   const what = { changed: "modificata", added: "solo nell'altra versione", removed: "non c'è nell'altra versione" };
   $("#cmpList").innerHTML = `<p class="small">${r.changed ? `<b>${r.changed}</b> ${r.changed === 1 ? "pagina" : "pagine"} su ${r.total} ${r.changed === 1 ? "diversa" : "diverse"} da “${esc(r.other)}”.` : `Nessuna differenza con “${esc(r.other)}”.`}</p>`
-    + S.diffs.map((p, k) => `<button class="cmp-item" data-k="${k}"><b>Pagina ${p.page + 1}</b> <small>${what[p.status] || ""}${p.pixels ? " (scansione)" : ""}</small>
+    + S.diffs.map((p, k) => `<button class="cmp-item" data-k="${k}" data-page="${p.page}"><b>Pagina ${p.page + 1}</b> <small>${what[p.status] || ""}${p.pixels ? " (scansione)" : ""}</small>
       ${p.added.length ? `<span class="add">+ ${esc(p.added.join(" ").slice(0, 160))}</span>` : ""}
       ${p.removed.length ? `<span class="del">− ${esc(p.removed.join(" ").slice(0, 160))}</span>` : ""}</button>`).join("")
     + (S.diffs.length ? `<button class="btn ghost sm" id="cmpClear">Togli i segni del confronto</button>` : "");
-  $$("#cmpList .cmp-item").forEach(b => b.onclick = () => { const p = S.diffs[+b.dataset.k]; if (p.page < S.pages.length) goToPage(p.page, p.boxes[0] && p.boxes[0][1]); });
+  $$("#cmpList .cmp-item").forEach(b => b.onclick = () => { const p = r.pages.filter(x => x.status !== "same")[+b.dataset.k]; if (p.page < S.pages.length) goToPage(p.page, p.boxes[0] && p.boxes[0][1]); });
   const c = $("#cmpClear");
   if (c) c.onclick = () => { S.diffs = []; $("#cmpList").innerHTML = ""; S.pages.forEach(drawOverlay); };
 }
@@ -452,7 +469,9 @@ function renderCompare(r) {
 async function refreshComments() {
   if (!S.doc) return;
   let list;
+  const doc = S.docGen;
   try { list = await call("comments"); } catch (e) { return; }
+  if (doc !== S.docGen) return;
   $("#cmtCount").textContent = list.length ? `(${list.length})` : "";
   const L = $("#cmtList");
   if (!list.length) { L.innerHTML = `<div class="empty small">Nessun commento. Usa lo strumento <b>Annota</b> per evidenziare o lasciare una nota.</div>`; return; }
@@ -494,7 +513,6 @@ function openFilesModal(mode, current) {
 }
 segSwitch($("#filesMode"), "m", m => { $("#mergeBox").hidden = m !== "merge"; $("#splitBox").hidden = m !== "split"; });
 $("#filesClose").onclick = () => { $("#filesModal").hidden = true; };
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 function renderMerge() {
   const L = $("#mergeList");
   L.innerHTML = FM.items.length ? FM.items.map((it, k) => `<div class="merge-item" draggable="true" data-k="${k}">
@@ -507,7 +525,7 @@ function renderMerge() {
     : `<div class="empty small">Nessun PDF: premi <b>Aggiungi PDF…</b> e scegline due o più.</div>`;
   $$(".merge-item", L).forEach(el => {
     const k = +el.dataset.k;
-    $("input", el).oninput = e => { FM.items[k].spec = e.target.value; };
+    $("input", el).oninput = e => { FM.items[k].spec = e.target.value; mergeTotal(); };
     $("input", el).onkeydown = e => e.stopPropagation();
     $$("[data-a]", el).forEach(b => b.onclick = () => {
       const a = b.dataset.a;
@@ -530,12 +548,21 @@ function renderMerge() {
       renderMerge();
     });
   });
-  const pages = FM.items.reduce((n, it) => n + (it.pages || 0), 0);
+  mergeTotal();
+}
+function mergeTotal() {
+  const pages = FM.items.reduce((n, it) => n + ((it.spec || "").trim() ? parseSpec(it.spec, it.pages || 0).length : it.pages || 0), 0);
   $("#mergeTotal").textContent = FM.items.length ? `${plural(FM.items.length, "file", "file")}${pages ? ", " + plural(pages, "pagina", "pagine") : ""}` : "";
   $("#mergeGo").disabled = !FM.items.length || (FM.items.length < 2 && !FM.items.some(it => it.spec));
 }
-$("#mergeAdd").onclick = () => guarded(async () => {
+// the PDFs chosen by the user; one that cannot be read does not stop the others
+async function pickPdfs() {
   const list = await call("pick_pdfs", true);
+  list.filter(f => f.error).forEach(f => toast(f.error, "warn"));
+  return list.filter(f => !f.error);
+}
+$("#mergeAdd").onclick = () => guarded(async () => {
+  const list = await pickPdfs();
   list.forEach(f => { if (f.locked) toast(`“${f.name}” è protetto da password: aprilo e salvane una copia senza password.`, "warn"); else FM.items.push({ path: f.path, name: f.name, pages: f.pages }); });
   renderMerge();
 });
@@ -576,7 +603,7 @@ $("#splitGo").onclick = () => guarded(async () => {
   const r = await call("split_file", FM.split.path, mode, value);
   if (!r) return;
   $("#filesModal").hidden = true;
-  toast(`Creati ${plural(r.files.length, "file", "file")} da ${plural(r.pages, "pagina", "pagine")}`, "ok", { label: "Apri cartella", run: () => call("reveal", r.folder) });
+  toast(`${r.files.length === 1 ? "Creato" : "Creati"} ${plural(r.files.length, "file", "file")} da ${plural(r.pages, "pagina", "pagine")}`, "ok", { label: "Apri cartella", run: () => call("reveal", r.folder) });
 }, "Divisione del PDF…");
 
 // ---------------------------------------------------------------- the other elements of a page

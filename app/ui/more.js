@@ -8,7 +8,7 @@ const CM = 72 / 2.54;                    // PDF points in a centimetre
 const GRID = CM / 2;                     // the grid snaps every half centimetre
 
 // ---------------------------------------------------------------- tabs
-const tabKey = t => t ? (t.path || "") + "|" + t.i : "";
+const tabKey = t => t ? String(t.sid) : "";
 async function refreshTabs() {
   let t;
   try { t = await call("tabs"); } catch (e) { return; }
@@ -27,24 +27,26 @@ async function refreshTabs() {
   });
   $$(".doc-tab", bar).forEach(el => el.onauxclick = e => { if (e.button === 1) closeTab(+el.dataset.i); });
   $(".doc-tab-new", bar).onclick = () => cmd("open");
-  if (S.side) fillSideSelect();
+  if (S.side) {
+    // the document beside is followed by what it is, not by its place among the tabs
+    const beside = t.tabs.find(x => x.sid === S.side.sid);
+    if (beside) S.side.tab = beside.i;
+    else if (S.side.sid != null) return closeSide();
+    fillSideSelect();
+  }
 }
 function saveTabState() {
-  if (!S.tabs || !S.doc) return;
-  const cur = S.tabs.tabs[S.tabs.active];
-  S.tabState[tabKey(cur)] = { zoom: S.zoom, scroll: $("#pages").scrollTop, page: S.current };
+  if (!S.doc || !S.pages.length) return;
+  S.tabState[tabKey(S.doc)] = { zoom: S.zoom, scroll: $("#pages").scrollTop, page: S.current, fit: S.autoFit };
 }
 async function switchTab(i) {
   await closeEditor(true); closePop(); stopSpeak();
-  saveTabState();
   await guarded(async () => {
     const info = await call("switch_tab", i);
     await refreshTabs();
     if (!info) return;
     S.quietLoad = true;
     try { loadDoc(info); } finally { S.quietLoad = false; }
-    const st = S.tabState[tabKey(S.tabs.tabs[S.tabs.active])];
-    if (st) { S.zoom = st.zoom; layoutPages(); $("#pages").scrollTop = st.scroll; setCurrent(st.page); }
   });
 }
 async function closeTab(i) {
@@ -58,28 +60,40 @@ async function closeTab(i) {
   await guarded(async () => {
     const r = await call("close_tab", i);
     delete S.tabState[tabKey(t)];
-    if (S.side && S.side.tab === i) closeSide();
     await refreshTabs();
     if (r.info) { S.quietLoad = true; try { loadDoc(r.info); } finally { S.quietLoad = false; } }
     else showWelcome();
   });
 }
 function showWelcome() {
-  S.doc = null; S.pages = [];
+  if (!$("#findbar").hidden) cmd("findClose");
+  closeEditor(false); closePop();
+  S.doc = null; S.pages = []; S.docGen = (S.docGen || 0) + 1;
   $("#pages").innerHTML = ""; $("#thumbs").innerHTML = "";
   closeSide();
   setDocUI(false);
   document.title = "Calamo PDF Studio";
   $("#docName").textContent = ""; $("#dirtyDot").hidden = true;
   $("#docTabs").hidden = true; $("#stage").classList.remove("has-tabs");
+  $("#stPage").textContent = "—"; $("#stTool").textContent = "";
+  refreshRecent();
 }
 // every way of opening a document ends in loadDoc: the tab bar follows
 const _loadDoc = loadDoc;
 loadDoc = function (info) {
   if (S.multi) S.multi = [];
-  const r = _loadDoc(info);
-  refreshTabs();
-  if (S.side) loadSide();
+  stopSpeak();
+  saveTabState();                      // opening a document leaves another one: where it was
+  const r = _loadDoc(info), st = S.tabState[tabKey(info)], wrap = $("#pages");
+  if (st) {
+    if (!st.fit) { S.zoom = st.zoom; S.autoFit = false; layoutPages(); }
+    setCurrent(Math.min(st.page, S.pages.length - 1));
+  }
+  // at once: a scroll still running on the document before would go on over this one
+  wrap.scrollTo({ top: st ? st.scroll : 0, behavior: "instant" });
+  updateMulti();
+  refreshTabs().then(() => { if (S.side) loadSide(); });
+  if (!$("#findbar").hidden) searchAgain();
   return r;
 };
 const _updateInfo = updateInfo;
@@ -106,10 +120,11 @@ async function fillSideSelect() {
   const others = S.tabs.tabs.filter(x => x.i !== S.tabs.active && x.pages);
   if (!others.length) { closeSide(); return; }
   if (!others.some(x => x.i === S.side.tab)) S.side.tab = others[0].i;
+  S.side.sid = S.tabs.tabs[S.side.tab].sid;
   sel.innerHTML = others.map(x => `<option value="${x.i}">${esc(x.name)}</option>`).join("");
   sel.value = String(S.side.tab);
 }
-$("#side2Tab").onchange = e => { S.side.tab = +e.target.value; loadSide(); };
+$("#side2Tab").onchange = e => { S.side.tab = +e.target.value; S.side.sid = S.tabs.tabs[S.side.tab].sid; loadSide(); };
 async function loadSide() {
   if (!S.side) return;
   await fillSideSelect();
@@ -232,7 +247,8 @@ document.addEventListener("keydown", e => {
     e.preventDefault(); e.stopImmediatePropagation();
     return;
   }
-  if (e.key === "F5" && S.doc && !e.target.closest("textarea, [contenteditable]")) { e.preventDefault(); e.stopImmediatePropagation(); presentStart(); return; }
+  if (e.key === "F5" && S.doc && !topModal() && !e.target.closest("textarea, [contenteditable]")) { e.preventDefault(); e.stopImmediatePropagation(); presentStart(); return; }
+  if (topModal()) return;
   if (!S.doc || e.target.closest("input, textarea, select, [contenteditable]")) return;
   if (e.ctrlKey && e.key.toLowerCase() === "w") { e.preventDefault(); e.stopImmediatePropagation(); if (S.tabs) closeTab(S.tabs.active); }
   if (e.ctrlKey && e.key === "Tab" && S.tabs && S.tabs.tabs.length > 1) {
@@ -330,6 +346,7 @@ $("#speakRate").onchange = () => { const sp = S.speak; if (sp && !sp.paused) { c
 // ---------------------------------------------------------------- tables
 const TB = { page: 0, id: null, cells: [] };
 async function tableEdit() {
+  $$(".table-pick").forEach(n => n.remove());
   const page = S.current;
   const list = await call("tables", page);
   if (!list.length) return toast("Non trovo tabelle con le righe disegnate in questa pagina.", "warn");
@@ -389,7 +406,18 @@ async function tableRow(r, op) {
   }, op === "add" ? "Aggiungo la riga…" : "Tolgo la riga…");
 }
 $("#tableApply").onclick = () => guarded(async () => { await tableApply(); renderTable(); });
-$("#tableCancel").onclick = $("#tableClose").onclick = () => { $("#tableModal").hidden = true; };
+// closing with cells changed and not applied: asked, never lost in silence
+async function closeTable() {
+  if (tableChanges().length) {
+    const r = await modal("Applicare le modifiche alla tabella?", "Hai cambiato delle celle senza premere Applica.",
+      [["Torna alla tabella", null, "ghost"], ["Non applicare", "no", "ghost"], ["Applica", "yes", "primary"]]);
+    if (!r) return;
+    if (r === "yes" && !(await guarded(() => tableApply()))) return;
+  }
+  $("#tableModal").hidden = true;
+}
+MODAL_CLOSE.tableModal = closeTable;
+$("#tableCancel").onclick = $("#tableClose").onclick = closeTable;
 
 // ---------------------------------------------------------------- OCR, translation, conversions
 async function ocrAll() {
@@ -467,7 +495,7 @@ Object.assign(COMMANDS, {
     await refreshTabs();
     const others = S.tabs.tabs.filter(x => x.i !== S.tabs.active && x.pages);
     if (!others.length) return toast("Apri un altro PDF (si apre in una nuova scheda) per affiancarlo e trascinare le pagine tra i due.", "warn");
-    S.side = { tab: others[0].i };
+    S.side = { tab: others[0].i, sid: others[0].sid };
     $("#sidebar2").hidden = false;
     $(".workspace").classList.add("side2");
     loadSide();

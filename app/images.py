@@ -33,7 +33,7 @@ def start(sessions):
             try:
                 sid, index, scale = int(q["sid"]), int(q["i"]), float(q["s"])
                 fmt = q.get("f", "auto") if q.get("f") in ("png", "jpeg", "auto") else "auto"
-                s = next((x for x in sessions() if id(x) == sid), None)
+                s = next((x for x in sessions() if x.sid == sid), None)
                 if s is None or not 0 <= index < len(s.doc):
                     self.send_error(404)
                     return

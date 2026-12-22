@@ -64,6 +64,7 @@ setTool = function (t) {
   $("#toolMoreLabel").textContent = more && item ? $("b", item).textContent : "Altro";
   $("#toolMoreIcon").innerHTML = `<use href="#${more && item ? $("use", item).getAttribute("href").slice(1) : "i-dots"}"/>`;
   $("#toolMenu").hidden = true;
+  fitToolbar();
 };
 $("#toolMoreBtn").onclick = e => { e.stopPropagation(); $("#toolMenu").hidden = !$("#toolMenu").hidden; };
 $$("#toolMenu [data-tool]").forEach(b => b.onclick = () => setTool(b.dataset.tool));
@@ -73,6 +74,7 @@ const _setDocUI = setDocUI;
 setDocUI = function (has) {
   _setDocUI(has);
   $("#toolOpts").hidden = !has;
+  fitToolbar();
   if (!has) { $("#marks").hidden = true; }
 };
 
@@ -242,7 +244,7 @@ function showSide(view) {
   if (view === "marks") loadMarks();
 }
 $$("#sideSwitch [data-side]").forEach(b => b.onclick = () => showSide(b.dataset.side));
-let MARKS = [], marksGen = 0;
+let MARKS = [], marksGen = 0, markSel = -1;     // markSel: the one clicked, with its buttons under it
 async function loadMarks() {
   if (!S.doc) return;
   const gen = ++marksGen;
@@ -258,9 +260,9 @@ function renderMarks() {
     L.innerHTML = `<div class="empty small">Nessun segnalibro.<br><b>Aggiungi</b> crea un segnalibro per la pagina che guardi; <b>Dai titoli</b> li crea dai titoli del documento.</div>`;
     return;
   }
-  L.innerHTML = MARKS.map((m, k) => `<div class="mark" data-k="${k}" style="--lvl:${m.level - 1}" title="Pagina ${m.page + 1} · doppio clic per rinominare">
+  L.innerHTML = MARKS.map((m, k) => `<div class="mark${k === markSel ? " on" : ""}" data-k="${k}" style="--lvl:${m.level - 1}" title="Pagina ${m.page + 1} · doppio clic per rinominare">
       <span class="mark-t">${esc(m.title)}</span><small>${m.page + 1}</small>
-      <span class="mark-acts">
+      <span class="mark-acts"><button data-a="name" title="Rinomina"><svg><use href="#i-edit"/></svg></button>
         <button data-a="out" title="Sposta a sinistra (livello superiore)">‹</button><button data-a="in" title="Sposta a destra (dentro il precedente)">›</button>
         <button data-a="up" title="Su">↑</button><button data-a="down" title="Giù">↓</button><button data-a="del" title="Elimina">×</button>
       </span></div>`).join("");
@@ -268,15 +270,21 @@ function renderMarks() {
     const k = +el.dataset.k;
     el.onclick = e => {
       const a = e.target.closest("[data-a]");
-      if (!a) return goToPage(MARKS[k].page);
+      if (!a) {
+        markSel = k;
+        $$(".mark", L).forEach(x => x.classList.toggle("on", x === el));
+        return goToPage(MARKS[k].page);
+      }
+      if (a.dataset.a === "name") return el.ondblclick();
       const m = MARKS.slice();
-      if (a.dataset.a === "del") m.splice(k, 1);
+      if (a.dataset.a === "del") { m.splice(k, 1); markSel = -1; }
       else if (a.dataset.a === "in") m[k] = { ...m[k], level: m[k].level + 1 };
       else if (a.dataset.a === "out") m[k] = { ...m[k], level: Math.max(1, m[k].level - 1) };
-      else { const j = a.dataset.a === "up" ? k - 1 : k + 1; if (j < 0 || j >= m.length) return; [m[k], m[j]] = [m[j], m[k]]; }
+      else { const j = a.dataset.a === "up" ? k - 1 : k + 1; if (j < 0 || j >= m.length) return; [m[k], m[j]] = [m[j], m[k]]; markSel = j; }
       saveMarks(m);
     };
-    el.ondblclick = async () => {
+    el.ondblclick = async e => {
+      if (e && e.target.closest("[data-a]")) return;
       const t = await modal("Rinomina il segnalibro", "Il testo che compare nell'indice.", [["Annulla", false, "ghost"], ["Rinomina", true, "primary"]], MARKS[k].title);
       if (!t) return;
       const m = MARKS.slice(); m[k] = { ...m[k], title: t }; saveMarks(m);
@@ -312,7 +320,6 @@ async function fieldsChanged(r, quiet) {
 }
 async function fillField(f, value) {
   if (JSON.stringify(f.value) === JSON.stringify(value)) return;
-  S.fillFocusAfter = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.fid : null;
   // saving waits for it (commitPending)
   const p = S.filling = guarded(async () => fieldsChanged(await call("fill_fields", [{ page: f.page, id: f.id, value }])));
   try { await p; } finally { if (S.filling === p) S.filling = null; }
@@ -486,6 +493,9 @@ function followLink(P, l) {
 // ---------------------------------------------------------------- the page: drawing and mouse
 const _drawExtras = drawExtras;
 drawExtras = function (P, frag, s) {
+  // redrawing must not take away the field being filled: its focus, text and cursor come back
+  const was = document.activeElement, fid = was && P.overlay.contains(was) && was.matches(".fill-in") ? was.dataset.fid : null;
+  const keep = fid && { value: was.value, text: was.matches(".fk-text"), a: was.selectionStart, b: was.selectionEnd };
   $$(".fill-in, .fld, .lnk", P.overlay).forEach(n => n.remove());
   _drawExtras(P, frag, s);
   if (S.tool === "fill" || S.tool === "field") {
@@ -493,11 +503,17 @@ drawExtras = function (P, frag, s) {
     if (S.tool === "fill") drawFill(P, frag, s); else drawFieldBoxes(P, frag, s);
   }
   if (S.tool === "link" || S.tool === "view") drawLinks(P, frag, s);
-  if (S.fillFocusAfter && S.tool === "fill") {
-    const id = S.fillFocusAfter;
-    setTimeout(() => { const el = $(`.fill-in[data-fid="${id}"]`); if (el && document.activeElement !== el) el.focus(); }, 0);
-    S.fillFocusAfter = null;
-  }
+  if (fid && S.tool === "fill") queueMicrotask(() => {      // once the caller has put the new fields on the page
+    const el = $(`.fill-in[data-fid="${fid}"]`, P.overlay);
+    if (!el || el.disabled) return;
+    el.focus({ preventScroll: true });
+    if (!keep.text) return;
+    if (el.value !== keep.value) {                          // typed meanwhile: "change" would not fire for it
+      el.value = keep.value;
+      el.addEventListener("blur", () => el.onchange(), { once: true });
+    }
+    el.setSelectionRange(keep.a, keep.b);
+  });
 };
 const _toolMouseDown = toolMouseDown;
 toolMouseDown = function (P, e) {
@@ -776,7 +792,6 @@ async function exportOther(kind, label) {
   await commitPending();
   await guarded(async () => {
     const r = await call("export_other", kind);
-    busy(false);
     if (r) pagesRead();
     if (r) toast(`Esportato “${r.name}”${r.slides ? ` (${plural(r.slides, "diapositiva", "diapositive")})` : ""}`, "ok", { label: "Apri", run: () => call("reveal", r.path) });
   }, `Esportazione in ${label}…`);
@@ -812,7 +827,7 @@ Object.assign(COMMANDS, {
     }
     if (S.sideView !== "marks") showSide("marks");
     await saveMarks(list);
-    toast(`Creati ${plural(list.length, "segnalibro", "segnalibri")} dai titoli`, "ok");
+    toast(`${list.length === 1 ? "Creato" : "Creati"} ${plural(list.length, "segnalibro", "segnalibri")} dai titoli`, "ok");
   }, "Cerco i titoli…"),
   print: () => { $("#printMenu").hidden = true; printDoc(); },
   printMenu: async () => {
@@ -909,7 +924,7 @@ $("#batchAction").onchange = batchOpts;
 $$(".batch-form input").forEach(i => i.addEventListener("keydown", e => e.stopPropagation()));
 $("#batchClose").onclick = () => { $("#batchModal").hidden = true; };
 $("#batchAdd").onclick = () => guarded(async () => {
-  const list = await call("pick_pdfs", true);
+  const list = await pickPdfs();
   list.forEach(f => { if (!BT.items.some(x => x.path === f.path)) BT.items.push(f); });
   renderBatch();
 });
@@ -942,9 +957,10 @@ COMMANDS.save = async () => {
 };
 
 // ---------------------------------------------------------------- opening a document
+const TOLD = new Set();
 const _loadDoc2 = loadDoc;
 loadDoc = function (info) {
-  S.fieldSel = null; S.linkSel = null; MARKS = [];
+  S.fieldSel = null; S.linkSel = null; MARKS = []; markSel = -1; S.props = null;
   $("#sigResults").innerHTML = ""; $("#checkList").innerHTML = "";
   const r = _loadDoc2(info);
   if (S.sideView === "marks") loadMarks();
@@ -952,13 +968,16 @@ loadDoc = function (info) {
   if (!$('[data-panel="doc"]').hidden) loadProps();
   if (!$('[data-panel="forms"]').hidden) refreshFieldList();
   updateHint();
-  // what this document is: a form to fill, a signed document
-  const gen = S.docGen;
+  // what this document is: damaged, a form to fill, signed (said once, not at every change of tab)
+  const gen = S.docGen, first = !TOLD.has(info.sid);
+  TOLD.add(info.sid);
+  if (first && info.repaired) toast("Il file era danneggiato: Calamo ha recuperato quello che si può leggere. Salvane una copia.", "warn", { label: "Salva una copia…", run: () => cmd("saveAs") });
   setTimeout(async () => {
     let p;
     try { p = await call("properties"); } catch (e) { return; }
     if (gen !== S.docGen) return;
     S.props = p;
+    if (!first) return;
     if (p.signatures) toast(`Questo PDF è firmato digitalmente (${plural(p.signatures, "firma", "firme")}).`, "", { label: "Verifica", run: () => { showPanel("security"); cmd("verifySigs"); } });
     else if (p.forms && S.tool !== "fill") toast("Questo PDF è un modulo da compilare.", "", { label: "Compila", run: () => setTool("fill") });
   }, 700);
@@ -975,8 +994,8 @@ document.addEventListener("keydown", e => {
   const k = e.key.toLowerCase();
   const global = { o: "open", s: e.shiftKey ? "saveAs" : "save", p: "print", k: "toolsHub", f: "find" }[k];
   if (!global) return;
-  if (!$("#modal").hidden || !$("#tour").hidden) return;
   e.preventDefault(); e.stopImmediatePropagation();
+  if (topModal()) return;
   if (global !== "open" && global !== "toolsHub" && !S.doc) return;
   if (global === "print") return printDoc();
   if (global === "toolsHub") return openHub();
@@ -985,11 +1004,10 @@ document.addEventListener("keydown", e => {
 document.addEventListener("keydown", e => {
   const k = e.key.toLowerCase();
   if (e.key === "Escape") {
-    for (const id of ["hubModal", "batchModal", "certModal"]) if (!$("#" + id).hidden) { $("#" + id).hidden = true; if (document.activeElement) document.activeElement.blur(); e.stopImmediatePropagation(); return; }
     if (S.tool === "sigbox") { setTool("edit"); return; }
   }
   if (e.ctrlKey || e.altKey || !S.doc || S.pres || e.target.closest("input, textarea, select, [contenteditable]")) return;
-  if (!$("#tour").hidden || !$("#modal").hidden) return;
+  if (topModal()) return;
   const more = { c: "fill", l: "link", k: "crop", q: "field" }[k];
   if (more) { setTool(more); e.stopImmediatePropagation(); }
   if (e.key === "Delete" && S.tool === "field" && S.fieldSel) { e.preventDefault(); $("#fieldDelete").click(); }

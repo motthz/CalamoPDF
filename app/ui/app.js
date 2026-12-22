@@ -18,7 +18,7 @@ function setStyles(page, styles) {
 }
 function fillStyleSelect(sel, page, kindFilter, selected, withNew) {
   const sts = pageStyles(page).filter(st => !kindFilter || st.kind === kindFilter);
-  sel.innerHTML = sts.map(st => `<option value="${st.id}">${esc(st.name)}${st.kind === "print" ? " (stampato)" : ""} · ${st.lines} righe</option>`).join("")
+  sel.innerHTML = sts.map(st => `<option value="${st.id}">${esc(st.name)}${st.kind === "print" ? " (stampato)" : ""} · ${plural(st.lines, "riga", "righe")}</option>`).join("")
     + (withNew ? `<option value="new">+ Nuova scrittura (solo questa riga)</option>` : "");
   if (selected != null) sel.value = String(selected);
 }
@@ -48,6 +48,7 @@ async function guarded(fn, busyText) {
 }
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 const scale = () => S.zoom * PT;
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 // ---------------------------------------------------------------- feedback
@@ -91,16 +92,26 @@ function busy(text, frac) {
   $("#busyBar").style.width = frac == null ? "0" : Math.round(frac * 100) + "%";
   $("#busyBar").parentElement.style.display = frac == null ? "none" : "";
 }
-function modal(title, text, buttons, input) {
+// Esc is the first button (Annulla), Enter the main one; the keys stay in the window
+function modal(title, text, buttons, input, type) {
   return new Promise(resolve => {
+    if (S.modalDone) S.modalDone(buttons[0] && buttons[0][1]);     // never two questions at once
     $("#modalTitle").textContent = title;
     $("#modalText").textContent = text;
     const inp = $("#modalInput");
     inp.hidden = input == null;
+    inp.type = type || "text";
+    inp.setAttribute("aria-label", title);
     inp.value = input || "";
     const box = $("#modalActions");
     box.innerHTML = "";
-    const done = value => { $("#modal").hidden = true; inp.onkeydown = null; resolve(input == null ? value : (value ? inp.value.trim() : null)); };
+    const back = document.activeElement;
+    const done = value => {
+      $("#modal").hidden = true; inp.onkeydown = null; S.modalDone = null;
+      if (back && back.isConnected && back.closest(".modal-back")) back.focus(); else if (document.activeElement) document.activeElement.blur();
+      resolve(input == null ? value : (value ? inp.value.trim() : null));
+    };
+    S.modalDone = done;
     buttons.forEach(([label, value, cls]) => {
       const b = document.createElement("button");
       b.className = "btn sm " + (cls || "");
@@ -110,11 +121,48 @@ function modal(title, text, buttons, input) {
     });
     $("#modal").hidden = false;
     if (input != null) {
-      inp.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); };
+      inp.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") done(true); };
       setTimeout(() => { inp.focus(); inp.select(); }, 30);
-    }
+    } else ($(".primary", box) || box.lastElementChild).focus();
   });
 }
+// the window on top of the others (a question over everything, then the guide)
+const topModal = () => ["modal", "tour"].map(id => $("#" + id)).find(m => !m.hidden) || $$(".modal-back").filter(m => !m.hidden).pop() || null;
+// what Esc does in each window, when it is more than hiding it
+const MODAL_CLOSE = {
+  modal: () => S.modalDone && S.modalDone(null),
+  tour: () => endTour(),
+  lettersModal: () => cmd("lettersClose"),
+};
+function closeModal(m) {
+  if (MODAL_CLOSE[m.id]) return MODAL_CLOSE[m.id]();
+  m.hidden = true;
+  if (document.activeElement) document.activeElement.blur();
+}
+const MENUS = ["exportMenu", "printMenu", "toolMenu", "styleMenu"];
+// before every other key handler: Esc closes what is on top (a window, then a menu), Tab
+// stays inside the window
+document.addEventListener("keydown", e => {
+  // Calamo is working: what is typed now would end up in the wrong place
+  if (!$("#busy").hidden && $("#modal").hidden) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+  const m = S.pres ? null : topModal();
+  if (e.key === "Escape") {
+    if (m) { e.preventDefault(); e.stopImmediatePropagation(); return closeModal(m); }
+    const open = MENUS.filter(id => !$("#" + id).hidden), picks = $$(".table-pick");
+    if (open.length || picks.length) {
+      open.forEach(id => { $("#" + id).hidden = true; });
+      picks.forEach(n => n.remove());
+      e.preventDefault(); e.stopImmediatePropagation();
+    }
+    return;
+  }
+  if (m && e.key === "Tab" && m.id !== "lettersModal") {
+    const all = $$("button, input, select, textarea", m).filter(x => !x.disabled && x.getClientRects().length);
+    if (!all.length) return;
+    const k = all.indexOf(document.activeElement), last = all.length - 1;
+    if (k < 0 || (e.shiftKey ? k === 0 : k === last)) { e.preventDefault(); all[k < 0 || !e.shiftKey ? 0 : last].focus(); }
+  }
+}, true);
 function status(msg) { $("#stMsg").textContent = msg || ""; }
 
 // ---------------------------------------------------------------- boot
@@ -155,6 +203,8 @@ function renderRecent(list) {
     <svg><use href="#i-pdf"/></svg><div><b>${esc(r.name)}</b><small>${esc(r.folder)}</small></div></button>`).join("");
   $$("#recentList .recent-item").forEach(el => el.onclick = () => openPath(el.dataset.path));
 }
+// the start screen comes back (every document closed): the files opened meanwhile are there
+async function refreshRecent() { try { renderRecent(await call("recent")); } catch (e) { /* the old list stays */ } }
 function applyTheme(t) {
   document.documentElement.dataset.theme = t;
   $$("#themeSwitch button").forEach(b => b.classList.toggle("active", b.dataset.theme === t));
@@ -191,7 +241,7 @@ async function openPath(path) {
 async function openResult(info) {
   while (info && info.needPassword) {
     const pw = await modal("Documento protetto", info.wrong ? "Password errata, riprova." : `“${info.path.split(/[\\/]/).pop()}” è protetto: scrivi la password per aprirlo.`,
-      [["Annulla", false, "ghost"], ["Apri", true, "primary"]], "");
+      [["Annulla", false, "ghost"], ["Apri", true, "primary"]], "", "password");
     if (!pw) return;
     busy("Apertura del documento…");
     try { info = await call("open_with_password", info.path, pw); } finally { busy(false); }
@@ -234,6 +284,7 @@ function loadDoc(info) {
   S.doc = info;
   S.inkCache = {};
   S.hits = []; S.hitIdx = -1;
+  $("#findCount").textContent = "";
   resetExtras();
   setDocUI(true);
   buildPages();
@@ -268,10 +319,23 @@ async function afterChange(info) {
   info = info || await call("info");
   const rebuild = info.pages.length !== S.pages.length;
   updateInfo(info);
-  if (rebuild) { buildPages(); layoutPages(); return; }
+  if (rebuild) {
+    // pages added or removed: what was marked by page number is no longer there
+    const wrap = $("#pages"), top = wrap.scrollTop, cur = Math.min(Math.max(S.current, 0), info.pages.length - 1);
+    S.inkCache = {}; S.sel = null; S.multi = [];
+    buildPages();
+    wrap.scrollTop = top;
+    S.current = -1;
+    setCurrent(cur);
+    updateObjButtons(); updateMulti();
+    documentChanged(null);
+    return;
+  }
+  const moved = [];
   info.pages.forEach((p, i) => {
     const P = S.pages[i];
     if (P.v !== p.v || P.w !== p.w || P.h !== p.h) {
+      moved.push(i);
       P.v = p.v; P.w = p.w; P.h = p.h;
       P.dataV = -1;
       sizePage(P);
@@ -280,7 +344,29 @@ async function afterChange(info) {
       if (P.thumbVisible) loadThumb(P);
     }
   });
+  documentChanged(moved);
 }
+// after a change (pages: the numbers of those that changed, null = all of them): what the
+// panels, the search and the marks on the pages show follows the document
+function documentChanged(pages) {
+  const hit = i => !pages || pages.includes(i);
+  if (S.hits.length && (!pages || pages.length)) searchAgain();
+  if (S.sens.some(h => hit(h.page))) sensitiveAgain();
+  if (S.diffs.some(d => hit(d.page))) {
+    // the differences found are those of the page as it was
+    S.diffs = S.diffs.filter(d => !hit(d.page));
+    if (!S.diffs.length) $("#cmpList").innerHTML = `<p class="muted small">Il documento è cambiato: rifai il confronto per vedere le differenze.</p>`;
+    else $$("#cmpList .cmp-item").forEach(b => { if (hit(+b.dataset.page)) b.remove(); });
+    S.pages.forEach(drawOverlay);
+  }
+  refreshPanels();
+}
+const refreshPanels = debounce(() => {
+  if (!S.doc) return;
+  if (!$('[data-panel="comments"]').hidden) refreshComments();
+  if (!$('[data-panel="forms"]').hidden) refreshFieldList();
+  if (!$("#marks").hidden) loadMarks();
+}, 80);
 
 // ---------------------------------------------------------------- pages
 let pageObserver, thumbObserver, farObserver;
@@ -442,6 +528,7 @@ function drawOverlay(P) {
   });
   drawExtras(P, frag, s);
   ov.appendChild(frag);
+  if (S.pop && S.pop.P === P) positionPop();
   P.el.classList.toggle("show-ink", (P.data.ink || []).length > 0);
 }
 function box(b, s, pad = 0) {
@@ -693,6 +780,9 @@ function editorKeys(e) {
 function openEditBar(b, isNew) {
   const bar = $("#editBar");
   bar.hidden = false;
+  // a new text has no original font to keep
+  const orig = $('#ebFont option[value="Originale"]');
+  if (orig) orig.hidden = orig.disabled = !!isNew;
   $("#ebFont").value = isNew ? b.css : "Originale";
   $("#ebSize").value = b.size;
   $("#ebColor").value = toHex(b.color);
@@ -708,6 +798,7 @@ function positionEditBar() {
   const bw = bar.offsetWidth, bh = bar.offsetHeight;
   let top = r.top - bh - 12;
   if (top < 100) top = r.bottom + 12;
+  top = Math.max(100, Math.min(top, window.innerHeight - bh - 34));       // scrolled away: at the edge of the pages
   let left = Math.min(Math.max(r.left, 12), window.innerWidth - bw - 12);
   bar.style.top = top + "px"; bar.style.left = left + "px";
 }
@@ -737,7 +828,7 @@ $("#ebFont").onchange = e => {
 };
 $("#ebSize").oninput = e => {
   const v = parseFloat(e.target.value);
-  if (!v || !S.editing) return;
+  if (!(v >= 1 && v <= 400) || !S.editing) return;
   const s = scale(), E = S.editing;
   const ratio = E.b ? (E.b.nlines > 1 ? E.b.lineHeight / E.b.size : 1.18) : 1.25;
   editStyle("size", v, { fontSize: v * s + "px", lineHeight: v * ratio * s + "px" });
@@ -803,10 +894,14 @@ document.addEventListener("mousedown", e => {
 // ---------------------------------------------------------------- handwriting popover
 function positionPop() {
   if (!S.pop || !S.pop.anchor) return;
+  // the page was drawn again: the line has a new element
+  if (!S.pop.anchor.isConnected && S.pop.line) S.pop.anchor = $(`.ink[data-id="${S.pop.line.id}"]`, S.pop.P.overlay) || S.pop.anchor;
+  if (!S.pop.anchor.isConnected) return;
   const pop = $("#inkPop"), r = S.pop.anchor.getBoundingClientRect();
   const h = pop.offsetHeight, w = pop.offsetWidth;
   let top = r.bottom + 10;
-  if (top + h > window.innerHeight - 30) top = Math.max(100, r.top - h - 10);
+  if (top + h > window.innerHeight - 30) top = r.top - h - 10;
+  top = Math.max(56, Math.min(top, window.innerHeight - h - 30));
   pop.style.top = top + "px";
   pop.style.left = Math.min(Math.max(r.left, 12), window.innerWidth - w - 12) + "px";
 }
@@ -1011,7 +1106,7 @@ function renderInkList() {
   $("#inkPageLabel").textContent = S.doc ? `· pagina ${S.current + 1}` : "";
   const ink = S.inkCache[S.current] || [];
   if (!S.doc || !ink.length) {
-    list.innerHTML = `<div class="empty">${S.doc && (S.doc.analyzed || []).includes(S.current) ? "Nessuna scrittura a mano trovata in questa pagina." :
+    list.innerHTML = `<div class="empty">${S.doc && (S.doc.analyzed || []).includes(S.current) ? "Nessuna scritta da leggere trovata in questa pagina." :
       "Nessuna analisi per questa pagina.<br>Premi <b>Analizza pagina</b> per leggere la scrittura a mano."}</div>`;
     return;
   }
@@ -1120,7 +1215,7 @@ async function analyze(all) {
       const doubt = all.filter(isDoubt).length, printed = all.filter(l => l.kind === "print").length;
       const unread = all.filter(l => l.source === "unread").length;
       const writers = pageStyles(S.current).filter(st => st.kind === "hand").length;
-      toast(`Ho letto ${found - unread} righe${writers > 1 ? ` di ${writers} scritture a mano diverse` : ""}${printed ? `, ${printed} stampate` : ""}${doubt ? `, ${doubt} da verificare` : ""}${unread ? `; ${unread} non riesco a leggerle (in arancione): scrivi tu cosa c'è` : ""}.`, "ok");
+      toast(`Ho letto ${plural(found - unread, "riga", "righe")}${writers > 1 ? ` di ${writers} scritture a mano diverse` : ""}${printed ? `, ${plural(printed, "stampata", "stampate")}` : ""}${doubt ? `, ${doubt} da verificare` : ""}${unread ? `; ${unread === 1 ? "1 non riesco a leggerla" : `${unread} non riesco a leggerle`} (in arancione): scrivi tu cosa c'è` : ""}.`, "ok");
       if (S.tool !== "edit") setTool("edit");
       $$("#tabs button")[0].click();
     }
@@ -1145,7 +1240,7 @@ function applyHand(info, page) {
   S.handInk = h.ink;
   $("#inkSwatch").style.background = h.ink;
   $("#handMeta").textContent = h.glyphs.length
-    ? `${h.glyphs.length} caratteri appresi${h.words ? ` da ${h.words} parole` : ""}${h.manual ? ` · ${h.manual} segnati da te` : ""}`
+    ? `${plural(h.glyphs.length, "carattere appreso", "caratteri appresi")}${h.words ? ` da ${plural(h.words, "parola", "parole")}` : ""}${h.manual ? ` · ${plural(h.manual, "segnato", "segnati")} da te` : ""}`
     : "Nessuna lettera appresa";
   const lo = $("#styleLoaded");
   lo.hidden = !h.loadedName;
@@ -1153,7 +1248,7 @@ function applyHand(info, page) {
     lo.innerHTML = `<svg><use href="#i-pen"/></svg><span>Usa anche “<b>${esc(h.loadedName)}</b>” per le lettere mancanti</span><button title="Smetti di usarla su questa pagina">Togli</button>`;
     $("button", lo).onclick = () => applyStyle(null);
   }
-  $("#glyphs").innerHTML = h.glyphs.map(g => `<div class="glyph${g.manual ? " manual" : ""}${g.loaded ? " loaded" : ""}" data-char="${esc(g.char)}" title="“${esc(g.char)}” · ${g.count} esempi${g.manual ? `, ${g.manual} segnati da te` : ""}${g.loaded ? " (dalla calligrafia ricordata)" : ""}"><img src="${g.img}"><span>${esc(g.char)}</span></div>`).join("");
+  $("#glyphs").innerHTML = h.glyphs.map(g => `<div class="glyph${g.manual ? " manual" : ""}${g.loaded ? " loaded" : ""}" data-char="${esc(g.char)}" title="“${esc(g.char)}” · ${plural(g.count, "esempio", "esempi")}${g.manual ? `, ${plural(g.manual, "segnato", "segnati")} da te` : ""}${g.loaded ? " (dalla calligrafia ricordata)" : ""}"><img src="${g.img}"><span>${esc(g.char)}</span></div>`).join("");
   $$("#glyphs .glyph").forEach(el => el.onclick = () => openGlyph(el.dataset.char));
 }
 async function refreshHand(sid) {
@@ -1190,7 +1285,7 @@ function renderWritings(styles, selected) {
     return;
   }
   box.innerHTML = styles.map(st => `<button class="wchip${st.id === selected ? " active" : ""}" data-id="${st.id}" style="--c:${st.color}"
-    title="${st.kind === "print" ? "Testo stampato" : "Scritto a mano"} · ${st.lines} righe · ${st.glyphs} caratteri"><i></i>${esc(st.name)}<small>${st.lines}</small></button>`).join("");
+    title="${st.kind === "print" ? "Testo stampato" : "Scritto a mano"} · ${plural(st.lines, "riga", "righe")} · ${plural(st.glyphs, "carattere", "caratteri")}"><i></i>${esc(st.name)}<small>${st.lines}</small></button>`).join("");
   $$(".wchip", box).forEach(b => {
     b.onclick = () => { S.style = +b.dataset.id; refreshHand(S.style); };
     // drag a writing onto another: they are the same person
@@ -1224,7 +1319,7 @@ async function applyStyle(name) {
 }
 function renderStyles(list) {
   const box = $("#styleList");
-  box.innerHTML = list.length ? list.map(st => `<div class="style-item"><span>${esc(st.name)}</span><small>${st.chars} caratteri</small>
+  box.innerHTML = list.length ? list.map(st => `<div class="style-item"><span>${esc(st.name)}</span><small>${plural(st.chars, "carattere", "caratteri")}</small>
     <button class="icon-btn danger" data-name="${esc(st.name)}" title="Dimentica questa calligrafia"><svg><use href="#i-trash"/></svg></button></div>`).join("")
     : `<p class="muted small">Nessuna calligrafia ricordata.</p>`;
   $$("button", box).forEach(b => b.onclick = async () => {
@@ -1297,7 +1392,7 @@ function drawLetters() {
     wrap.appendChild(b);
   });
   const done = L.segs.filter(x => x.char).length;
-  $("#lettersCount").textContent = `${done} di ${L.segs.length} riquadri con un carattere`;
+  $("#lettersCount").textContent = `${done} di ${plural(L.segs.length, "riquadro", "riquadri")} con un carattere`;
   if (document.activeElement !== $("#lettersSeq")) $("#lettersSeq").value = L.segs.map(x => x.char || "?").join("");
   const sel = $(".lbox.sel", wrap);
   if (sel) sel.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -1349,10 +1444,9 @@ $("#lettersCanvas").addEventListener("mousedown", e => {
   drawLetters();
 });
 document.addEventListener("keydown", e => {
-  if ($("#lettersModal").hidden) return;
+  if ($("#lettersModal").hidden || !$("#modal").hidden) return;       // a question over it has the keys
   if (e.target === $("#lettersSeq")) return;
   e.stopPropagation();
-  if (e.key === "Escape") { e.preventDefault(); return cmd("lettersClose"); }
   if (e.key === "Enter") { e.preventDefault(); return cmd("lettersSave"); }
   if (!L.segs.length) return;
   if (e.key === "ArrowRight" || e.key === "Tab") { e.preventDefault(); L.sel = Math.min(L.sel + 1, L.segs.length - 1); return drawLetters(); }
@@ -1412,7 +1506,7 @@ const LETTER_COMMANDS = {
     if (!marked.length) return toast("Scrivi almeno un carattere in un riquadro.", "warn");
     const missing = L.segs.length - marked.length;
     if (missing) {
-      const ok = await modal("Riquadri senza carattere", `${missing} riquadri non hanno un carattere e verranno ignorati. Continuare?`,
+      const ok = await modal("Riquadri senza carattere", `${missing === 1 ? "1 riquadro non ha un carattere e verrà ignorato" : `${missing} riquadri non hanno un carattere e verranno ignorati`}. Continuare?`,
         [["Torna indietro", false, "ghost"], ["Salva comunque", true, "primary"]]);
       if (!ok) return;
     }
@@ -1424,7 +1518,7 @@ const LETTER_COMMANDS = {
       applyInkResult(page, r);
       updateLearning(r.stats);
       renderInkList();
-      toast(`Salvate ${r.stored} lettere e numeri nella calligrafia della pagina ${page + 1}.`, "ok");
+      toast(`${r.stored === 1 ? "Salvato 1 carattere" : `Salvati ${r.stored} caratteri`} nella calligrafia della pagina ${page + 1}.`, "ok");
     });
   },
 };
@@ -1468,14 +1562,27 @@ async function restartToUpdate() {
 
 // ---------------------------------------------------------------- search
 const runSearch = debounce(async () => {
-  const term = $("#findInput").value;
-  try {
-    S.hits = term ? await call("search", term) : [];
-  } catch (e) { S.hits = []; }
+  const term = $("#findInput").value, doc = S.docGen;
+  let hits = [];
+  try { hits = term && S.doc ? await call("search", term) : []; } catch (e) { /* none */ }
+  if (doc !== S.docGen || $("#findbar").hidden || term !== $("#findInput").value) return;    // meanwhile the document or the word changed
+  S.hits = hits;
   S.hitIdx = S.hits.length ? 0 : -1;
   $("#findCount").textContent = term ? (S.hits.length ? `1 di ${S.hits.length}` : "0") : "";
   S.pages.forEach(drawOverlay);
   if (S.hits.length) goToHit();
+}, 250);
+// the same search on a document that changed (or on the one of another tab): the page stays where it is
+const searchAgain = debounce(async () => {
+  const term = $("#findInput").value, doc = S.docGen;
+  if (!term || !S.doc || $("#findbar").hidden) return;
+  let hits = [];
+  try { hits = await call("search", term); } catch (e) { /* none */ }
+  if (doc !== S.docGen || $("#findbar").hidden || term !== $("#findInput").value) return;
+  S.hits = hits;
+  S.hitIdx = hits.length ? Math.min(Math.max(S.hitIdx, 0), hits.length - 1) : -1;
+  $("#findCount").textContent = hits.length ? `${S.hitIdx + 1} di ${hits.length}` : "0";
+  S.pages.forEach(drawOverlay);
 }, 250);
 function goToHit() {
   const h = S.hits[S.hitIdx];
@@ -1491,7 +1598,11 @@ $("#findInput").addEventListener("keydown", e => {
   if (e.key === "Escape") cmd("findClose");
   e.stopPropagation();
 });
-$("#replaceInput").addEventListener("keydown", e => { if (e.key === "Escape") cmd("findClose"); e.stopPropagation(); });
+$("#replaceInput").addEventListener("keydown", e => {
+  if (e.key === "Escape") cmd("findClose");
+  if (e.key === "Enter") { e.preventDefault(); cmd("replaceAll"); }
+  e.stopPropagation();
+});
 
 // ---------------------------------------------------------------- commands
 async function save() {
@@ -1512,14 +1623,13 @@ function pagesRead() {
 async function doExport(kind) {
   $("#exportMenu").hidden = true;
   await commitPending();
-  try {
+  await guarded(async () => {
     const r = await call(kind === "docx" ? "export_docx" : "export_xlsx");
-    busy(false);
     if (!r) return;
     pagesRead();
-    const extra = kind === "xlsx" ? ` (${r.sheets} fogli)` : "";
+    const extra = kind === "xlsx" ? ` (${plural(r.sheets, "foglio", "fogli")})` : "";
     toast(`Esportato “${r.name}”${extra}`, "ok", { label: "Apri", run: () => call("reveal", r.path) });
-  } catch (e) { busy(false); toast(e.message, "err"); }
+  }, `Esportazione in ${kind === "docx" ? "Word" : "Excel"}…`);
 }
 
 const COMMANDS = {
@@ -1527,16 +1637,16 @@ const COMMANDS = {
   open: openDialog, newDoc,
   save: () => save(),
   saveAs: async () => { $("#exportMenu").hidden = true; await commitPending(); await guarded(async () => { const i = await call("save_as"); if (i) { updateInfo(i); toast("Copia salvata", "ok"); } }); },
-  undo: () => guarded(async () => { closeEditor(false); afterChange(await call("undo")); }),
-  redo: () => guarded(async () => { closeEditor(false); afterChange(await call("redo")); }),
+  undo: () => guarded(async () => { closeEditor(false); closePop(); S.sel = null; S.multi = []; await afterChange(await call("undo")); updateObjButtons(); updateMulti(); }),
+  redo: () => guarded(async () => { closeEditor(false); closePop(); S.sel = null; S.multi = []; await afterChange(await call("redo")); updateObjButtons(); updateMulti(); }),
   zoomIn: () => setZoom(S.zoom * 1.2), zoomOut: () => setZoom(S.zoom / 1.2), zoomFit,
-  find: () => { $("#findbar").hidden = false; $("#findInput").focus(); $("#findInput").select(); },
+  find: () => { const was = $("#findbar").hidden; $("#findbar").hidden = false; $("#findInput").focus(); $("#findInput").select(); if (was && $("#findInput").value) searchAgain(); },
   findNext: () => { if (S.hits.length) { S.hitIdx = (S.hitIdx + 1) % S.hits.length; goToHit(); } },
   findPrev: () => { if (S.hits.length) { S.hitIdx = (S.hitIdx - 1 + S.hits.length) % S.hits.length; goToHit(); } },
-  findClose: () => { $("#findbar").hidden = true; document.activeElement && document.activeElement.blur(); S.hits = []; S.pages.forEach(drawOverlay); },
+  findClose: () => { $("#findbar").hidden = true; document.activeElement && document.activeElement.blur(); S.hits = []; S.hitIdx = -1; $("#findCount").textContent = ""; S.pages.forEach(drawOverlay); },
   replaceAll: () => guarded(async () => {
     const term = $("#findInput").value, repl = $("#replaceInput").value;
-    if (!term) return;
+    if (!term) { $("#findInput").focus(); return toast("Scrivi prima il testo da trovare.", "warn"); }
     const r = await call("replace_all", term, repl);
     await afterChange(r.info);
     toast(r.count ? (r.count === 1 ? "Sostituita 1 occorrenza" : `Sostituite ${r.count} occorrenze`) : "Nessuna occorrenza nel testo digitale", r.count ? "ok" : "");
@@ -1585,7 +1695,7 @@ const COMMANDS = {
     const menu = $("#styleMenu");
     if (!menu.hidden) { menu.hidden = true; return; }
     const list = await call("styles").catch(() => []);
-    menu.innerHTML = list.length ? list.map(st => `<button data-name="${esc(st.name)}"><svg><use href="#i-pen"/></svg><div><b>${esc(st.name)}</b><small>${st.chars} caratteri</small></div></button>`).join("")
+    menu.innerHTML = list.length ? list.map(st => `<button data-name="${esc(st.name)}"><svg><use href="#i-pen"/></svg><div><b>${esc(st.name)}</b><small>${plural(st.chars, "carattere", "caratteri")}</small></div></button>`).join("")
       : `<div class="empty">Nessuna calligrafia ricordata.<br>Usa <b>Ricorda…</b> su una pagina già letta.</div>`;
     $$("button", menu).forEach(b => b.onclick = () => { menu.hidden = true; applyStyle(b.dataset.name); });
     menu.hidden = false;
@@ -1610,7 +1720,7 @@ $$("#tabs button").forEach(b => b.onclick = () => {
 
 // new-text style panel
 $("#newFont").onchange = e => S.newStyle.family = e.target.value;
-$("#newSize").oninput = e => S.newStyle.size = parseFloat(e.target.value) || 12;
+$("#newSize").oninput = e => { const v = parseFloat(e.target.value); if (v >= 1 && v <= 400) S.newStyle.size = v; };
 $("#newColor").oninput = e => S.newStyle.color = e.target.value;
 $("#newBold").onclick = e => { S.newStyle.bold = e.currentTarget.classList.toggle("on"); };
 $("#newItalic").onclick = e => { S.newStyle.italic = e.currentTarget.classList.toggle("on"); };
@@ -1665,29 +1775,29 @@ document.addEventListener("keydown", e => {
   if (S.pres) return;                    // presenting: more.js has the keys
   const typing = e.target.closest("input, textarea, select, [contenteditable]");
   const k = e.key.toLowerCase();
+  const win = topModal();
+  // a window is open: the keys are its own, the document under it does not move
+  if (win && win.id !== "tour") return;
   if (e.ctrlKey) {
     const map = { o: "open", s: e.shiftKey ? "saveAs" : "save", z: e.shiftKey ? "redo" : "undo", y: "redo", f: "find",
       "+": "zoomIn", "=": "zoomIn", "-": "zoomOut", "0": "zoomFit" };
     if (map[k] && !(typing && (k === "z" || k === "y"))) {
       e.preventDefault();
-      if (map[k] !== "open" && !S.doc) return;
+      if (win || (map[k] !== "open" && !S.doc)) return;
       cmd(map[k]);
     }
     return;
   }
   if (!$("#tour").hidden) {
-    if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); $("#tourNext").click(); }
+    if (e.key === "ArrowRight" || (e.key === "Enter" && !e.target.closest("#tour button"))) { e.preventDefault(); $("#tourNext").click(); }
     if (e.key === "ArrowLeft") { e.preventDefault(); $("#tourPrev").click(); }
-    if (e.key === "Escape") { e.preventDefault(); endTour(); }
     return;
   }
-  if (e.key === "Escape" && !$("#glyphModal").hidden) { $("#glyphModal").hidden = true; return; }
-  if (e.key === "Escape" && !$("#filesModal").hidden) { $("#filesModal").hidden = true; return; }
   if (typing || !S.doc) return;
   const tools = { n: "view", m: "edit", t: "text", h: "hand", e: "erase", r: "mark", a: "annotate", f: "insert", x: "redact", o: "select" };
   if (tools[k]) setTool(tools[k]);
   if ((e.key === "Delete" || e.key === "Backspace") && S.sel) { e.preventDefault(); deleteSelected(); }
-  if (e.key === "Escape") { closePop(); $("#exportMenu").hidden = true; $("#printMenu").hidden = true; }
+  if (e.key === "Escape") { if (!$("#findbar").hidden) cmd("findClose"); closePop(); }
   if (e.key === "F6" && S.doc) { e.preventDefault(); cmd("togglePanel"); }
   if (e.key === "PageDown") goToPage(Math.min(S.current + 1, S.pages.length - 1));
   if (e.key === "PageUp") goToPage(Math.max(S.current - 1, 0));
@@ -1711,7 +1821,7 @@ document.addEventListener("mouseover", e => {
 });
 
 // drag & drop (the file path is resolved by the Python side)
-document.addEventListener("dragover", e => { e.preventDefault(); if (S.dragPage == null && S.dragSide == null) document.body.classList.add("drag-over"); });
+document.addEventListener("dragover", e => { e.preventDefault(); if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) document.body.classList.add("drag-over"); });
 document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("drag-over"); });
 document.addEventListener("drop", e => { e.preventDefault(); document.body.classList.remove("drag-over"); });
 window.addEventListener("resize", debounce(() => { positionEditBar(); positionPop(); }, 50));
@@ -1727,6 +1837,26 @@ if (window.ResizeObserver) {
     if (S.autoFit && S.pages && S.pages.length) zoomFit();
   }, 120)).observe($("#pages"));
 }
+
+// the bar of the options of a tool may take two or three rows on a narrow window: the pages
+// start under it
+function fitOpts() {
+  const bar = $("#toolOpts"), st = $("#stage"), wrap = $("#pages");
+  if (bar.hidden) return;
+  const h = Math.max(bar.offsetHeight, 40), old = parseFloat(st.style.getPropertyValue("--opts-h")) || 40;
+  if (Math.abs(h - old) < 1) return;
+  const top = wrap.scrollTop;
+  st.style.setProperty("--opts-h", h + "px");
+  if (top > 0) wrap.scrollTop = top + h - old;        // what one is reading does not move
+}
+// the names of the tools leave room when the bar is longer than the window
+function fitToolbar() {
+  const bar = $("#toolbar"), tools = $("#tools");
+  tools.classList.remove("tight");
+  if (bar.scrollWidth > bar.clientWidth + 1) tools.classList.add("tight");
+}
+window.addEventListener("resize", fitToolbar);
+if (window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(fitOpts)).observe($("#toolOpts"));
 
 // ---------------------------------------------------------------- first-run tutorial
 const TOUR = [
@@ -1752,7 +1882,7 @@ const TOUR = [
     text: "Quando su GitHub esce una nuova versione, Calamo la scarica da solo e la installa alla chiusura. Puoi disattivarlo nelle Impostazioni." },
 ];
 let tourIdx = 0;
-function startTour() { tourIdx = 0; $("#tour").hidden = false; drawTour(); }
+function startTour() { tourIdx = 0; $("#tour").hidden = false; drawTour(); $("#tourNext").focus(); }
 function drawTour() {
   const t = TOUR[tourIdx];
   $("#tourArt").innerHTML = `<svg><use href="#${t.icon}"/></svg>` +
@@ -1779,6 +1909,9 @@ window.app = {
   // more.js replaces these with the versions that know about the tabs: look them up when called
   requestClose: () => requestClose(),
   openPath: path => openPath(path),
+  toast: (msg, kind) => toast(msg, kind),
+  // files dropped on the window: every PDF in its own tab
+  async openPaths(paths) { for (const p of paths) await openPath(p); },
   updateProgress(f) {
     const v = S.update ? S.update.version : "";
     status(`Scaricamento aggiornamento ${v}… ${Math.round(f * 100)}%`);

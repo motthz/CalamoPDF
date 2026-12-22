@@ -4,6 +4,7 @@ import base64
 import copy
 import io
 import difflib
+import itertools
 import os
 import re
 
@@ -208,12 +209,16 @@ def _find_in_line(line, term):
     return out
 
 
+_SIDS = itertools.count(1)
+
+
 class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     MAX_UNDO = 40
     MAX_UNDO_BYTES = 400 * 1024 * 1024
 
     def __init__(self):
         self.lock = PDF_LOCK          # shared by all documents: see sync.py
+        self.sid = next(_SIDS)        # never used again, not even after the document is closed
         self.doc = None
         self.path = None
         self.dirty = False
@@ -223,6 +228,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         self.ignored = {}        # page index -> [rect]: "this is not writing", said by the user
         self.learning = Learning()
         self.resolver = None
+        self.repaired = False    # the file was damaged: MuPDF rebuilt it in memory
         self.title = None        # name of a document not saved yet (converted, translated...)
         self.version = 0         # bumps on every change, per page versions below
         self.page_versions = {}
@@ -232,9 +238,20 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     # ------------------------------------------------------------------ lifecycle
     def open(self, path, password=None):
         with self.lock:
-            with open(path, "rb") as f:
-                data = f.read()
-            doc = fitz.open(stream=data, filetype="pdf")
+            try:
+                with open(path, "rb") as f:
+                    data = f.read()
+            except FileNotFoundError:
+                raise RuntimeError(f"Il file “{os.path.basename(path)}” non c'è più: è stato spostato o eliminato.")
+            except PermissionError:
+                raise RuntimeError(f"Non ho il permesso di leggere “{os.path.basename(path)}”.")
+            try:
+                doc = fitz.open(stream=data, filetype="pdf")
+                if not doc.needs_pass and not len(doc):
+                    raise ValueError("no pages")
+            except Exception:
+                raise RuntimeError(f"“{os.path.basename(path)}” non è un PDF valido o è troppo danneggiato. "
+                                   "Puoi provare con Strumenti → Ripara PDF.")
             if doc.needs_pass:
                 if not password:
                     raise RuntimeError("PASSWORD_REQUIRED")
@@ -243,6 +260,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     raise RuntimeError("PASSWORD_WRONG")
                 self._perm = doc.permissions
             self.doc, self.path = doc, path
+            self.repaired = bool(doc.is_repaired)
             self._password = password
             self.dirty = False
             self.undo_stack, self.redo_stack = [], []
@@ -287,10 +305,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def info(self):
         pages = [{"w": p.rect.width, "h": p.rect.height, "v": self.page_versions.get(i, 0)}
                  for i, p in enumerate(self.doc)]
-        return {"sid": id(self), "path": self.path, "name": os.path.basename(self.path) if self.path else (self.title or "Senza titolo.pdf"),
+        return {"sid": self.sid, "path": self.path, "name": os.path.basename(self.path) if self.path else (self.title or "Senza titolo.pdf"),
                 "pages": pages, "dirty": self.dirty, "canUndo": bool(self.undo_stack),
                 "canRedo": bool(self.redo_stack), "analyzed": sorted(self.ink.keys()),
-                "protected": bool(getattr(self, "_password", None)), "forms": bool(self.doc.is_form_pdf)}
+                "protected": bool(getattr(self, "_password", None)), "forms": bool(self.doc.is_form_pdf),
+                "repaired": self.repaired}
 
     def save(self, path=None):
         with self.lock:
@@ -324,6 +343,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             # the saved file instead.
             self._reload(target)
             self.path = target
+            self.repaired = False
             self.dirty = False
             return self.info()
 
@@ -388,6 +408,23 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         # once the copies weigh too much (the last one always stays)
         while len(self.undo_stack) > 1 and sum(self._snap_size(x) for x in self.undo_stack) > self.MAX_UNDO_BYTES:
             self.undo_stack.pop(0)
+
+    def undo_mark(self):
+        """Where undo is now, before an operation that could fail (see undo_failed)."""
+        return self.doc, list(self.undo_stack), list(self.redo_stack), self.dirty
+
+    def undo_failed(self, mark):
+        """An operation stopped with an error: the document goes back to how it was, also
+        when it had been changed in part, and undo has no step that undoes nothing."""
+        doc, undo, redo, dirty = mark
+        known = {id(x) for x in undo}
+        new = [x for x in self.undo_stack if id(x) not in known]
+        if self.doc is not doc or not new:
+            return
+        self.undo_stack[:] = undo + new[:1]
+        self._restore(self.undo_stack, [])
+        self.redo_stack[:] = redo
+        self.dirty = dirty
 
     @staticmethod
     def _snap_size(snap):

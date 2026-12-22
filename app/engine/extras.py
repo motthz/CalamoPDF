@@ -351,26 +351,33 @@ class ExtrasMixin:
         return color, float(width)
 
     def _shift_below(self, index, page, t, dy):
-        """Move the text under the table by dy (a row added or removed)."""
+        """Move the text under the table by dy (a row added or removed), as far as the first
+        drawing or picture: another table, a line, a photo stay where they are and so does
+        their text."""
+        from .graphics import image_role
         box = t["bbox"]
-        below = [b for b in self.blocks(index)["blocks"] if b["bbox"][1] >= box.y1 - 1]
-        if dy > 0:
-            for b in below:
-                if b["bbox"][3] + dy > page.rect.y1 - 6:
-                    raise RuntimeError("Sotto la tabella non c'è spazio per una riga in più.")
-            try:
-                for d in page.get_drawings():
-                    r = _shown(page, d["rect"])
-                    if r.y0 >= box.y1 + 1 and r.y0 < box.y1 + dy and r.x1 > box.x0 and r.x0 < box.x1:
-                        raise RuntimeError("Sotto la tabella c'è un disegno: non posso aggiungere una riga.")
-            except RuntimeError:
-                raise
-            except Exception:
-                pass
-            for img in page.get_image_info():
-                r = _shown(page, img["bbox"])
-                if r.y0 >= box.y1 - 1 and r.y0 < box.y1 + dy and abs(r) < abs(page.rect) * 0.6:
-                    raise RuntimeError("Sotto la tabella c'è un'immagine: non posso aggiungere una riga.")
+        stop, what = page.rect.y1 - 6, None
+        for d in page.get_drawings():
+            r = _shown(page, d["rect"])
+            if r.y0 >= box.y1 + 1 and r.y0 < stop:
+                stop, what = r.y0, "un disegno"
+        for img in page.get_image_info(xrefs=True):
+            r = _shown(page, img["bbox"])
+            # the paper laid over a row taken away is not a picture
+            if r.y0 >= box.y1 - 1 and r.y0 < stop and abs(r) < abs(page.rect) * 0.6 \
+                    and image_role(self.doc, img["xref"]) != "Cover":
+                stop, what = r.y0, "un'immagine"
+        below = []
+        for b in sorted((b for b in self.blocks(index)["blocks"] if b["bbox"][1] >= box.y1 - 1), key=lambda b: -b["bbox"][3]):
+            if b["bbox"][1] >= stop:
+                continue
+            if what and b["bbox"][3] > stop - 3:       # on a line, against a picture: it stays with it
+                stop = b["bbox"][1]
+                continue
+            below.append(b)
+        if dy > 0 and max([box.y1] + [b["bbox"][3] for b in below]) + dy > stop:
+            raise RuntimeError(f"Sotto la tabella c'è {what}: non c'è spazio per una riga in più." if what
+                               else "Sotto la tabella non c'è spazio per una riga in più.")
         for b in sorted(below, key=lambda b: -b["bbox"][1] if dy > 0 else b["bbox"][1]):
             self.move_block(index, b["bbox"], 0, dy, checkpoint=False)
 

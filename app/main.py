@@ -79,7 +79,13 @@ def safe(fn):
         try:
             if lock:
                 with PDF_LOCK:           # PyMuPDF is used by one thread at a time (sync.py)
-                    return {"ok": True, "data": fn(self, *args)}
+                    s = self._s
+                    mark = s.undo_mark()
+                    try:
+                        return {"ok": True, "data": fn(self, *args)}
+                    except Exception:
+                        s.undo_failed(mark)     # nothing stays half done, nor an undo step that undoes nothing
+                        raise
             return {"ok": True, "data": fn(self, *args)}
         except Exception as e:  # surface every engine error as a toast in the UI
             traceback.print_exc()
@@ -141,7 +147,7 @@ class Api:
     def _tabs_public(self):
         return {"active": self._ti, "tabs": [{"i": k, "name": t.info()["name"] if t.doc else "Nuova scheda",
                                               "dirty": bool(t.doc and t.dirty), "pages": len(t.doc) if t.doc else 0,
-                                              "path": t.path} for k, t in enumerate(self._tabs)]}
+                                              "path": t.path, "sid": t.sid} for k, t in enumerate(self._tabs)]}
 
     @safe
     def tabs(self):
@@ -208,14 +214,20 @@ class Api:
         self._settings["recent"] = [path] + rec[:7]
         save_json("settings.json", self._settings)
 
+    def _recent(self):
+        return [{"path": p, "name": os.path.basename(p), "folder": os.path.dirname(p)}
+                for p in self._settings.get("recent", []) if os.path.exists(p)]
+
     # ---------------------------------------------------------------- app / window
     @safe
+    def recent(self):
+        return self._recent()
+
+    @safe
     def boot(self):
-        recent = [{"path": p, "name": os.path.basename(p), "folder": os.path.dirname(p)}
-                  for p in self._settings.get("recent", []) if os.path.exists(p)]
         return {"version": VERSION, "settings": {k: v for k, v in self._settings.items() if k != "recent"},
                 "canUpdate": updater.frozen(),
-                "recent": recent, "fonts": F.UI_FAMILIES, "languages": available_languages(),
+                "recent": self._recent(), "fonts": F.UI_FAMILIES, "languages": available_languages(),
                 "startup": self.startup_path, "learning": self._s.learning.stats()}
 
     # ---------------------------------------------------------------- updates
@@ -470,7 +482,15 @@ class Api:
         paths = self._pick("Documenti PDF", ["pdf"], multiple=multiple)
         if not paths:
             return []
-        return [FILES.describe(p) for p in (paths if multiple else [paths])]
+        if not multiple:
+            return [FILES.describe(paths)]
+        out = []
+        for p in paths:         # a file that cannot be read does not stop the others
+            try:
+                out.append(FILES.describe(p))
+            except Exception as e:
+                out.append({"path": p, "name": os.path.basename(p), "error": str(e)})
+        return out
 
     @safe
     def merge_files(self, items, open_after=False):
@@ -533,8 +553,12 @@ class Api:
         out = os.path.join(tempfile.mkdtemp(prefix="calamo-web-"), "web.pdf")
         try:
             CONVERT.url_to_pdf(url, out)
+        except RuntimeError:
+            raise
         except Exception as e:
-            raise RuntimeError(f"Non riesco a scaricare la pagina: {e}")
+            if getattr(e, "code", None):
+                raise RuntimeError(f"Il sito non dà questa pagina (errore {e.code}). Controlla l'indirizzo.")
+            raise RuntimeError("Non riesco a scaricare la pagina: controlla l'indirizzo e la connessione a Internet.")
         with open(out, "rb") as f:
             data = f.read()
         host = re.sub(r"^https?://", "", url).split("/")[0] or "Pagina web"
@@ -1270,12 +1294,14 @@ class Api:
 def on_drop(api):
     def handler(e):
         try:
-            files = e.get("dataTransfer", {}).get("files", [])
-            for f in files:
-                p = f.get("pywebviewFullPath")
-                if p and p.lower().endswith(".pdf"):
-                    api._js(f"app.openPath({json.dumps(p)})")
-                    break
+            paths = [f.get("pywebviewFullPath") for f in e.get("dataTransfer", {}).get("files", [])]
+            paths = [p for p in paths if p]
+            pdfs = [p for p in paths if p.lower().endswith(".pdf")]
+            if pdfs:
+                api._js(f"app.openPaths({json.dumps(pdfs)})")
+            if len(pdfs) < len(paths):
+                api._js("app.toast(%s, 'warn')" % json.dumps(
+                    "Qui si aprono i PDF: per Word, immagini e altri file usa Strumenti → Converti in PDF."))
         except Exception:
             traceback.print_exc()
     return handler
