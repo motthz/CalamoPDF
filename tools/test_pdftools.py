@@ -604,6 +604,22 @@ def t_field_looks():
     ok("PDF/A: anche i caratteri dei campi sono nel file", not s._missing_fonts(a) and s._missing_fonts(s.doc), s._missing_fonts(a))
 
 
+def t_titles():
+    """Bookmarks from the titles: from the top down, without the end of a paragraph in bold."""
+    d = fitz.open()
+    p = d.new_page()
+    p.insert_text((50, 300), "Secondo titolo", fontsize=16, fontname="hebo")
+    p.insert_text((50, 60), "Primo titolo", fontsize=16, fontname="hebo")
+    for k, t in enumerate(("Un paragrafo tutto in grassetto che va avanti per tre righe fino a", "riempire tutta la larghezza della pagina e poi finisce con poche", "parole in fondo.")):
+        p.insert_text((50, 100 + 14 * k), t, fontsize=11, fontname="hebo")
+    for k in range(8):
+        p.insert_text((50, 330 + 14 * k), "Testo normale che riempie la riga con parole qualsiasi.", fontsize=11)
+    s = Session()
+    s.open_bytes(d.tobytes(), "titoli.pdf")
+    got = [b["title"] for b in s.bookmarks_from_headings()]
+    ok("segnalibri dai titoli: in ordine, solo i titoli", got == ["Primo titolo", "Secondo titolo"], got)
+
+
 def t_second_audit():
     """Defects found using the app as a user does (1.7.4)."""
     d = fitz.open()
@@ -707,7 +723,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

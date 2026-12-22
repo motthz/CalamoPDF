@@ -725,25 +725,43 @@ class PdfToolsMixin:
                             sizes[round(s["size"], 1)] += len(s["text"])
                         size = max(s["size"] for s in spans)
                         bold = all(s["flags"] & 16 or "bold" in s["font"].lower() for s in spans)
-                        lines.append((i, l["bbox"][1], text, round(size, 1), bold, len(blines)))
+                        lines.append((i, l["bbox"], text, round(size, 1), bold, len(blines)))
             if not sizes:
                 return []
+            # a paragraph all in bold may be written line by line: its last, short line is not a title
+            run = 1
+            for k in range(1, len(lines) + 1):
+                a, b = lines[k - 1], lines[k] if k < len(lines) else None
+                if b and a[0] == b[0] and a[3:5] == b[3:5] and abs(a[1][0] - b[1][0]) < a[3] * 2 and 0 < b[1][1] - a[1][1] < a[3] * 1.7:
+                    run += 1
+                    continue
+                for j in range(k - run, k):
+                    lines[j] = (*lines[j][:5], max(lines[j][5], run))
+                run = 1
             body = sizes.most_common(1)[0][0]
             repeated = Counter(t for _, _, t, _, _, _ in lines)
             npages = len(self.doc)
             cands = []
-            for i, y, text, size, bold, nb in lines:
+            for i, box, text, size, bold, nb in lines:
                 if len(text) < 3 or len(text) > 90 or re.fullmatch(r"[\d\s.,/-]+", text):
                     continue
                 if npages > 2 and repeated[text] > max(2, npages * 0.3):
                     continue                          # running headers and footers
                 if size >= body * 1.18 or (bold and size >= body * 0.98 and nb <= 2 and len(text) < 70):
-                    cands.append((i, y, text, size, bold))
+                    cands.append((i, box, text, size, bold))
             if not cands:
                 return []
+            # from the top of the page down, whatever the order they were written in; a page in
+            # columns stays in the order of its text
+            for i in {c[0] for c in cands}:
+                at = [k for k, c in enumerate(cands) if c[0] == i]
+                own = [cands[k] for k in at]
+                if max(c[1][0] for c in own) < min(c[1][2] for c in own):
+                    for k, c in zip(at, sorted(own, key=lambda c: c[1][1])):
+                        cands[k] = c
             levels = sorted({c[3] for c in cands}, reverse=True)[:3]
             out = []
-            for i, y, text, size, bold in cands:
+            for i, _, text, size, bold in cands:
                 lvl = next((k + 1 for k, s in enumerate(levels) if size >= s - 0.05), 3)
                 if out and out[-1]["page"] == i and out[-1]["title"] == text:
                     continue
