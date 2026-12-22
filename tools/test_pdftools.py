@@ -426,6 +426,46 @@ def t_conversions():
         ok(f"cella Excel “{s}”", X._cell(s)[0] == v, X._cell(s))
 
 
+def t_exports():
+    """A page exported to the web, PowerPoint and Word keeps its place, its fields and its paragraphs."""
+    import re
+    import docx
+    from pptx import Presentation
+    from engine import export as X
+    d = fitz.open()
+    p = d.new_page()
+    p.insert_text((250, 300), "Dentro il ritaglio", fontsize=12)
+    p.set_cropbox(fitz.Rect(200, 200, 500, 600))
+    p = d.new_page(width=842, height=595)
+    p.insert_text((60, 300), "Dal basso", fontsize=14, rotate=90)
+    w = fitz.Widget()
+    w.field_name, w.field_type, w.rect, w.field_value = "n", fitz.PDF_WIDGET_TYPE_TEXT, fitz.Rect(300, 45, 500, 65), "Valore scritto"
+    p.add_widget(w)
+    p = d.new_page()
+    p.insert_htmlbox(fitz.Rect(50, 90, 545, 230), "<p>Un paragrafo abbastanza lungo da andare a capo una volta sola, che deve restare "
+                     "un paragrafo solo nel documento di Word.</p><ul><li>Primo punto</li><li>Secondo punto</li></ul>")
+    d.save(P("esporta.pdf"))
+    s = Session()
+    s.open(P("esporta.pdf"))
+    s.export_html(P("esporta.html"))
+    with open(P("esporta.html"), encoding="utf-8") as f:
+        h = f.read()
+    ok("web: pagina ritagliata con il suo testo", "Dentro il ritaglio" in h)
+    m = re.search(r'<p style="left:([\d.]+)pt;top:([\d.]+)pt[^>]*>(?:<[^>]+>)*Dentro', h)
+    ok("web: testo al suo posto", bool(m) and abs(float(m.group(1)) - 50) < 2 and 80 < float(m.group(2)) < 100, m and m.groups())
+    ok("web: testo in verticale", "rotate(270deg)" in h)
+    s.export_pptx(P("esporta.pptx"))
+    texts = [sh.text_frame.text.strip() for sh in Presentation(P("esporta.pptx")).slides[1].shapes if sh.has_text_frame]
+    ok("PowerPoint: campo compilato", texts.count("Valore scritto") == 1, texts)
+    ok("PowerPoint: testo in verticale", any(sh.rotation == 270 for sh in Presentation(P("esporta.pptx")).slides[1].shapes))
+    X.to_docx(s, P("esporta.docx"))
+    w = docx.Document(P("esporta.docx"))
+    pars = [" ".join(q.text.split()) for q in w.paragraphs if q.text.strip()]
+    ok("Word: un paragrafo resta uno, ogni punto dell'elenco il suo",
+       any(q.startswith("Un paragrafo") and q.endswith("Word.") for q in pars) and sum("punto" in q for q in pars) == 2, pars)
+    ok("Word: ogni pagina con la sua misura", [round(x.page_width.pt) for x in w.sections] == [300, 842, 595], [x.page_width.pt for x in w.sections])
+
+
 def t_second_audit():
     """Defects found using the app as a user does (1.7.4)."""
     d = fitz.open()
@@ -529,7 +569,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

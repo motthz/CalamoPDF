@@ -6,6 +6,7 @@ exporting to PowerPoint, HTML and plain text.
 Like the rest of the app, coordinates coming from the interface are displayed coordinates
 (what the user sees); they are converted to the page's own where PDF objects are made."""
 import datetime
+import io
 import math
 import os
 import re
@@ -1050,12 +1051,75 @@ class PdfToolsMixin:
         return (f'<div class="scan" style="width:{W:.1f}pt;height:{H:.1f}pt;background-image:url(data:image/png;base64,{bg})">'
                 + "".join(spans) + "</div>")
 
+    def _text_apart(self, i):
+        """A page as a picture without its text, and its lines of text where they are:
+        (png or None, [{x, y, w, h, angle, spans}]) in points of the displayed page. The box
+        is the line's as if written straight: with an angle it turns around its centre."""
+        from .document import REDACT_KW
+        page = self.doc[i]
+        one = fitz.open()
+        one.insert_pdf(self.doc, from_page=i, to_page=i, annots=True)
+        one.bake()                                 # what is written in the fields is text like the rest
+        p1 = one[0]
+        lines = [l for b in p1.get_text("dict")["blocks"] if b.get("type") == 0 for l in b["lines"]
+                 if "".join(s["text"] for s in l["spans"]).strip()]
+        for l in lines:
+            l["hidden"] = all(s.get("alpha", 255) == 0 for s in l["spans"] if s["text"].strip())
+            if not l["hidden"]:                    # (the invisible text of a scan: nothing to take away)
+                p1.add_redact_annot(fitz.Rect(l["bbox"]))
+        if lines:
+            p1.apply_redactions(**REDACT_KW)
+        pix = p1.get_pixmap(dpi=150, alpha=False, annots=True)
+        arr = np.frombuffer(pix.samples, dtype=np.uint8)
+        out = []
+        for l in lines:
+            bb = self._shown(page, fitz.Rect(l["bbox"]))
+            angle = round(math.degrees(math.atan2(l["dir"][1], l["dir"][0])) + page.rotation) % 360
+            w, h = bb.width, bb.height
+            if angle % 180 == 90:
+                w, h = h, w
+            elif angle % 180:                      # on a slant: its size is that of its letters
+                h = max(s["size"] for s in l["spans"]) * 1.2
+                a = math.radians(angle)
+                w = (bb.width - h * abs(math.sin(a))) / abs(math.cos(a)) if abs(math.cos(a)) > 0.7 \
+                    else (bb.height - h * abs(math.cos(a))) / abs(math.sin(a))
+            cx, cy = (bb.x0 + bb.x1) / 2, (bb.y0 + bb.y1) / 2
+            out.append({"x": cx - w / 2, "y": cy - h / 2, "w": w, "h": h, "angle": angle, "spans": l["spans"],
+                        "hidden": l["hidden"]})
+        return pix.tobytes("png") if arr.size and arr.min() < 245 else None, out
+
+    def _page_html(self, i):
+        """A page as it is: its drawings and pictures behind, every line as real text in its place."""
+        import base64
+        page = self.doc[i]
+        bg, lines = self._text_apart(i)
+        R = page.rect
+        body = []
+        for l in lines:
+            spans = []
+            for s in l["spans"]:
+                bold, italic, serif, mono = F.style_from(F.clean_name(s["font"]), s["flags"])
+                css = f"font-family:'{F.css_family(s['font'], s['flags'])}',{'monospace' if mono else 'serif' if serif else 'sans-serif'};" \
+                      f"font-size:{s['size']:.1f}pt;color:" + ("transparent" if l["hidden"] else f"#{s['color'] & 0xffffff:06x}")
+                css += (";font-weight:bold" if bold else "") + (";font-style:italic" if italic else "")
+                spans.append(f'<span style="{css}">{_xmp_escape(s["text"])}</span>')
+            turn = f";transform:rotate({l['angle']}deg)" if l["angle"] else ""
+            body.append(f'<p style="left:{l["x"]:.1f}pt;top:{l["y"]:.1f}pt;width:{l["w"]:.1f}pt;height:{l["h"]:.1f}pt;'
+                        f'line-height:{l["h"]:.1f}pt{turn}">{"".join(spans)}</p>')
+        for k in page.get_links():
+            if k["kind"] == fitz.LINK_URI and re.match(r"^(https?|mailto):", k.get("uri", ""), re.I):
+                r = self._shown(page, fitz.Rect(k["from"])) if page.rotation == 0 else fitz.Rect(k["from"])
+                body.append(f'<a href="{_xmp_escape(k["uri"])}" aria-label="{_xmp_escape(k["uri"])}" style="left:{r.x0:.1f}pt;top:{r.y0:.1f}pt;'
+                            f'width:{r.width:.1f}pt;height:{r.height:.1f}pt"></a>')
+        back = f";background-image:url(data:image/png;base64,{base64.b64encode(bg).decode()})" if bg else ""
+        return f'<div class="page" style="width:{R.width:.1f}pt;height:{R.height:.1f}pt{back}">' + "\n".join(body) + "</div>"
+
     def export_html(self, path):
         with self.lock:
             title = (self.doc.metadata or {}).get("title") or os.path.splitext(os.path.basename(path))[0]
             body = []
             for i, page in enumerate(self.doc):
-                inner = self._scan_page_html(i) if self._is_scan(page) and self.ink.get(i) else page.get_text("html")
+                inner = self._scan_page_html(i) if self._is_scan(page) and self.ink.get(i) else self._page_html(i)
                 body.append(f'<section class="pdf-page" aria-label="Pagina {i + 1}">{inner}</section>')
             html = f"""<!doctype html>
 <html lang="{self._lang() or 'it'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1063,6 +1127,8 @@ class PdfToolsMixin:
 <style>body{{background:#ecebe8;margin:0;padding:24px 0;font-family:sans-serif}}
 .pdf-page{{width:max-content;max-width:100%;margin:0 auto 24px;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.18);overflow:auto}}
 .pdf-page>div{{margin:0 auto}}
+.page{{position:relative;overflow:hidden;background-size:100% 100%}}
+.page p,.page a{{position:absolute;margin:0;white-space:pre}}
 .scan{{position:relative;background-size:100% 100%;font-family:Calibri,Segoe UI,sans-serif;color:#1d2340}}
 .scan span{{position:absolute;white-space:nowrap;overflow:visible}}</style></head>
 <body>
@@ -1079,7 +1145,6 @@ class PdfToolsMixin:
         from pptx.dml.color import RGBColor
         from pptx.enum.text import MSO_AUTO_SIZE
         from pptx.util import Emu, Pt
-        from .document import REDACT_KW
         with self.lock:
             EMU = 12700                                   # per point
             MAXPT = 4000
@@ -1100,28 +1165,19 @@ class PdfToolsMixin:
                 if self._is_scan(page) and self.ink.get(i):
                     self._scan_slide(slide, i, k, ox, oy, EMU)
                     continue
-                # the background: the page without its text
-                one = fitz.open()
-                one.insert_pdf(self.doc, from_page=i, to_page=i, annots=True)
-                p1 = one[0]
-                d = page.get_text("dict")
-                lines = [l for b in d["blocks"] if b.get("type") == 0 for l in b["lines"]
-                         if "".join(s["text"] for s in l["spans"]).strip()]
-                for l in lines:
-                    p1.add_redact_annot(fitz.Rect(l["bbox"]))
-                if lines:
-                    p1.apply_redactions(**REDACT_KW)
-                pix = p1.get_pixmap(dpi=150, alpha=False, annots=True)
-                arr = np.frombuffer(pix.samples, dtype=np.uint8)
-                if arr.size and arr.min() < 245:
-                    import io
-                    slide.shapes.add_picture(io.BytesIO(pix.tobytes("png")), Emu(int(ox * EMU)), Emu(int(oy * EMU)),
+                bg, lines = self._text_apart(i)
+                if bg:
+                    slide.shapes.add_picture(io.BytesIO(bg), Emu(int(ox * EMU)), Emu(int(oy * EMU)),
                                              Emu(int(R.width * k * EMU)), Emu(int(R.height * k * EMU)))
                 for l in lines:
-                    bb = self._shown(page, fitz.Rect(l["bbox"]))
-                    x, y = ox + bb.x0 * k, oy + bb.y0 * k
-                    w, h = max(bb.width * k * 1.08, 6), max(bb.height * k, 4)
+                    if l["hidden"]:
+                        continue
+                    w, h = max(l["w"] * k * 1.08, 6), max(l["h"] * k, 4)
+                    x, y = ox + l["x"] * k, oy + l["y"] * k
+                    if l["angle"]:
+                        x -= (w - l["w"] * k) / 2          # it turns around its centre
                     tb = slide.shapes.add_textbox(Emu(int(x * EMU)), Emu(int(y * EMU)), Emu(int(w * EMU)), Emu(int(h * EMU)))
+                    tb.rotation = l["angle"]
                     tf = tb.text_frame
                     tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
                     tf.word_wrap = False
@@ -1145,7 +1201,6 @@ class PdfToolsMixin:
     def _scan_slide(self, slide, i, k, ox, oy, EMU):
         """A scanned page Calamo has read, on a slide: the page without its letters as
         the background (tables and drawings stay), every line read as a text box."""
-        import io
         from pptx.dml.color import RGBColor
         from pptx.enum.text import MSO_AUTO_SIZE
         from pptx.util import Emu, Pt

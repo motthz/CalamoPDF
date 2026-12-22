@@ -239,8 +239,16 @@ def page_items(session, index, with_background=False):
                 pictures.append((r, s._image_png(x)))
             except Exception:
                 continue
+        # drawings made of lines (a logo, a chart, a stamp) that hold no text: they become pictures too
+        drawings = []
+        if not scan:
+            for g in s.graphics(index):
+                r = fitz.Rect(g["bbox"]) & R
+                if (g["kind"] == "vector" and r.width >= 12 and r.height >= 12 and abs(r) < area * 0.5
+                        and not any((r & tr).is_valid and not (r & tr).is_empty for tr in trects + [b for b, _ in blocks])):
+                    drawings.append(r)
         pix = None
-        if scan or with_background:
+        if scan or with_background or drawings:
             pix = page.get_pixmap(matrix=fitz.Matrix(ZOOM, ZOOM), alpha=False, annots=False)
     rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)[:, :, :3].copy() if pix else None
     stables = []
@@ -265,6 +273,8 @@ def page_items(session, index, with_background=False):
     for l in ink:
         if tuple(l["bbox"]) not in used_boxes:
             items.append({"kind": "ink", "bbox": list(l["bbox"]), "line": l})
+    if rgb is not None:
+        pictures += [(r, png) for r, png in ((r, _cut(rgb, r)) for r in drawings) if png is not None]
     for r, png in pictures:
         items.append({"kind": "image", "bbox": list(r), "png": png})
     recognised = bool(ink or blocks or stables)

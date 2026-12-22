@@ -5,7 +5,7 @@ import re
 
 import pymupdf as fitz
 from docx import Document
-from docx.enum.section import WD_ORIENT
+from docx.enum.section import WD_ORIENT, WD_SECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.shared import Pt, RGBColor
 from openpyxl import Workbook
@@ -59,6 +59,74 @@ def _font_size(line):
     return max(8, min(round((line["bbox"][3] - line["bbox"][1]) * (0.75 if printed else 0.8)), 28))
 
 
+_mark = re.compile(r"^\s*([•◦▪■●○‣∙·*–—-]|\(?\d{1,3}[.)]|[a-z][.)])(\s|$)")
+
+
+def _paragraphs(b, upright):
+    """The lines of a block of text as paragraphs: [[(what joins it to the one before, line)]].
+    A new one starts at each item of a list, and where a line was ended before the margin
+    (an address, a list of names): the next word would have fit."""
+    out = []
+    right = max(l["bbox"][2] for l in b["lines"])
+    prev = None
+    for l in b["lines"]:
+        text = "".join(sp["text"] for sp in l["spans"])
+        if prev is None:
+            out.append([("", l)])
+        elif not upright:
+            out[-1].append((" ", l))
+        else:
+            p, q = prev["bbox"], l["bbox"]
+            h = min(p[3] - p[1], q[3] - q[1])
+            word = (text.split() or [""])[0]
+            first = (q[2] - q[0]) * (len(word) + 1) / max(len(text), 1)
+            if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= p[2] - 2:       # the same row of the page
+                out[-1].append(("\t" if q[0] - p[2] > h * 1.5 else " ", l))
+            elif _mark.match(text) or p[2] + first < right - h * 0.5:
+                out.append([("", l)])
+            else:
+                out[-1].append((" ", l))
+        prev = l
+    return out
+
+
+def _write_text(word, b, bb, gap, rotation, W, usable):
+    """A block of digital text: its paragraphs, with the font, size and colour of every piece."""
+    upright = not rotation and all(l["dir"][0] > 0.99 for l in b["lines"])
+    for lines in _paragraphs(b, upright):
+        para = word.add_paragraph()
+        pf = para.paragraph_format
+        if gap is not None:
+            pf.space_before = gap
+        gap = None
+        x0, x1 = (min(l["bbox"][0] for _, l in lines), max(l["bbox"][2] for _, l in lines)) if upright else (bb[0], bb[2])
+        indent = x0 - 40
+        if indent > 6 and (len(lines) == 1 or x1 - x0 > usable * 0.6):       # not a column: its text takes the whole line
+            pf.left_indent = Pt(min(indent, usable * 0.6))
+        if len(lines) == 1 and abs((x0 + x1) / 2 - W / 2) < 12 and x1 - x0 < W * 0.7 and indent > 20:
+            para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            pf.left_indent = None
+        for li, (join, l) in enumerate(lines):
+            if li:
+                last = "".join(sp["text"] for sp in lines[li - 1][1]["spans"]).rstrip()
+                if join == " " and re.search(r"[^\W\d_][-\u00ad]$", last) and para.runs:      # a word cut at the end of the line
+                    para.runs[-1].text = para.runs[-1].text.rstrip()[:-1]
+                else:
+                    para.add_run(join)
+            for sp in l["spans"]:
+                if not sp["text"]:
+                    continue
+                run = para.add_run(sp["text"])
+                bold, italic, serif, mono = F.style_from(F.clean_name(sp["font"]), sp["flags"])
+                run.bold, run.italic = bold, italic
+                run.font.size = Pt(round(sp["size"] * 2) / 2)
+                run.font.name = F.css_family(sp["font"], sp["flags"])
+                c = sp["color"]
+                run.font.color.rgb = RGBColor((c >> 16) & 255, (c >> 8) & 255, c & 255)
+                if sp["flags"] & 1:
+                    run.font.superscript = True
+
+
 def to_docx(session, path, progress=None):
     """A Word document with the text as paragraphs (with their font, size and colour),
     tables as Word tables, pictures as pictures. On a scanned page the lines Calamo read
@@ -78,53 +146,29 @@ def to_docx(session, path, progress=None):
         sec.orientation = WD_ORIENT.LANDSCAPE
     margin = Pt(40)
     sec.left_margin = sec.right_margin = sec.top_margin = sec.bottom_margin = margin
-    usable = first.width - 80
+    size = (first.width, first.height)
 
     n = len(doc)
     for pi in range(n):
         if progress:
             progress(pi, n)
         items, info = page_items(session, pi)
-        W = info["size"][0]
+        rotation = doc[pi].rotation
+        W, H = info["size"]
+        if pi and (abs(W - size[0]) > 1 or abs(H - size[1]) > 1):
+            sec = word.add_section(WD_SECTION.NEW_PAGE)          # a page of another size, or turned sideways
+            sec.page_width, sec.page_height = Pt(W), Pt(H)
+            sec.orientation = WD_ORIENT.LANDSCAPE if W > H else WD_ORIENT.PORTRAIT
+        elif pi:
+            word.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+        size, usable = (W, H), W - 80
         last_bottom = None
         row_para, row_bottom = None, None
         for it in items:
             kind, bb = it["kind"], it["bbox"]
             gap = Pt(max(0, min(bb[1] - last_bottom, 40))) if last_bottom is not None else None
             if kind == "text":
-                b = it["block"]
-                para = word.add_paragraph()
-                pf = para.paragraph_format
-                if gap is not None:
-                    pf.space_before = gap
-                indent = bb[0] - 40
-                if indent > 6:
-                    pf.left_indent = Pt(min(indent, usable * 0.6))
-                lines = b["lines"]
-                if len(lines) == 1:
-                    cx = (bb[0] + bb[2]) / 2
-                    if abs(cx - W / 2) < 12 and bb[2] - bb[0] < W * 0.7:
-                        para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                        pf.left_indent = None
-                for li, l in enumerate(lines):
-                    for sp in l["spans"]:
-                        if not sp["text"]:
-                            continue
-                        run = para.add_run(sp["text"])
-                        bold, italic, serif, mono = F.style_from(F.clean_name(sp["font"]), sp["flags"])
-                        run.bold, run.italic = bold, italic
-                        run.font.size = Pt(round(sp["size"] * 2) / 2)
-                        run.font.name = F.css_family(sp["font"], sp["flags"])
-                        c = sp["color"]
-                        run.font.color.rgb = RGBColor((c >> 16) & 255, (c >> 8) & 255, c & 255)
-                        if sp["flags"] & 1:
-                            run.font.superscript = True
-                    if li < len(lines) - 1:
-                        last_text = "".join(sp["text"] for sp in l["spans"]).rstrip()
-                        if last_text.endswith("-") and para.runs:
-                            para.runs[-1].text = para.runs[-1].text.rstrip()[:-1]
-                        else:
-                            para.add_run(" ")
+                _write_text(word, it["block"], bb, gap, rotation, W, usable)
                 last_bottom, row_para = bb[3], None
             elif kind == "ink":
                 l = it["line"]
@@ -165,12 +209,12 @@ def to_docx(session, path, progress=None):
                 try:
                     w = min(bb[2] - bb[0], usable)
                     word.add_picture(io.BytesIO(it["png"]), width=Pt(w))
-                    word.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    side = ((bb[0] + bb[2]) / 2 - 40) / max(usable, 1)           # where it was across the page
+                    word.paragraphs[-1].alignment = (WD_ALIGN_PARAGRAPH.LEFT if side < 0.35 else
+                                                     WD_ALIGN_PARAGRAPH.RIGHT if side > 0.65 else WD_ALIGN_PARAGRAPH.CENTER)
                 except Exception:
                     pass
                 last_bottom, row_para = bb[3], None
-        if pi < n - 1:
-            word.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
     word.save(path)
     return path
 
