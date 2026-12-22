@@ -392,7 +392,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         # the writings are copied: the page goes on changing them (letters learned, marked)
         if page is not None and self._page_only_ok(page):
             one = fitz.open()
-            one.insert_pdf(self.doc, from_page=page, to_page=page, links=False, annots=True)
+            PG.insert(one, self.doc, from_page=page, to_page=page, links=False, annots=True)
             return ("page", page, one.tobytes(garbage=1, deflate=True), copy.deepcopy(self.ink.get(page)),
                     copy.deepcopy(self.hands.get(page)), self.page_versions.get(page, 0),
                     copy.deepcopy(self.ignored.get(page)))
@@ -476,7 +476,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             one = fitz.open(stream=data, filetype="pdf")
             toc = self.doc.get_toc(simple=False)     # deleting the page would drop its bookmarks
             self.doc.delete_page(i)
-            self.doc.insert_pdf(one, start_at=i, links=False, annots=True)
+            PG.insert(self.doc, one, start_at=i, links=False, annots=True)
             if toc:
                 self.doc.set_toc(toc)
             for store, value in ((self.ink, ink), (self.hands, hands), (self.ignored, ignored)):

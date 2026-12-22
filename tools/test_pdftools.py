@@ -777,6 +777,115 @@ def t_paragraphs():
     ok("elenco: la voce più lunga resta su una riga", "3. Garanzia di due anni su tutti i componenti elettrici e meccanici." in s.doc[0].get_text(), s.doc[0].get_text())
 
 
+def t_looks():
+    """The exports look like the page: order, alignment, lists, colours, tables, lines."""
+    from docx import Document
+    from engine import export
+    from pptx import Presentation
+    d = fitz.open()
+    p = d.new_page()
+    sans, bold = dict(fontsize=11), dict(fontsize=11, fontname="hebo")
+    p.insert_text((60, 60), "Titolo", fontsize=20)
+    p.draw_line((60, 70), (535, 70), color=(0, 0, 1), width=1.5)
+    x = 60
+    words = (("Una ", sans, ""), ("sottolineata", bold, "u"), (", una ", sans, ""), ("barrata", sans, "s"), (" e una ", sans, ""),
+             ("evidenziata", sans, "h"), (" di fila.", sans, ""))
+    for t, how, mark in words:
+        w = fitz.get_text_length(t, how.get("fontname", "helv"), 11)
+        if mark == "h":
+            p.draw_rect((x, 90, x + w, 104), color=None, fill=(1, 1, 0))
+        p.insert_text((x, 100), t, **how)
+        if mark in ("u", "s"):
+            y = 101.5 if mark == "u" else 96.5
+            p.draw_rect((x, y, x + w, y + 0.6), color=None, fill=(0, 0, 0))
+        x += w
+    p.insert_text((60, 120), "10", **sans)
+    p.insert_text((72.3, 116), "3", fontsize=7)
+    p.insert_textbox((60, 130, 535, 160), "Riga al centro", fontsize=11, align=1)
+    for k, t in enumerate(("primo punto", "secondo punto")):
+        p.insert_text((60, 180 + 14 * k), "•", **sans)
+        p.insert_text((78, 180 + 14 * k), t, **sans)
+    for x0, letter in ((60, "s"), (315, "d")):
+        p.insert_textbox((x0, 220, x0 + 220, 330), " ".join(f"{letter}{k}" for k in range(60)), fontsize=11)
+    for top, name in ((350, "A"), (450, "B")):
+        for y in range(4):
+            p.draw_line((60, top + 20 * y), (360, top + 20 * y))
+        for k, x in enumerate((60, 160, 260, 360)):
+            p.draw_line((x, top), (x, top + (60 if k in (0, 2, 3) else 40)))
+        for r in range(3):
+            p.insert_text((64, top + 14 + 20 * r), f"{name}{r}", **sans)
+            t = f"{r}.250,00"
+            p.insert_text((356 - fitz.get_text_length(t, "helv", 11), top + 14 + 20 * r), t, **sans)
+    d.save(P("aspetto.pdf"))
+    s = Session()
+    s.open(P("aspetto.pdf"))
+    export.to_docx(s, P("aspetto.docx"))
+    w = Document(P("aspetto.docx"))
+    paras = [q for q in w.paragraphs if q.text.strip()]
+    find = lambda t: next((q for q in paras if t in q.text), None)
+    run = lambda t: next((r for q in paras for r in q.runs if r.text.strip() == t), None)
+    ok("Word: riga sotto il titolo", find("Titolo") is not None and "w:pBdr" in find("Titolo")._p.xml, None)
+    r = run("sottolineata")
+    ok("Word: sottolineato e grassetto", r is not None and r.underline and r.bold, [q.text for q in paras])
+    r = run("barrata")
+    ok("Word: barrato", r is not None and r.font.strike and not r.underline)
+    r = run("evidenziata")
+    ok("Word: evidenziato", r is not None and 'w:fill="FFFF00"' in r._r.xml)
+    r = run("3")
+    ok("Word: apice", r is not None and r.font.superscript and r.font.size.pt == 11)
+    ok("Word: al centro", find("Riga al centro").alignment == 1, find("Riga al centro").alignment)
+    ok("Word: elenco", [q.text for q in paras if "punto" in q.text] == ["·\tprimo punto", "·\tsecondo punto"], [q.text for q in paras])
+    a, b = find("s0 s1"), find("d0 d1")
+    ok("Word: una colonna dopo l'altra", a is not None and b is not None and "s59" in a.text and "d59" in b.text and "d" not in a.text, [q.text for q in paras])
+    ok("Word: due tabelle restano due", len(w.tables) == 2, len(w.tables))
+    if len(w.tables) == 2:
+        t = w.tables[0]
+        ok("Word: numeri a destra", t.cell(1, 2).paragraphs[0].alignment == 2)
+        ok("Word: celle unite", t.cell(2, 0)._tc is t.cell(2, 1)._tc and t.cell(1, 0)._tc is not t.cell(1, 1)._tc)
+    s.export_text(P("aspetto.txt"))
+    with open(P("aspetto.txt"), encoding="utf-8") as f:
+        text = f.read()
+    ok("testo: una colonna dopo l'altra", 0 < text.find("s59") < text.find("d0 "), text[:400])
+    ok("testo: una riga della pagina su una riga", "·\tprimo punto\n" in text and "\nA1\t1.250,00\n" in text, text)
+    s.export_html(P("aspetto.html"))
+    with open(P("aspetto.html"), encoding="utf-8") as f:
+        html = f.read()
+    ok("web: sottolineato, barrato, evidenziato", "text-decoration:underline" in html and "text-decoration:line-through" in html and "background:#ffff00" in html)
+    s.export_pptx(P("aspetto.pptx"))
+    xml = "".join(sh._element.xml for sh in Presentation(P("aspetto.pptx")).slides[0].shapes)
+    ok("PowerPoint: sottolineato, barrato, evidenziato, apice", 'u="sng"' in xml and 'strike="sngStrike"' in xml and "a:highlight" in xml and 'baseline="30000"' in xml)
+
+
+def t_forms_stay():
+    """Copying a page does not touch the document it comes from: PyMuPDF empties the list of its fields."""
+    from engine import export, pages as PG
+    d = fitz.open()
+    for k in range(2):
+        d.new_page().insert_text((60, 60), f"Pagina {k + 1}")
+        w = fitz.Widget()
+        w.field_name, w.field_type, w.rect, w.field_value = f"campo{k}", fitz.PDF_WIDGET_TYPE_TEXT, fitz.Rect(60, 80, 200, 100), f"valore {k}"
+        d[k].add_widget(w)
+    cat = d.pdf_catalog()                           # its own object, as nearly every program writes it
+    x = d.get_new_xref()
+    d.update_object(x, d.xref_get_key(cat, "AcroForm")[1])
+    d.xref_set_key(cat, "AcroForm", f"{x} 0 R")
+    for k in range(2):
+        d.xref_set_key(next(d[k].widgets()).xref, "P", f"{d[k].xref} 0 R")
+    d.save(P("campi.pdf"))
+    s = Session()
+    s.open(P("campi.pdf"))
+    state = lambda: (s.doc.is_form_pdf, s.doc.xref_get_key(x, "Fields")[1].count("R"), [s.doc.xref_get_key(w.xref, "P") for q in s.doc for w in q.widgets()])
+    x = int(s.doc.xref_get_key(s.doc.pdf_catalog(), "AcroForm")[1].split()[0])
+    before = state()
+    ok("copia di pagine: modulo di partenza", before[:2] == (2, 2), before)
+    got = [len(list(PG.take(s.doc, [0, 1])[1].widgets())) for _ in range(3)]
+    ok("copia di pagine: i campi ci sono ogni volta", got == [1, 1, 1], got)
+    s.export_html(P("campi.html"))
+    s.export_pptx(P("campi.pptx"))
+    export.to_docx(s, P("campi.docx"))
+    ok("copia di pagine: il modulo del documento resta", state() == before, (before, state()))
+
+
 def t_second_audit():
     """Defects found using the app as a user does (1.7.4)."""
     d = fitz.open()
@@ -880,7 +989,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

@@ -6,7 +6,7 @@ import re
 import pymupdf as fitz
 
 from .editing import parse_pages
-from .pages import carry_document, copy_pages, sub_toc, take
+from .pages import carry_document, copy_pages, insert, sub_toc, take
 from .storage import gc, open_pdf
 
 
@@ -102,7 +102,7 @@ def split(src, base, folder, mode, value=None):
         cur, total = [], 0
         for i in range(n):
             one = fitz.open()
-            one.insert_pdf(doc, from_page=i, to_page=i)
+            insert(one, doc, from_page=i, to_page=i)
             w = len(one.tobytes(garbage=gc(one, 3), deflate=True))
             if cur and total + w > limit:
                 groups.append(cur)
@@ -151,7 +151,7 @@ def repair(src, out_path):
     for i in range(doc.page_count):
         try:
             doc[i].get_pixmap(matrix=fz.Matrix(0.2, 0.2))
-            out.insert_pdf(doc, from_page=i, to_page=i, annots=True, links=True, join_duplicates=True)
+            insert(out, doc, from_page=i, to_page=i, annots=True, links=True, join_duplicates=True)
             good.append(i)
         except Exception:
             bad.append(i + 1)

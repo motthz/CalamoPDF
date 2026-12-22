@@ -8,6 +8,7 @@ import numpy as np
 import pymupdf as fitz
 from PIL import Image
 
+from . import looks as LK
 from . import writers as WR
 
 ZOOM = 2.0
@@ -181,6 +182,7 @@ def page_items(session, index, with_background=False):
     {'kind': 'text', 'bbox', 'block'}  digital text (a get_text block, upright)
     {'kind': 'ink', 'bbox', 'line'}    a line Calamo read on the scan
     {'kind': 'table', 'bbox', 'rows'}  a table (list of rows of strings)
+    {'kind': 'rule', 'bbox', 'width', 'color'}   a line across the page
     {'kind': 'image', 'bbox', 'png'}   a picture or a graphic of the scan
     Also returns the page info: {'scan': bool, 'background': png or None} where the
     background (only if asked) is the page with its text taken away, for formats that lay
@@ -198,15 +200,16 @@ def page_items(session, index, with_background=False):
         # digital tables (ruled with lines) and their text
         dtables = _tables(page)
         trects = [fitz.Rect(t.bbox) for t in dtables]
+        written = LK.page_lines(page)
         for t, tr in zip(dtables, trects):
-            try:
-                rows = [[(c or "").replace("\n", " ").strip() for c in r] for r in t.extract()]
-            except Exception:
-                continue
-            items.append({"kind": "table", "bbox": list(tr), "rows": rows})
-        d = page.get_text("dict", flags=fitz.TEXT_PRESERVE_LIGATURES | fitz.TEXT_PRESERVE_WHITESPACE | fitz.TEXT_MEDIABOX_CLIP)
-        blocks = []
-        for b in d["blocks"]:
+            cells = LK.cells_of(written, [row.cells for row in t.rows])
+            items.append({"kind": "table", "bbox": list(tr), "cells": cells, "rows": [[c["text"] if c else "" for c in r] for r in cells]})
+        if not scan:
+            for r, t, color in LK.rules_apart(page, written, trects):
+                items.append({"kind": "rule", "bbox": list(r), "width": t, "color": color})
+        looks = {tuple(round(v, 1) for v in l["bbox"]): l["chars"] for l in written}
+        blocks, turn = [], fitz.Matrix(page.rotation)            # (which way a line goes on the page as it is seen)
+        for b in s._text_blocks(page, LK.FLAGS):
             if b.get("type") != 0:
                 continue
             lines = []
@@ -215,13 +218,16 @@ def page_items(session, index, with_background=False):
                 if ink:                          # the scanner's own OCR: Calamo's reading replaces it
                     spans = [sp for sp in spans if sp.get("alpha", 255) > 0]
                 if "".join(sp["text"] for sp in spans).strip():
-                    lines.append(dict(l, spans=spans))
+                    lb = _shown(page, fitz.Rect(l["bbox"]))
+                    # line by line: what is right under a table comes in the same block as its rows
+                    if not any(tr.contains(fitz.Point((lb.x0 + lb.x1) / 2, (lb.y0 + lb.y1) / 2)) for tr in trects):
+                        lines.append(dict(l, spans=spans, bbox=tuple(lb), dir=tuple(fitz.Point(l["dir"]) * turn),
+                                          chars=looks.get(tuple(round(v, 1) for v in lb))))
             if not lines:
                 continue
-            r = _shown(page, fitz.Rect(b["bbox"]))
-            c = fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)
-            if any(tr.contains(c) for tr in trects):
-                continue
+            r = fitz.Rect(lines[0]["bbox"])
+            for l in lines:
+                r |= l["bbox"]
             blocks.append((r, dict(b, lines=lines)))
         # pictures of the page content (not the scan itself, not what Calamo put there)
         pictures = []
@@ -298,7 +304,7 @@ def page_items(session, index, with_background=False):
         text_boxes = [it["bbox"] for it in items if it["kind"] in ("ink", "text")]
         text_boxes += [list(b) for b in used_boxes]           # the text of the scanned tables too
         background = _without_text(rgb, text_boxes)
-    items.sort(key=lambda it: (round(it["bbox"][1] / 4), it["bbox"][0]))
+    items = LK.reading_order(items, lambda it: it["bbox"], lambda it: it["kind"] == "text" and len(it["block"]["lines"]) > 2)
     return items, {"scan": scan, "background": background, "size": (R.width, R.height)}
 
 

@@ -1,0 +1,264 @@
+"""The text of a page with what it looks like, for the exports: every character with its font
+and colour, the line under or through it and the colour behind it (which in a PDF are drawings),
+the cells of the tables, the order in which the page is read."""
+import re
+
+import numpy as np
+import pymupdf as fitz
+
+from .marks import _shown
+
+FLAGS = fitz.TEXT_PRESERVE_WHITESPACE | fitz.TEXT_PRESERVE_LIGATURES | fitz.TEXT_MEDIABOX_CLIP
+LIGATURES = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st", "\xa0": " "}
+# the bullets of Word and LibreOffice are signs of the fonts Symbol and Wingdings
+SIGNS = {"\uf0b7": "•", "\uf0a7": "▪", "\uf0d8": "➢", "\uf0fc": "✓", "\uf0a8": "□", "\uf06f": "□", "\uf071": "□",
+         "\uf076": "❖", "\uf0e0": "→", "\uf0e8": "➔", "\uf06e": "■", "\uf06c": "●", "\uf02d": "−", "\uf0fe": "☑", "\uf0fb": "✗"}
+_control = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+def plain(text):
+    """The text as it is written: no joined letters, signs that every font has."""
+    text = _control.sub("", text)
+    return "".join(LIGATURES.get(c) or SIGNS.get(c) or c for c in text)
+
+
+def _drawn(page):
+    """(thin lines, coloured areas) of the page, in displayed coordinates."""
+    rules, areas = [], []
+    limit = abs(page.rect) * 0.6
+    for d in page.get_drawings():
+        r = _shown(page, d["rect"])
+        color = d.get("fill") or d.get("color")
+        if not color or r.width < 1:
+            continue
+        thick = max(r.height, (d.get("width") or 0) if d.get("color") else 0)
+        if thick < 3 and r.width > 3:
+            rules.append((r, thick, color))
+        elif d.get("fill") and r.height > 4 and abs(r) < limit and _solid(d) and (d.get("fill_opacity") or 1) > 0.05:
+            a = min(d.get("fill_opacity") or 1, 1)
+            areas.append((r, tuple(1 - (1 - v) * a for v in d["fill"])))
+    return rules, areas
+
+
+def _behind(seen, r, colors):
+    """Which of these colours is behind a character (box r)? None for the white of the paper."""
+    x0, y0 = max(int(r.x0 * 1.5), 0), max(int(r.y0 * 1.5), 0)
+    part = seen[y0:max(int(r.y1 * 1.5) + 1, y0 + 1), x0:max(int(r.x1 * 1.5) + 1, x0 + 1)].reshape(-1, 3).astype(int)
+    if not len(part):
+        return None
+    count = lambda c: int((np.abs(part - np.array([round(v * 255) for v in c])).max(1) < 14).sum())
+    best = max(set(colors), key=count)
+    return best if min(best) < 0.98 and count(best) > count((1, 1, 1)) else None
+
+
+def _solid(d):
+    """Does a drawing fill its box? (A border on one side, a frame, an arrow do not.)"""
+    pts = []
+    for it in d["items"]:
+        if it[0] == "re":
+            return True
+        q = fitz.Quad(it[1]) if it[0] == "qu" else None
+        pts += [q.ul, q.ur, q.lr, q.ll] if q else [fitz.Point(p) for p in it[1:]]
+    area = abs(sum(a.x * b.y - b.x * a.y for a, b in zip(pts, pts[1:] + pts[:1]))) / 2
+    return area > abs(fitz.Rect(d["rect"])) * 0.7
+
+
+def rules_apart(page, lines, taken):
+    """The lines drawn across the page that divide its parts (not those under a word, nor those
+    of a table: taken = the boxes of the tables): [(box, thickness, colour)]."""
+    out = []
+    # (a line is an empty rectangle: intersects() is always false)
+    meet = lambda r, q, by: r.x0 < q[2] + by and r.x1 > q[0] - by and r.y0 < q[3] + by and r.y1 > q[1] - by
+    for r, t, color in _drawn(page)[0]:
+        if r.width < 60 or any(meet(r, q, 3) for q in taken):
+            continue
+        if any(l["bbox"].y0 < r.y0 < l["bbox"].y1 + 3 and l["bbox"].x0 - 8 < r.x0 and r.x1 < l["bbox"].x1 + 8 for l in lines):
+            continue
+        if not any(meet(r, q, 2.5) for q, _, _ in out):
+            out.append((r, t, color))
+    return out
+
+
+def page_lines(page):
+    """The lines of the page: {"bbox", "chars": [(character, box, span, look)]}, displayed
+    coordinates; look = (underlined, struck, colour behind or None)."""
+    rules, areas = _drawn(page)
+    out, seen = [], None
+    if areas:                                       # what is really seen: an area may be cut or covered
+        pix = page.get_pixmap(dpi=108, alpha=False, colorspace=fitz.csRGB)
+        seen = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, 3)
+    for b in page.get_text("rawdict", flags=FLAGS)["blocks"]:
+        for l in b.get("lines", []):
+            box = _shown(page, l["bbox"])
+            chars = [(c["c"], _shown(page, c["bbox"]), s, (fitz.Point(c["origin"]) * page.rotation_matrix).y)
+                     for s in (dict(s, origin=tuple(fitz.Point(s["origin"]) * page.rotation_matrix)) for s in l["spans"])
+                     if s.get("alpha", 255) > 0 for c in s["chars"]]
+            if not chars:
+                continue
+            size = max(s["size"] for _, _, s, _ in chars)
+            near = [(r, t) for r, t, _ in rules if r.y1 > box.y0 and r.y0 < box.y1 + size and t < max(1.6, size * 0.13)
+                    and r.x0 > box.x0 - size * 0.6 and r.x1 < box.x1 + size * 0.6]
+            behind = [(r, c) for r, c in areas if r.intersects(box)]
+            done = []
+            for c, r, s, base in chars:
+                x, k = (r.x0 + r.x1) / 2, s["size"]
+                on = [(q.y0 + q.y1) / 2 - base for q, _ in near if q.x0 - 0.5 <= x <= q.x1 + 0.5]
+                under = [color for q, color in behind if q.x0 <= x <= q.x1 and q.y0 <= base - k * 0.3 <= q.y1]
+                shade = _behind(seen, r, under) if under else None
+                done.append((c, r, s, (any(-0.02 * k < y < 0.33 * k for y in on), any(-0.45 * k < y < -0.12 * k for y in on), shade)))
+            out.append({"bbox": box, "chars": done})
+    return out
+
+
+def runs(chars):
+    """Characters in a row put together: [(text, span, look)]; the spaces at the end go."""
+    chars = list(chars)
+    while chars and chars[-1][0].isspace():
+        chars.pop()
+    out = []
+    for c, _, s, look in chars:
+        if out and out[-1][1] is s and out[-1][2] == look:
+            out[-1][0] += c
+        else:
+            out.append([c, s, look])
+    return [(plain(t), dict(s, font="Arial") if any(c in SIGNS for c in t) else s, look) for t, s, look in out]
+
+
+def script(pieces):
+    """For each (text, span, look) of a line: ("super" | "sub" | "", the size it would have in the line)."""
+    main = max((sp["size"] for t, sp, _ in pieces if t.strip()), default=0)
+    base = next((sp["origin"][1] for t, sp, _ in pieces if t.strip() and sp["size"] == main), None)
+    out = []
+    for _, sp, _ in pieces:
+        kind = ""
+        if sp["size"] < main * 0.9 and base is not None and len(pieces) > 1:
+            if sp["flags"] & 1 or sp["origin"][1] < base - main * 0.12:
+                kind = "super"
+            elif base + main * 0.05 < sp["origin"][1] < base + main * 0.4:
+                kind = "sub"
+        out.append((kind, main if kind else sp["size"]))
+    return out
+
+
+def highlights(page, lines):
+    """The coloured strips behind some words of a line (a highlighter), displayed coordinates."""
+    out = []
+    for r, color in _drawn(page)[1]:
+        for l in lines:
+            b = l["bbox"]
+            if r.height < b.height * 1.6 and b.y0 < (r.y0 + r.y1) / 2 < b.y1 and r.x0 > b.x0 - 3 and r.x1 < b.x1 + 3 \
+                    and any(c[3][2] == color for c in l["chars"]):
+                out.append(r)
+                break
+    return out
+
+
+def cells_of(lines, rows):
+    """What is written in each cell of a table: rows = [[box or None]] in displayed coordinates.
+    Gives [[None or {"bbox", "lines": [characters], "text"}]]. A line that runs over two cells
+    (narrow columns) is divided between them."""
+    out = []
+    for row in rows:
+        cells = []
+        for box in row:
+            if box is None:
+                cells.append(None)
+                continue
+            box = fitz.Rect(box)
+            got = []
+            for l in lines:
+                b = l["bbox"]
+                if b.y1 < box.y0 or b.y0 > box.y1 or b.x1 < box.x0 or b.x0 > box.x1:
+                    continue
+                inside = [c for c in l["chars"] if box.x0 <= (c[1].x0 + c[1].x1) / 2 < box.x1
+                          and box.y0 <= (c[1].y0 + c[1].y1) / 2 < box.y1]
+                while inside and inside[0][0].isspace():
+                    inside.pop(0)
+                while inside and inside[-1][0].isspace():
+                    inside.pop()
+                if inside:
+                    got.append(inside)
+            got.sort(key=lambda c: (round((c[0][1].y0 + c[0][1].y1) / 2 / max(c[0][1].height * 0.6, 3)), c[0][1].x0))
+            cells.append({"bbox": box, "lines": got, "text": " ".join("".join(t for t, _, _ in runs(c)) for c in got)})
+        out.append(cells)
+    return out
+
+
+def reading_order(items, box, tall):
+    """Items in the order they are read: from the top down, and one column after the other
+    where the page has columns. box(item): its rectangle; tall(item): is it a paragraph of
+    three lines or more? (The words of a form side by side are not columns.)"""
+    items = sorted(items, key=lambda it: (round(box(it)[1] / 4), box(it)[0]))
+
+    def split(group):
+        """(left, right) if a white strip divides the group and there are paragraphs on both sides."""
+        if sum(1 for it in group if tall(it)) < 2:
+            return None
+        reach = None
+        for it in sorted(group, key=lambda it: box(it)[0]):
+            x0, x1 = box(it)[0], box(it)[2]
+            if reach is not None and x0 > reach + 4:
+                left = [i for i in group if box(i)[2] <= reach]
+                right = [i for i in group if box(i)[2] > reach]
+                if any(tall(i) for i in left) and any(tall(i) for i in right):
+                    return left, right
+            reach = x1 if reach is None else max(reach, x1)
+        return None
+
+    def order(group):
+        two = split(group)
+        if two:
+            return order(two[0]) + order(two[1])
+        # bands: what a white line across the page divides
+        bands, low = [], None
+        for it in group:
+            b = box(it)
+            if low is None or b[1] >= low - 1:
+                bands.append([it])
+            else:
+                bands[-1].append(it)
+            low = b[3] if low is None else max(low, b[3])
+        if len(bands) < 2:
+            return group
+        out, i = [], 0
+        while i < len(bands):
+            for j in range(len(bands), i, -1):
+                part = [it for b in bands[i:j] for it in b]
+                if j - i < len(bands) and split(part):
+                    out += order(part)
+                    i = j
+                    break
+            else:
+                out += bands[i]
+                i += 1
+        return out
+    return order(items)
+
+
+def page_text(page):
+    """The text of a page in the order it is read, a row of the page on a line: what is far
+    apart on the row (the cells of a table, the sign of a list and its item) after a tab."""
+    blocks, turn = [], fitz.Matrix(page.rotation)
+    for b in page.get_text("dict", flags=FLAGS)["blocks"]:      # (get_text(sort=True) is 16 times slower)
+        lines = []
+        for l in b.get("lines", []):
+            text = plain("".join(s["text"] for s in l["spans"])).strip()
+            if text:
+                lines.append((_shown(page, l["bbox"]), text, (fitz.Point(l["dir"]) * turn).x > 0.99))
+        if lines:
+            box = fitz.Rect(lines[0][0])
+            for r, _, _ in lines:
+                box |= r
+            blocks.append((box, lines))
+    blocks = reading_order(blocks, lambda b: b[0], lambda b: len(b[1]) > 2)
+    out, last = [], None
+    for _, lines in blocks:
+        for r, text, straight in lines:
+            if last is not None and straight and r.x0 >= last.x1 - 2 and \
+                    min(r.y1, last.y1) - max(r.y0, last.y0) >= 0.5 * min(r.height, last.height):
+                far = r.x0 - last.x1 > r.height * 0.7 or not any(c.isalnum() for c in out[-1])
+                out[-1] += ("\t" if far else " ") + text
+            else:
+                out.append(text)
+            last = r if straight else None
+    return "\n".join(out)

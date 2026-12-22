@@ -201,22 +201,47 @@ class ExtrasMixin:
         """Visible spans of the page in displayed coordinates, by line."""
         self.resolver.note(page)
         out = []
-        for b in page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)["blocks"]:
+        m = page.rotation_matrix
+        for b in page.get_text("rawdict", flags=fitz.TEXT_PRESERVE_WHITESPACE)["blocks"]:
             for l in b.get("lines", []):
-                spans = [dict(s, origin=tuple(fitz.Point(s["origin"]) * page.rotation_matrix),
-                              sbbox=_shown(page, s["bbox"]))
-                         for s in l["spans"] if s["text"].strip() and s.get("alpha", 255) > 0]
-                if spans:
-                    out.append({"bbox": _shown(page, l["bbox"]), "spans": spans})
+                chars = [(c["c"], _shown(page, c["bbox"]), s, fitz.Point(c["origin"]) * m)
+                         for s in l["spans"] if s.get("alpha", 255) > 0 for c in s["chars"]]
+                if "".join(c[0] for c in chars).strip():
+                    out.append(self._piece(chars))
         return out
 
     @staticmethod
-    def _in_cell(r, cell):
-        c = fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)
-        return cell.x0 - 0.5 <= c.x <= cell.x1 + 0.5 and cell.y0 - 0.5 <= c.y <= cell.y1 + 0.5
+    def _piece(chars):
+        """Characters in a row as a line: {"bbox", "spans", "chars"}."""
+        spans, box = [], fitz.Rect(chars[0][1])
+        for c, r, s, at in chars:
+            box |= r
+            if spans and spans[-1]["of"] is s:
+                spans[-1]["text"] += c
+                spans[-1]["sbbox"] |= r
+            else:
+                spans.append(dict({k: v for k, v in s.items() if k != "chars"}, text=c, origin=tuple(at), sbbox=fitz.Rect(r), of=s))
+        return {"bbox": box, "spans": [s for s in spans if s["text"].strip()], "chars": chars}
 
     def _cell_lines(self, spans, cell):
-        return [l for l in spans if self._in_cell(l["bbox"], cell)]
+        """The lines of a cell. With narrow columns a line runs over more than one: each has
+        its own part of it."""
+        out = []
+        for l in spans:
+            r = l["bbox"]
+            if not cell.y0 - 0.5 <= (r.y0 + r.y1) / 2 <= cell.y1 + 0.5 or r.x1 < cell.x0 or r.x0 > cell.x1:
+                continue
+            if r.x0 >= cell.x0 - 1 and r.x1 <= cell.x1 + 1:
+                out.append(l)
+                continue
+            part = [c for c in l["chars"] if cell.x0 <= (c[1].x0 + c[1].x1) / 2 < cell.x1]
+            while part and not part[0][0].strip():
+                part.pop(0)
+            while part and not part[-1][0].strip():
+                part.pop()
+            if part:
+                out.append(self._piece(part))
+        return out
 
     def _cell_text(self, spans, cell):
         lines = sorted(self._cell_lines(spans, cell), key=lambda l: (round(l["bbox"].y0), l["bbox"].x0))

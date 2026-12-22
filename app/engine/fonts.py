@@ -30,6 +30,9 @@ FAMILIES = {
     "constantia": ("constan.ttf", "constanb.ttf", "constani.ttf", "constanz.ttf", "Constantia"),
     "corbel": ("corbel.ttf", "corbelb.ttf", "corbeli.ttf", "corbelz.ttf", "Corbel"),
 }
+# free fonts drawn with the widths of those of Office (LibreOffice, Google Docs, Linux)
+ALIKE = {"carlito": "calibri", "caladea": "cambria", "gelasio": "georgia", "liberationserif": "times", "tinos": "times",
+         "arimo": "arial", "cousine": "courier"}
 # Names offered in the UI font picker
 UI_FAMILIES = ["Originale", "Arial", "Times New Roman", "Calibri", "Cambria", "Georgia",
                "Verdana", "Segoe UI", "Courier New", "Garamond", "Palatino Linotype",
@@ -61,6 +64,9 @@ def style_from(name, flags):
 
 def family_key(name, serif=False, mono=False):
     low = re.sub(r"[^a-z]", "", clean_name(name).lower())
+    for other, key in ALIKE.items():
+        if other in low:
+            return key
     for key in FAMILIES:
         if key in low:
             return key

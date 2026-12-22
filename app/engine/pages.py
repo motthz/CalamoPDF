@@ -30,6 +30,26 @@ def straighten(page):
     return set_box(page, "CropBox", page.mediabox)
 
 
+def insert(out, src, from_page=-1, to_page=-1, **kw):
+    """out.insert_pdf(src), leaving src as it was: PyMuPDF empties the list of the fields of the
+    document it copies from (and takes from its fields their page), so the second copy of a page
+    has no fields, and the form of the open document would be lost when it is saved."""
+    kept, cat = [], src.pdf_catalog() if src.is_form_pdf else 0
+    kind, val = src.xref_get_key(cat, "AcroForm") if cat else ("null", "")
+    if kind == "xref":
+        kept = [(int(val.split()[0]), k) for k in ("Fields", "CO")]
+    if cat:
+        for i in range(max(from_page, 0), (to_page if to_page >= 0 else len(src) - 1) + 1):
+            kept += [(a[0], "P") for a in src[i].annot_xrefs() if a[1] == fitz.PDF_ANNOT_WIDGET]
+    kept = [(x, k, src.xref_get_key(x, k)) for x, k in kept]
+    try:
+        out.insert_pdf(src, from_page=from_page, to_page=to_page, **kw)
+    finally:
+        for x, k, (kind, val) in kept:
+            if src.xref_get_key(x, k) != (kind, val):
+                src.xref_set_key(x, k, val if kind != "null" else "null")
+
+
 def table_page(page):
     """The page where to look for tables: find_tables() takes comments for lines of a table, and
     on a turned page it changes the page itself. A copy, so, without comments and straight: the
@@ -37,7 +57,7 @@ def table_page(page):
     if not page.rotation and page.first_annot is None:
         return page, page.parent
     one = fitz.open()
-    one.insert_pdf(page.parent, from_page=page.number, to_page=page.number, annots=True, links=False)
+    insert(one, page.parent, from_page=page.number, to_page=page.number, annots=True, links=False)
     p = one[0]
     for a in list(p.annots() or []):
         p.delete_annot(a)
@@ -216,8 +236,8 @@ def copy_pages(src, pages, out, at=None, join=False):
         while k + n < len(pages) and pages[k + n] == pages[k] + n:
             n += 1
         pos = at + k
-        out.insert_pdf(src, from_page=pages[k], to_page=pages[k + n - 1], start_at=pos if pos < len(out) else -1,
-                       annots=True, links=True, join_duplicates=join)
+        insert(out, src, from_page=pages[k], to_page=pages[k + n - 1], start_at=pos if pos < len(out) else -1,
+               annots=True, links=True, join_duplicates=join)
         k += n
     _relink(src, out, pages, at)
     return at

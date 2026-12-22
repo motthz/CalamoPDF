@@ -17,8 +17,10 @@ import numpy as np
 import pymupdf as fitz
 
 from . import fonts as F
+from . import looks as LK
+from . import marks as MK
 from .editing import parse_pages
-from .pages import carry_document, set_box as _set_box, shown_box as _shown_box, straighten
+from .pages import carry_document, insert, set_box as _set_box, shown_box as _shown_box, straighten
 from .storage import gc
 
 FIELD_TYPES = {"text": fitz.PDF_WIDGET_TYPE_TEXT, "checkbox": fitz.PDF_WIDGET_TYPE_CHECKBOX,
@@ -620,7 +622,7 @@ class PdfToolsMixin:
                     k = box.width / r.width
                     moved[i] = self.doc[i].rotation_matrix * fitz.Matrix(k, 0, 0, k, box.x0, box.y0)
                 else:
-                    new.insert_pdf(self.doc, from_page=i, to_page=i, annots=True, links=True)
+                    insert(new, self.doc, from_page=i, to_page=i, annots=True, links=True)
             carry_document(self.doc, new, moved)
             self._rebuild(new)
             self._forget_pages(pages)
@@ -1239,8 +1241,7 @@ class PdfToolsMixin:
                             out.append(" ".join("".join(sp["text"] for sp in l["spans"]).strip() for l in it["block"]["lines"]))
                     t = "\n".join(x for x in out if x.strip())
                 else:
-                    # blocks in reading order: get_text("text", sort=True) is 16 times slower
-                    t = "\n".join(b[4].strip() for b in page.get_text("blocks", sort=True) if b[6] == 0 and b[4].strip())
+                    t = LK.page_text(page)
                 parts.append(f"— Pagina {i + 1} —\n{t}")
             with open(path, "w", encoding="utf-8") as f:
                 f.write("\n\n".join(parts) + "\n")
@@ -1268,18 +1269,32 @@ class PdfToolsMixin:
 
     def _text_apart(self, i):
         """A page as a picture without its text, and its lines of text where they are:
-        (png or None, [{x, y, w, h, angle, spans}]) in points of the displayed page. The box
+        (png or None, [{x, y, w, h, angle, runs}]) in points of the displayed page. The box
         is the line's as if written straight: with an angle it turns around its centre."""
         from .document import REDACT_KW, _redact
         page = self.doc[i]
         one = fitz.open()
-        one.insert_pdf(self.doc, from_page=i, to_page=i, annots=True)
+        insert(one, self.doc, from_page=i, to_page=i, annots=True)
         one.bake()                                 # what is written in the fields is text like the rest
         p1 = one[0]
-        lines = [l for b in p1.get_text("dict")["blocks"] if b.get("type") == 0 for l in b["lines"]
+        written = LK.page_lines(p1)
+        looks = {tuple(round(v, 1) for v in l["bbox"]): l["chars"] for l in written}
+        lines = [l for b in p1.get_text("dict", flags=LK.FLAGS)["blocks"] if b.get("type") == 0 for l in b["lines"]
                  if "".join(s["text"] for s in l["spans"]).strip()]
         for l in lines:
             l["hidden"] = all(s.get("alpha", 255) == 0 for s in l["spans"] if s["text"].strip())
+            chars = looks.get(tuple(round(v, 1) for v in self._shown(p1, l["bbox"])))
+            l["runs"] = LK.runs(chars) if chars and not l["hidden"] else [(LK.plain(s["text"]), s, (False, False, None)) for s in l["spans"]]
+        # the lines under and through the words are written with them
+        upright = self._line_list({"bbox": p1.rect, "lines": [l for l in lines if l["dir"][0] > 0.99 and not l["hidden"]]}, p1) if not p1.rotation else []
+        marks = [m for m in MK.find(p1, [l for l in upright if len(l["parts"]) == 1], LK.FLAGS) if m["kind"] == "rule"]
+        MK.place(p1, marks, lambda m: [])
+        strips = LK.highlights(p1, written) if not p1.rotation else []
+        for r in strips:
+            p1.add_redact_annot(r + (-0.4, -0.4, 0.4, 0.4), fill=False)
+        if strips:
+            _redact(p1, **MK.NO_TEXT)
+        for l in lines:
             if not l["hidden"]:                    # (the invisible text of a scan: nothing to take away)
                 p1.add_redact_annot(fitz.Rect(l["bbox"]))
         if lines:
@@ -1299,7 +1314,11 @@ class PdfToolsMixin:
                 w = (bb.width - h * abs(math.sin(a))) / abs(math.cos(a)) if abs(math.cos(a)) > 0.7 \
                     else (bb.height - h * abs(math.cos(a))) / abs(math.sin(a))
             cx, cy = (bb.x0 + bb.x1) / 2, (bb.y0 + bb.y1) / 2
-            out.append({"x": cx - w / 2, "y": cy - h / 2, "w": w, "h": h, "angle": angle, "spans": l["spans"],
+            for k, (t, sp, look) in enumerate(l["runs"]):       # the other colours stay in the picture
+                if look[2] is not None and not any(r.contains(fitz.Point(sp["origin"]) * p1.rotation_matrix + (1, -2)) or
+                                                   r.intersects(self._shown(p1, sp["bbox"])) for r in strips):
+                    l["runs"][k] = (t, sp, (look[0], look[1], None))
+            out.append({"x": cx - w / 2, "y": cy - h / 2, "w": w, "h": h, "angle": angle, "runs": l["runs"],
                         "hidden": l["hidden"]})
         return pix.tobytes("png") if arr.size and arr.min() < 245 else None, out
 
@@ -1312,15 +1331,24 @@ class PdfToolsMixin:
         body = []
         for l in lines:
             spans = []
-            for s in l["spans"]:
+            gaps, wide = sum(t.count(" ") for t, _, _ in l["runs"]), 0.0
+            if gaps and not l["hidden"]:            # a justified line: its spaces are wider
+                natural = sum(F.system_font(s["font"], *F.style_from(F.clean_name(s["font"]), s["flags"]))[0].text_length(t, fontsize=s["size"])
+                              for t, s, _ in l["runs"])
+                wide = (l["w"] - natural) / gaps
+                wide = wide if 0.3 < wide < l["h"] * 2 else 0.0
+            for (text, s, look), (script, _) in zip(l["runs"], LK.script(l["runs"])):
                 bold, italic, serif, mono = F.style_from(F.clean_name(s["font"]), s["flags"])
                 css = f"font-family:'{F.css_family(s['font'], s['flags'])}',{'monospace' if mono else 'serif' if serif else 'sans-serif'};" \
                       f"font-size:{s['size']:.1f}pt;color:" + ("transparent" if l["hidden"] else f"#{s['color'] & 0xffffff:06x}")
                 css += (";font-weight:bold" if bold else "") + (";font-style:italic" if italic else "")
-                spans.append(f'<span style="{css}">{_xmp_escape(s["text"])}</span>')
+                css += ";text-decoration:" + " ".join(["underline"] * look[0] + ["line-through"] * look[1]) if look[0] or look[1] else ""
+                css += f";background:#{''.join(f'{round(v * 255):02x}' for v in look[2])}" if look[2] else ""
+                css += ";position:relative;top:-0.45em" if script == "super" else ";position:relative;top:0.2em" if script == "sub" else ""
+                spans.append(f'<span style="{css}">{_xmp_escape(text)}</span>')
             turn = f";transform:rotate({l['angle']}deg)" if l["angle"] else ""
             body.append(f'<p style="left:{l["x"]:.1f}pt;top:{l["y"]:.1f}pt;width:{l["w"]:.1f}pt;height:{l["h"]:.1f}pt;'
-                        f'line-height:{l["h"]:.1f}pt{turn}">{"".join(spans)}</p>')
+                        f'line-height:{l["h"]:.1f}pt{f";word-spacing:{wide:.2f}pt" if wide else ""}{turn}">{"".join(spans)}</p>')
         for k in page.get_links():
             if k["kind"] == fitz.LINK_URI and re.match(r"^(https?|mailto):", k.get("uri", ""), re.I):
                 r = self._shown(page, fitz.Rect(k["from"])) if page.rotation == 0 else fitz.Rect(k["from"])
@@ -1359,6 +1387,8 @@ class PdfToolsMixin:
         from pptx import Presentation
         from pptx.dml.color import RGBColor
         from pptx.enum.text import MSO_AUTO_SIZE
+        from pptx.oxml.ns import qn
+        from pptx.oxml.xmlchemy import OxmlElement
         from pptx.util import Emu, Pt
         with self.lock:
             EMU = 12700                                   # per point
@@ -1398,18 +1428,30 @@ class PdfToolsMixin:
                     tf.word_wrap = False
                     tf.auto_size = MSO_AUTO_SIZE.NONE      # the box stays where the line was
                     para = tf.paragraphs[0]
-                    for s in l["spans"]:
-                        if not s["text"]:
+                    for (text, s, look), (script, size) in zip(l["runs"], LK.script(l["runs"])):
+                        if not text:
                             continue
                         run = para.add_run()
-                        run.text = s["text"]
+                        run.text = text
                         f = run.font
-                        f.size = Pt(max(1, round(s["size"] * k * 2) / 2))
+                        f.size = Pt(max(1, round(size * k * 2) / 2))
+                        if script:
+                            run._r.get_or_add_rPr().set("baseline", "30000" if script == "super" else "-25000")
                         bold, italic, _, _ = F.style_from(F.clean_name(s["font"]), s["flags"])
                         f.bold, f.italic = bold, italic
+                        if look[0]:
+                            f.underline = True
+                        if look[1]:
+                            run._r.get_or_add_rPr().set("strike", "sngStrike")
                         f.name = F.css_family(s["font"], s["flags"])
                         c = s["color"]
                         f.color.rgb = RGBColor((c >> 16) & 255, (c >> 8) & 255, c & 255)
+                        if look[2]:                # after the colour of the letters: the order is fixed
+                            mark = OxmlElement("a:highlight")
+                            rgb = OxmlElement("a:srgbClr")
+                            rgb.set("val", "".join(f"{round(v * 255):02X}" for v in look[2]))
+                            mark.append(rgb)
+                            run._r.rPr.find(qn("a:solidFill")).addnext(mark)
             prs.save(path)
             return {"path": path, "name": os.path.basename(path), "slides": n}
 

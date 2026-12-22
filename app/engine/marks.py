@@ -111,8 +111,8 @@ def find(page, lines, flags):
     for m in found:
         r = m["rect"]
         for j, l in enumerate(lines):
-            s = l["spans"][0]
-            size, base = max(x["size"] for x in l["spans"]), s["origin"][1]
+            s = max(l["spans"], key=lambda x: x["size"])            # not the small number a line may start with
+            size, base = s["size"], s["origin"][1]
             mid = (r.y0 + r.y1) / 2
             if m["kind"] == "rule":
                 if m["thick"] > max(1.6, size * 0.13) or not base - size * 0.45 < mid < base + size * 0.35:
