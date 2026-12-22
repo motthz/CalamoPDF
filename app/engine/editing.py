@@ -611,15 +611,21 @@ class EditingMixin:
         page = self.doc[index]
         r = fitz.Rect(rect)
         out = []
+
+        def crossed(b):
+            # a drag straight along the line, as with a real highlighter: it has almost no
+            # height, and takes the words it goes through
+            return (r.height < b.height * 0.7 and b.y0 <= (r.y0 + r.y1) / 2 <= b.y1
+                    and min(b.x1, r.x1) - max(b.x0, r.x0) > b.width * 0.4)
         for w in page.get_text("words"):
             b = self._shown(page, fitz.Rect(w[:4]))
             c = fitz.Point((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2)
-            if r.contains(c) or (b.intersects(r) and abs(b & r) > abs(b) * 0.4):
+            if r.contains(c) or crossed(b) or (b.intersects(r) and abs(b & r) > abs(b) * 0.4):
                 out.append(b)
         for l in self.ink.get(index, []):
             for w in (l.get("words") or [{"bbox": l["bbox"]}]):
                 b = fitz.Rect(w["bbox"])
-                if b.intersects(r) and abs(b & r) > abs(b) * 0.4:
+                if crossed(b) or (b.intersects(r) and abs(b & r) > abs(b) * 0.4):
                     out.append(b)
         return out
 
@@ -639,7 +645,8 @@ class EditingMixin:
                     else:
                         lines.append(fitz.Rect(b))
             else:
-                lines = [fitz.Rect(rect)]
+                # (a line drawn where nothing is written marks nothing)
+                lines = [fitz.Rect(rect)] if min(fitz.Rect(rect).width, fitz.Rect(rect).height) >= 3 else []
             quads = [self._text_rect(page, b).quad for b in lines if not b.is_empty]
             if not quads:
                 raise RuntimeError("Trascina sopra al testo da segnare.")
@@ -678,6 +685,8 @@ class EditingMixin:
             p, q = fitz.Point(a_pt), fitz.Point(b_pt)
             if p.distance_to(q) < 3:
                 raise RuntimeError("Trascina per disegnare la forma.")
+            if kind != "arrow" and min(abs(p.x - q.x), abs(p.y - q.y)) < 2:
+                raise RuntimeError("Trascina in diagonale per disegnare la forma.")
             self._checkpoint(index)
             if kind == "arrow":
                 a = page.add_line_annot(p * page.derotation_matrix, q * page.derotation_matrix)

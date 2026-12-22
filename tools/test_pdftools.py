@@ -441,6 +441,21 @@ def t_second_audit():
     x = cell_right(np.array(im), (106, 162), 158, 45)
     ok("il bordo della cella è riconosciuto", x is not None and abs(x - 499) <= 3, x)
 
+    d = fitz.open()
+    d.new_page().insert_text((72, 100), "Una riga da evidenziare", fontsize=12)
+    d.save(P("riga.pdf"))
+    s.open(P("riga.pdf"))
+    r = s.mark_text(0, [72, 96, 180, 96], "highlight")
+    a = [fitz.Rect(o["rect"]) for o in r["objects"] if o["id"] == r["id"]]
+    ok("evidenzia trascinando dritto lungo la riga", a and a[0].height > 8 and a[0].width > 70, a)
+    for what, fn in (("dove non c'è testo", lambda: s.mark_text(0, [72, 300, 180, 300], "highlight")),
+                     ("rettangolo senza altezza", lambda: s.add_shape(0, "rect", [72, 300], [180, 300]))):
+        try:
+            fn()
+            ok(f"trascinamento dritto: {what}", False)
+        except RuntimeError as e:
+            ok(f"trascinamento dritto: {what}", "Trascina" in str(e), e)
+
 
 make_form()
 for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),

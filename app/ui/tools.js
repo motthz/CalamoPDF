@@ -119,6 +119,13 @@ async function objectsChanged(P, r) {
   if (!$('[data-panel="comments"]').hidden) refreshComments();
 }
 
+// a drag straight along a line encloses nothing: say so, instead of doing nothing (or worse,
+// saying "Area oscurata" with nothing under it)
+function flatRect(r) {
+  if (r[2] - r[0] >= 3 && r[3] - r[1] >= 3) return false;
+  toast("Trascina in diagonale: il riquadro deve avere una larghezza e un'altezza.");
+  return true;
+}
 // a drag on the page: rectangle (and the two end points, for arrows)
 function startDrag(P, e, done, cls = "sel-rect") {
   e.preventDefault();
@@ -135,6 +142,7 @@ function startDrag(P, e, done, cls = "sel-rect") {
     r.remove();
     const rect = rectOf();
     if (rect[2] - rect[0] < 3 && rect[3] - rect[1] < 3) return;
+    if (S.tool !== "annotate" && flatRect(rect)) return;
     await done(rect, a, b);
   };
   window.addEventListener("mousemove", move);

@@ -745,7 +745,8 @@ function startRect(P, e, done) {
     window.removeEventListener("mouseup", up);
     r.remove();
     const rect = [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)];
-    if (rect[2] - rect[0] < 3 || rect[3] - rect[1] < 3) return;
+    if (rect[2] - rect[0] < 3 && rect[3] - rect[1] < 3) return;
+    if (flatRect(rect)) return;
     await done(rect);
   };
   window.addEventListener("mousemove", move);
