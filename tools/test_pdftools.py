@@ -756,6 +756,16 @@ def t_paragraphs():
            (rows, moved))
     d = fitz.open()
     p = d.new_page()
+    for k, t in enumerate(("Una riga con gli spazi unificatori, come escono dai", "caratteri di Windows, va a capo come le altre.")):
+        p.insert_text((60, 80 + 14 * k), t.replace(" ", "\xa0"), fontsize=11)
+    s = Session()
+    s.open_bytes(d.tobytes(), "spazi.pdf")
+    b = s.blocks(0)["blocks"][0]
+    s.edit_block(0, b["bbox"], b["text"].replace("Una riga", "Una riga abbastanza lunga"))
+    words = s.doc[0].get_text("words")
+    ok("spazi unificatori: la riga va a capo", "\xa0" not in b["text"] and max(w[2] for w in words) < 330 and len({round(w[3]) for w in words}) >= 2, (b["text"], words))
+    d = fitz.open()
+    p = d.new_page()
     items = ["1. Consegna entro 30 giorni dalla firma.", "2. Pagamento a 60 giorni fine mese.", "3. Garanzia di due anni su tutti i componenti."]
     for k, t in enumerate(items):
         p.insert_text((60, 80 + 15 * k), t, fontsize=11)

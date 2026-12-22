@@ -667,7 +667,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 return []
             # invisible text (the OCR layer of scanners, or of print rewritten by Calamo) is
             # not something the user sees, so it is not offered for editing
-            spans = [dict(s, origin=tuple(fitz.Point(s["origin"]) * page.rotation_matrix))
+            # the space and the no-break space are one glyph in the fonts of Windows, and come out
+            # as the second: a line would be a single word that never wraps
+            spans = [dict(s, origin=tuple(fitz.Point(s["origin"]) * page.rotation_matrix), text=s["text"].replace("\xa0", " "))
                      for s in l["spans"] if s["text"] and s.get("alpha", 255) > 0]
             if spans:
                 box = _shown(page, l["bbox"])
