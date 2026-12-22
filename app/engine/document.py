@@ -289,7 +289,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 if not self._auth:
                     raise RuntimeError("PASSWORD_WRONG")
                 self._perm = doc.permissions
-            self.doc, self.path = doc, path
+            self.doc, self.path = PG.settle(doc), path
             self.repaired = bool(doc.is_repaired)
             self._password = password
             self.dirty = False
@@ -305,7 +305,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def open_bytes(self, data, title):
         """A document made in Calamo (converted, merged, translated): not on disk yet."""
         with self.lock:
-            doc = fitz.open(stream=data, filetype="pdf")
+            doc = PG.settle(fitz.open(stream=data, filetype="pdf"))
             self.doc, self.path, self.title, self._password = doc, None, title, None
             self.dirty = True
             self.undo_stack, self.redo_stack = [], []

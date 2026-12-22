@@ -6,7 +6,7 @@ import re
 import pymupdf as fitz
 
 from .editing import parse_pages
-from .pages import carry_document, copy_pages, insert, sub_toc, take
+from .pages import carry_document, copy_pages, insert, settle, sub_toc, take
 from .storage import gc, open_pdf
 
 
@@ -19,7 +19,7 @@ def _open(src, password=None):
     if doc.needs_pass and not (password and doc.authenticate(password)):
         name = src[0] if isinstance(src, (tuple, list)) else os.path.basename(src)
         raise RuntimeError(f"“{name}” è protetto da password: aprilo e salvane una copia senza password.")
-    return doc
+    return settle(doc)
 
 
 def describe(path):
@@ -146,6 +146,7 @@ def repair(src, out_path):
         raise RuntimeError("Il file è troppo danneggiato: non riesco a leggerlo.")
     if doc.needs_pass:
         raise RuntimeError("Il PDF è protetto da password: aprilo con la password e salvane una copia.")
+    settle(doc)
     out = fz.open()
     bad, good = [], []
     for i in range(doc.page_count):

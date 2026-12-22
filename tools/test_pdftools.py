@@ -895,6 +895,37 @@ def t_forms_stay():
     ok("ridimensiona: il campo si compila", "nuovo" in s.doc[0].get_text() or any(w.field_value == "nuovo" for w in s.doc[0].widgets()))
 
 
+def t_loose():
+    """A page that takes its fonts from the page tree, with a comment and a link written inside it."""
+    text = b"BT /F1 14 Tf 72 700 Td (Testo della pagina) Tj ET"
+    objs = [b"<</Type/Catalog/Pages 2 0 R>>",
+            b"<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 612 792]/Resources<</Font<</F1 6 0 R>>>>>>",
+            b"<</Type/Page/Parent 2 0 R/Contents 5 0 R/Annots[<</Type/Annot/Subtype/Link/Rect[72 690 200 715]/Border[0 0 0]/A<</S/URI/URI(https://a.it)>>>>"
+            b"<</Type/Annot/Subtype/Square/Rect[300 600 400 650]/C[1 0 0]/F 4>>]>>",
+            b"<</Type/Page/Parent 2 0 R/Contents 5 0 R>>", b"<</Length %d>>stream\n%s\nendstream" % (len(text), text),
+            b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>"]
+    data, at = b"%PDF-1.7\n", []
+    for k, o in enumerate(objs, 1):
+        at.append(len(data))
+        data += b"%d 0 obj\n%s\nendobj\n" % (k, o)
+    data += b"xref\n0 7\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % x for x in at) + \
+        b"trailer<</Size 7/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % len(data)
+    with open(P("albero.pdf"), "wb") as f:
+        f.write(data)
+    there = lambda d: ("Testo della pagina" in d[0].get_text(), len(d[0].get_links()), [a.type[1] for a in d[0].annots()])
+    s = Session()
+    s.open(P("albero.pdf"))
+    s.doc[0].get_pixmap(dpi=20)
+    s.stamp_pages({"header": "INTESTAZIONE"})
+    s.insert_picture(0, s.doc[1].get_pixmap(dpi=20).tobytes("png"), 100, 300, 80)
+    fitz.TOOLS.mupdf_warnings()
+    s.doc[0].get_pixmap(dpi=20)
+    ok("caratteri nell'albero delle pagine: timbro", there(s.doc) == (True, 1, ["Square", "Stamp"]) and "Testo della pagina" in s.doc[1].get_text()
+       and "syntax" not in fitz.TOOLS.mupdf_warnings(), there(s.doc))
+    files.merge([{"src": P("albero.pdf"), "name": "a"}], P("albero2.pdf"))
+    ok("commento scritto nella pagina: unisci", there(fitz.open(P("albero2.pdf"))) == (True, 1, ["Square"]), there(fitz.open(P("albero2.pdf"))))
+
+
 def t_second_audit():
     """Defects found using the app as a user does (1.7.4)."""
     d = fitz.open()
@@ -998,7 +1029,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

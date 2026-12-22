@@ -30,6 +30,30 @@ def straighten(page):
     return set_box(page, "CropBox", page.mediabox)
 
 
+def settle(doc):
+    """Small things some programs leave out, that make PyMuPDF go wrong when a page is changed
+    or copied: fonts kept in the page tree and not in the page (what is written on the page hid
+    them, and its text became unreadable), comments and links written inside the page and not as
+    objects of their own (they got lost). Returns doc."""
+    from pymupdf import mupdf
+    pdf = fitz._as_pdf_document(doc)
+    res, annots = fitz.PDF_NAME("Resources"), fitz.PDF_NAME("Annots")
+    for i in range(len(doc)):
+        try:
+            page = mupdf.pdf_lookup_page_obj(pdf, i)
+            above = mupdf.pdf_dict_get_inheritable(page, res)
+            if mupdf.pdf_is_dict(above) and not mupdf.pdf_is_dict(mupdf.pdf_dict_get(page, res)):
+                mupdf.pdf_dict_put(page, res, mupdf.pdf_deep_copy_obj(above))
+            those = mupdf.pdf_dict_get(page, annots)
+            for k in range(mupdf.pdf_array_len(those)):
+                one = mupdf.pdf_array_get(those, k)
+                if mupdf.pdf_is_dict(one) and not mupdf.pdf_is_indirect(one):
+                    mupdf.pdf_array_put(those, k, mupdf.pdf_add_object(pdf, one))
+        except Exception:                           # a damaged page: as it is
+            pass
+    return doc
+
+
 _pair = re.compile(r"(-?[\d.]+)\s+(-?[\d.]+)")
 
 

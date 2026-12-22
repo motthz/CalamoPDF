@@ -163,7 +163,7 @@ class EditingMixin:
             n, m = len(self.doc), len(other)
             at = n if after is None else min(after + 1, n)
             self._checkpoint()
-            PG.copy_pages(other, list(range(m)), self.doc, at)
+            PG.copy_pages(PG.settle(other), list(range(m)), self.doc, at)
             PG.add_toc(self.doc, other, list(range(m)), at)
             order = list(range(at)) + [None] * m + list(range(at, n))
             self._reorder(order)

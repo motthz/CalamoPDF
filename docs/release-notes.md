@@ -23,6 +23,7 @@
 - **Firma digitale**: il riquadro si legge dritto anche sulle pagine ruotate e scrive bene i nomi con lettere polacche, rumene o cirilliche. La filigrana sale da sinistra a destra, come di consueto.
 - **Pagina**: ingrandendo, il punto che guardi resta fermo e si raggiungono tutti i bordi; frecce, Inizio e Fine spostano la pagina; si evidenzia anche trascinando dritto lungo una riga; Esc annulla un trascinamento.
 - **Riservatezza**: convertendo o firmando un documento restavano copie nella cartella temporanea di Windows: ora Calamo le toglie quando si chiude.
+- **PDF di altri programmi**: su alcuni (i caratteri scritti una volta per tutte le pagine) aggiungere numeri di pagina o una filigrana rendeva illeggibile il testo; in altri i commenti sparivano unendo i file. Corretto.
 - Messaggi: singolari e plurali giusti, errori in italiano al posto di quelli in inglese.
 
 ## Novità di Calamo PDF Studio 1.7.3
