@@ -416,6 +416,7 @@ class Api:
         path = res if isinstance(res, str) else res[0]
         if not path.lower().endswith(".pdf"):
             path += ".pdf"
+        self._not_open(path, but_this=True)
         info = self._s.save(path)
         self._remember(path)
         return info
@@ -433,13 +434,23 @@ class Api:
             return None
         return list(res) if multiple else res[0]
 
-    def _pick_save(self, suggested, label="Documenti PDF", ext="pdf"):
+    def _pick_save(self, suggested, label="Documenti PDF", ext="pdf", but_this=False):
         res = self._window.create_file_dialog(_dialog_kind("SAVE"), save_filename=suggested,
                                              file_types=(f"{label} (*.{ext})",))
         if not res:
             return None
         path = res if isinstance(res, str) else res[0]
-        return path if path.lower().endswith("." + ext) else path + "." + ext
+        path = path if path.lower().endswith("." + ext) else path + "." + ext
+        self._not_open(path, but_this)
+        return path
+
+    def _not_open(self, path, but_this=False):
+        """A new file never takes the place of a document open in a tab: the tab would go on
+        with the old one, and the first of the two to be saved would erase the other."""
+        real = os.path.normcase(os.path.abspath(path))
+        for t in self._tabs:
+            if t.doc and t.path and os.path.normcase(os.path.abspath(t.path)) == real and not (but_this and t is self._s):
+                raise RuntimeError(f"“{os.path.basename(path)}” è aperto in una scheda: scegli un altro nome, oppure chiudi prima quella scheda.")
 
     def _base(self):
         return os.path.splitext(os.path.basename(self._s.path or self._s.title or "Documento.pdf"))[0]
@@ -986,7 +997,7 @@ class Api:
     @safe
     def sign_digital(self, cert_path, password, index=0, rect=None, field=None, reason="", location="", tsa=""):
         """Signed into a new file, opened in a tab: a signed PDF must not be changed after."""
-        path = self._pick_save(f"{self._base()} - firmato.pdf")
+        path = self._pick_save(f"{self._base()} - firmato.pdf", but_this=True)
         if not path:
             return None
         res = self._s.sign_digital(path, cert_path, password, index, rect, field, reason, location, tsa)

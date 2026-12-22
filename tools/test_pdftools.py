@@ -441,12 +441,22 @@ def t_second_audit():
     x = cell_right(np.array(im), (106, 162), 158, 45)
     ok("il bordo della cella è riconosciuto", x is not None and abs(x - 499) <= 3, x)
 
+    from engine.editing import parse_pages
+    ok("intervalli di pagine", parse_pages("1-3, 5, 8-", 9) == [0, 1, 2, 4, 7, 8] and parse_pages("-2", 9) == [0, 1])
+    for bad in ("²", "-", "abc", "1.5"):
+        try:
+            ok(f"intervallo sbagliato “{bad}”", False, parse_pages(bad, 9))
+        except RuntimeError as e:
+            ok(f"intervallo sbagliato “{bad}”", "non valido" in str(e), e)
     d = fitz.open()
     d.new_page().insert_text((72, 100), "Una riga da evidenziare", fontsize=12)
+    d[0].insert_text((72, 116), "Riga di sotto", fontsize=12)
     d.save(P("riga.pdf"))
     s.open(P("riga.pdf"))
     r = s.mark_text(0, [72, 96, 180, 96], "highlight")
     a = [fitz.Rect(o["rect"]) for o in r["objects"] if o["id"] == r["id"]]
+    ok("il commento dice solo le parole segnate", s.comments()[0]["text"] == "Una riga da evidenziare"[:len(s.comments()[0]["text"])]
+       and "sotto" not in s.comments()[0]["text"], s.comments()[0]["text"])
     ok("evidenzia trascinando dritto lungo la riga", a and a[0].height > 8 and a[0].width > 70, a)
     for what, fn in (("dove non c'è testo", lambda: s.mark_text(0, [72, 300, 180, 300], "highlight")),
                      ("rettangolo senza altezza", lambda: s.add_shape(0, "rect", [72, 300], [180, 300]))):

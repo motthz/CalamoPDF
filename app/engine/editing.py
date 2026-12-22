@@ -61,11 +61,11 @@ def parse_pages(spec, n):
         part = part.strip()
         if not part:
             continue
-        m = re.fullmatch(r"(\d*)\s*-\s*(\d*)", part)
-        if m:
+        m = re.fullmatch(r"([0-9]*)\s*-\s*([0-9]*)", part)
+        if m and (m.group(1) or m.group(2)):
             a = int(m.group(1)) if m.group(1) else 1
             b = int(m.group(2)) if m.group(2) else n
-        elif part.isdigit():
+        elif re.fullmatch(r"[0-9]+", part):      # (isdigit() would take "²" too)
             a = b = int(part)
         else:
             raise RuntimeError(f"Intervallo di pagine non valido: “{part}”. Esempio: 1-3, 5")
