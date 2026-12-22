@@ -16,6 +16,7 @@ import numpy as np
 import pymupdf as fitz
 from PIL import Image, ImageOps
 
+from . import pages as PG
 from .convert import on_white
 from .storage import path as data_path
 from .storage import gc, open_pdf
@@ -148,7 +149,7 @@ class EditingMixin:
             self._checkpoint()
             order = list(range(n))
             order.insert(dst, order.pop(src))
-            self.doc.select(order)
+            PG.select(self.doc, order)
             self._reorder(order)
             return self.info()
 
@@ -161,7 +162,8 @@ class EditingMixin:
             n, m = len(self.doc), len(other)
             at = n if after is None else min(after + 1, n)
             self._checkpoint()
-            self.doc.insert_pdf(other, start_at=at if at < n else -1, annots=True, links=True)
+            PG.copy_pages(other, list(range(m)), self.doc, at)
+            PG.add_toc(self.doc, other, list(range(m)), at)
             order = list(range(at)) + [None] * m + list(range(at, n))
             self._reorder(order)
             return {**self.info(), "added": m, "at": at}
@@ -170,9 +172,7 @@ class EditingMixin:
         """Save some pages as a new PDF (the document stays as it is)."""
         with self.lock:
             pages = parse_pages(spec, len(self.doc))
-            out = fitz.open()
-            for p in pages:
-                out.insert_pdf(self.doc, from_page=p, to_page=p, annots=True)
+            out = PG.take(self.doc, pages)
             out.save(path, garbage=gc(out, 3), deflate=True)
             return {"pages": len(pages), "path": path}
 
@@ -183,8 +183,7 @@ class EditingMixin:
             n = len(self.doc)
             paths = []
             for k, a in enumerate(range(0, n, every)):
-                out = fitz.open()
-                out.insert_pdf(self.doc, from_page=a, to_page=min(a + every, n) - 1, annots=True)
+                out = PG.take(self.doc, list(range(a, min(a + every, n))))
                 p = os.path.join(folder, f"{base}_parte{k + 1}.pdf")
                 out.save(p, garbage=gc(out, 3), deflate=True)
                 paths.append(p)
@@ -197,7 +196,7 @@ class EditingMixin:
                 raise RuntimeError("Il documento deve avere almeno una pagina.")
             self._checkpoint()
             keep = [i for i in range(len(self.doc)) if i not in pages]
-            self.doc.select(keep)
+            PG.select(self.doc, keep)
             self._reorder(keep)
             return self.info()
 

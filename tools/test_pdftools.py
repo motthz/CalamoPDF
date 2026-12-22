@@ -515,6 +515,67 @@ def t_erase():
            (int((diff > 40).sum()), round(shift, 1)))
 
 
+def t_whole():
+    """What belongs to the whole document survives when its pages are moved, taken, joined."""
+    def book(name):
+        d = fitz.open()
+        for i in range(4):
+            p = d.new_page()
+            p.insert_text((50, 60), f"{name} pagina {i + 1}")
+            w = fitz.Widget()
+            w.field_type, w.field_name, w.rect, w.field_value = fitz.PDF_WIDGET_TYPE_TEXT, f"campo{i}", fitz.Rect(50, 100, 200, 120), name
+            p.add_widget(w)
+        for i in range(4):
+            d[i].insert_link({"kind": fitz.LINK_GOTO, "from": fitz.Rect(50, 200, 150, 220), "page": (i + 1) % 4, "to": fitz.Point(0, 50)})
+            d[i].insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(50, 230, 150, 250), "uri": "https://esempio.it"})
+        d.set_toc([[1, name + " 1", 1], [2, name + " 1.1", 2], [1, name + " 2", 3], [2, name + " 2.1", 4]])
+        d.embfile_add("nota.txt", b"ciao")
+        d.xref_set_key(d.pdf_catalog(), "Lang", "(it-IT)")
+        d.set_page_labels([{"startpage": 0, "prefix": "", "style": "r", "firstpagenum": 1}, {"startpage": 2, "prefix": "A-", "style": "D", "firstpagenum": 5}])
+        path = os.path.join(WORK, f"libro{name}.pdf")
+        d.save(path)
+        return path
+
+    def state(d):
+        d = fitz.open(stream=d.tobytes(garbage=3)) if not isinstance(d, str) else fitz.open(d)
+        af = d.xref_get_key(d.pdf_catalog(), "AcroForm")[0] != "null"
+        return (d.embfile_names(), af, d.xref_get_key(d.pdf_catalog(), "Lang")[1], [p.get_label() for p in d],
+                [t for _, t, _ in d.get_toc()], [[l["page"] for l in p.get_links() if l["kind"] == fitz.LINK_GOTO] for p in d],
+                [sum(l["kind"] == fitz.LINK_URI for l in p.get_links()) for p in d])
+
+    a, b = book("a"), book("b")
+    doc = (["nota.txt"], True, "it-IT")
+    s = Session()
+    s.open(a)
+    s.move_page(0, 2)
+    got = state(s.doc)
+    ok("pagina spostata: allegati, modulo, lingua, numeri", got[:4] == (*doc, ["ii", "A-5", "i", "A-6"]) and got[5] == [[1], [3], [0], [2]], got)
+    s.undo()
+    s.delete_page(0)
+    got = state(s.doc)
+    ok("pagina eliminata: il resto rimane", got[:5] == (*doc, ["ii", "A-5", "A-6"], ["a 1.1", "a 2", "a 2.1"]) and s.doc.is_form_pdf == 3, (got, s.doc.is_form_pdf))
+    s.undo()
+    s.resize_pages("1-2", "A5")
+    got = state(s.doc)
+    ok("pagine ridimensionate: collegamenti e allegati", got[0] == ["nota.txt"] and got[2:4] == ("it-IT", ["i", "ii", "A-5", "A-6"])
+       and got[5] == [[1], [2], [3], [0]] and got[6] == [1] * 4, got)
+    s.undo()
+    s.extract_pages("2, 4, 3", os.path.join(WORK, "estratto.pdf"))
+    got = state(os.path.join(WORK, "estratto.pdf"))
+    ok("estrai: segnalibri e collegamenti", got[4] == ["a 1.1", "a 2", "a 2.1"] and got[5] == [[2], [], [1]] and got[1], got)
+    s.merge_pdf(b, 1)
+    got = state(s.doc)
+    ok("aggiungi PDF: i suoi segnalibri", got[4] == ["a 1", "a 1.1", "b 1", "b 1.1", "b 2", "b 2.1", "a 2", "a 2.1"] and got[5][2:6] == [[3], [4], [5], [2]], got)
+    res = files.split(a, "libro", WORK, "bookmarks")
+    got = [state(p) for p in res["files"]]
+    ok("dividi per capitoli: ogni file con i suoi paragrafi", [g[4] for g in got] == [["a 1", "a 1.1"], ["a 2", "a 2.1"]] and got[0][5] == [[1], []], got)
+    files.merge([{"src": a, "name": "a.pdf", "pages": "4, 1"}, {"src": b, "name": "b.pdf"}], os.path.join(WORK, "uniti.pdf"))
+    got = state(os.path.join(WORK, "uniti.pdf"))
+    ok("unisci: segnalibri e collegamenti", got[4] == ["a", "a 1", "a 2.1", "b", "b 1", "b 1.1", "b 2", "b 2.1"] and got[5][0] == [1], got)
+    files.repair(a, os.path.join(WORK, "riparato.pdf"))
+    ok("ripara: niente si perde", state(os.path.join(WORK, "riparato.pdf")) == state(a), state(os.path.join(WORK, "riparato.pdf")))
+
+
 def t_second_audit():
     """Defects found using the app as a user does (1.7.4)."""
     d = fitz.open()
@@ -618,7 +679,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

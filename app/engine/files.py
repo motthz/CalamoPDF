@@ -6,6 +6,7 @@ import re
 import pymupdf as fitz
 
 from .editing import parse_pages
+from .pages import carry_document, copy_pages, sub_toc, take
 from .storage import gc, open_pdf
 
 
@@ -40,21 +41,11 @@ def merge(items, out_path, bookmarks=True):
         doc = _open(it["src"])
         pages = parse_pages(it.get("pages", ""), len(doc))
         start = len(out)
-        # consecutive runs keep links and annotations of each run together
-        run = [pages[0]]
-        for p in pages[1:] + [None]:
-            if p is not None and p == run[-1] + 1:
-                run.append(p)
-                continue
-            out.insert_pdf(doc, from_page=run[0], to_page=run[-1], annots=True, links=True)
-            if p is not None:
-                run = [p]
+        copy_pages(doc, pages, out)
         if bookmarks:
             toc.append([1, os.path.splitext(it.get("name") or "Documento")[0], start + 1])
             # the bookmarks of each file go under its own
-            for lvl, title, page, *rest in doc.get_toc(simple=True):
-                if page - 1 in pages:
-                    toc.append([lvl + 1, title, start + pages.index(page - 1) + 1])
+            toc += [[lvl, title, page + start] for lvl, title, page in sub_toc(doc.get_toc(simple=True), pages, level=1)]
     if bookmarks:
         try:
             out.set_toc(toc)
@@ -127,9 +118,7 @@ def split(src, base, folder, mode, value=None):
     paths = []
     width = len(str(len(groups)))
     for k, g in enumerate(groups):
-        out = fitz.open()
-        for p in g:
-            out.insert_pdf(doc, from_page=p, to_page=p, annots=True, links=True)
+        out = take(doc, g)
         label = names[k] if k < len(names) and names[k] else (
             f"pagina {g[0] + 1}" if mode == "single" else f"parte {str(k + 1).zfill(width)}")
         path = os.path.join(folder, f"{_safe(base)} - {label}.pdf")
@@ -158,18 +147,23 @@ def repair(src, out_path):
     if doc.needs_pass:
         raise RuntimeError("Il PDF è protetto da password: aprilo con la password e salvane una copia.")
     out = fz.open()
-    bad = []
+    bad, good = [], []
     for i in range(doc.page_count):
         try:
             doc[i].get_pixmap(matrix=fz.Matrix(0.2, 0.2))
-            out.insert_pdf(doc, from_page=i, to_page=i, annots=True, links=True)
+            out.insert_pdf(doc, from_page=i, to_page=i, annots=True, links=True, join_duplicates=True)
+            good.append(i)
         except Exception:
             bad.append(i + 1)
     if not len(out):
         raise RuntimeError("Nessuna pagina leggibile in questo file.")
     try:
-        toc = [t for t in doc.get_toc(simple=False) if 1 <= t[2] <= len(out)]
-        if toc and not bad:
+        carry_document(doc, out, pages=good)
+    except Exception:
+        pass
+    try:
+        toc = sub_toc(doc.get_toc(simple=False), good)
+        if toc:
             out.set_toc(toc)
         out.set_metadata({k: v for k, v in doc.metadata.items() if k in ("title", "author", "subject", "keywords") and v})
     except Exception:

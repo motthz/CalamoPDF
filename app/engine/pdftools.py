@@ -17,7 +17,7 @@ import pymupdf as fitz
 
 from . import fonts as F
 from .editing import parse_pages
-from .pages import set_box as _set_box, shown_box as _shown_box, straighten
+from .pages import carry_document, set_box as _set_box, shown_box as _shown_box, straighten
 from .storage import gc
 
 FIELD_TYPES = {"text": fitz.PDF_WIDGET_TYPE_TEXT, "checkbox": fitz.PDF_WIDGET_TYPE_CHECKBOX,
@@ -511,15 +511,19 @@ class PdfToolsMixin:
             pages = set(parse_pages(spec, len(self.doc)))
             self._checkpoint()
             src = _baked(self.doc)
-            new = fitz.open()
+            new, moved = fitz.open(), {}
             for i in range(len(self.doc)):
                 if i in pages:
                     r = self.doc[i].rect
                     w, h = (H, W) if r.width > r.height else (W, H)
                     p = new.new_page(width=w, height=h)
-                    p.show_pdf_page(_fit((r.width, r.height), p.rect), src, i)
+                    box = _fit((r.width, r.height), p.rect)
+                    p.show_pdf_page(box, src, i)
+                    k = box.width / r.width
+                    moved[i] = self.doc[i].rotation_matrix * fitz.Matrix(k, 0, 0, k, box.x0, box.y0)
                 else:
                     new.insert_pdf(self.doc, from_page=i, to_page=i, annots=True, links=True)
+            carry_document(self.doc, new, moved)
             self._rebuild(new)
             self._forget_pages(pages)
             self._touch(*range(len(self.doc)))

@@ -13,6 +13,7 @@ import numpy as np
 
 from . import fonts as F
 from . import handwriting as HW
+from . import pages as PG
 from . import writers as WR
 from .handwriting import HandwritingLibrary, PageWritings
 from .lexicon import LEXICON, WORD_RE
@@ -1773,7 +1774,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if len(self.doc) <= 1:
                 raise RuntimeError("Il documento deve avere almeno una pagina.")
             self._checkpoint()
-            self.doc.delete_page(index)
+            PG.select(self.doc, [i for i in range(len(self.doc)) if i != index])
             self.ink = {(k if k < index else k - 1): v for k, v in self.ink.items() if k != index}
             self.hands = {(k if k < index else k - 1): v for k, v in self.hands.items() if k != index}
             self.ignored = {(k if k < index else k - 1): v for k, v in self.ignored.items() if k != index}

@@ -11,6 +11,7 @@ import numpy as np
 import pymupdf as fitz
 
 from . import fonts as F
+from . import pages as PG
 from .pages import table_page
 
 
@@ -73,10 +74,9 @@ class ExtrasMixin:
             if not pages:
                 raise RuntimeError("Nessuna pagina da copiare.")
             self._checkpoint()
-            for k, p in enumerate(pages):
-                pos = at + k
-                self.doc.insert_pdf(src, from_page=p, to_page=p, start_at=pos if pos < len(self.doc) else -1,
-                                    annots=True, links=True)
+            PG.copy_pages(src, pages, self.doc, at)
+            if other is not self:
+                PG.add_toc(self.doc, src, pages, at)
             self._reorder(list(range(at)) + [None] * len(pages) + list(range(at, n)))
             return {**self.info(), "added": len(pages), "at": at}
 
