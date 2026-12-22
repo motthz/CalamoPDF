@@ -13,8 +13,9 @@ import secrets
 
 import numpy as np
 import pymupdf as fitz
-from PIL import Image
+from PIL import Image, ImageOps
 
+from .convert import on_white
 from .storage import path as data_path
 from .storage import gc, open_pdf
 
@@ -80,7 +81,7 @@ def parse_pages(spec, n):
 def clean_signature(img):
     """A photo or scan of a signature -> only the ink, on a transparent background,
     trimmed to its edges (the paper, its shadows and grain disappear)."""
-    im = img.convert("RGB")
+    im = on_white(ImageOps.exif_transpose(img))          # a phone photo stands up; transparent is paper, not black
     if max(im.size) > 1600:
         im.thumbnail((1600, 1600))
     a = np.asarray(im).astype(np.float32)

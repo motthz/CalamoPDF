@@ -1997,7 +1997,7 @@ function startTour() { tourIdx = 0; $("#tour").hidden = false; drawTour(); $("#t
 function drawTour() {
   const t = TOUR[tourIdx];
   $("#tourArt").innerHTML = `<svg><use href="#${t.icon}"/></svg>` +
-    (t.keys ? `<div class="tour-keys">${t.keys.map(k => `<kbd>${k}</kbd>`).join("<span class='muted'>+</span>")}</div>` : "");
+    (t.keys ? `<div class="tour-keys">${t.keys.map(k => `<kbd>${k}</kbd>`).join(t.keys[0] === "Ctrl" ? "<span class='muted'>+</span>" : "")}</div>` : "");
   $("#tourStep").textContent = `Passo ${tourIdx + 1} di ${TOUR.length}`;
   $("#tourTitle").textContent = t.title;
   $("#tourText").textContent = t.text;

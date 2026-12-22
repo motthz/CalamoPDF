@@ -9,6 +9,7 @@ from docx.enum.section import WD_ORIENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.shared import Pt, RGBColor
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
@@ -175,29 +176,30 @@ def to_docx(session, path, progress=None):
 
 
 # --------------------------------------------------------------------------- Excel
-_num = re.compile(r"^-?[\d.]+(,\d+)?$|^-?[\d,]+(\.\d+)?$")
-
-
-def _cell_value(v):
+def _cell(v):
+    """What a cell of the page becomes in Excel: (value, number format). Amounts are numbers, written
+    as on the page; codes stay text (tax codes, post codes and phones would lose their zeros or digits)."""
     if v is None:
-        return None
-    s = str(v).replace("\n", " ").strip()
-    t = s.replace("€", "").replace("%", "").replace(" ", "")
-    if t and _num.match(t):
-        try:
-            if "," not in t and re.match(r"^-?\d{1,3}(\.\d{3})+$", t):
-                t = t.replace(".", "")          # Italian thousands: 120.400
-            if "," in t and "." in t:
-                t = t.replace(".", "").replace(",", ".") if t.rfind(",") > t.rfind(".") else t.replace(",", "")
-            elif "," in t:
-                t = t.replace(",", ".")
-            val = float(t)
-            if s.endswith("%"):
-                return round(val / 100, 10)
-            return int(val) if val.is_integer() and "." not in t else val
-        except ValueError:
-            pass
-    return s
+        return None, "General"
+    s = ILLEGAL_CHARACTERS_RE.sub("", str(v).replace("\n", " ")).strip()
+    euro, percent = "€" in s, s.endswith("%")
+    t = re.sub(r"\s*€\s*|\s*%$", "", s)
+    if re.fullmatch(r"-?\d{1,3}( \d{3})+(,\d+)?", t) and (euro or "," in t):
+        t = t.replace(" ", ".")                 # thousands separated by spaces: 1 234,50
+    m = re.fullmatch(r"(-?)(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d+))?", t)                 # 1.234,50
+    if not m:
+        m = re.fullmatch(r"(-?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?", t)             # 1,234.50
+    whole = re.sub(r"[.,]", "", m.group(2)) if m else ""
+    if not m or len(whole + (m.group(3) or "")) > 15 or (len(whole) > 1 and whole[0] == "0"):
+        return s, "General"
+    dec = m.group(3) or ""
+    val = float(f"{m.group(1)}{whole}.{dec or 0}")
+    fmt = ("#,##0" if len(m.group(2)) > len(whole) or euro else "0") + ("." + "0" * len(dec) if dec else "")
+    if percent:
+        return round(val / 100, 10), fmt + "%"
+    if not dec:
+        val = int(val)
+    return val, fmt + ' "€"' if euro else fmt if dec or "," in fmt else "General"
 
 
 def _layout_rows(page, ink_lines):
@@ -266,17 +268,18 @@ def to_xlsx(session, path, progress=None):
         widths = {}
         for ri, row in enumerate(rows, start=1):
             for ci, val in enumerate(row, start=1):
-                v = _cell_value(val)
+                v, fmt = _cell(val)
                 c = ws.cell(row=ri, column=ci, value=v)
+                if isinstance(v, str):
+                    c.data_type = "s"            # a text that starts with "=" is not a formula
+                c.number_format = fmt
                 c.border = border
                 c.alignment = Alignment(vertical="top", wrap_text=True)
                 if header and ri == 1:
                     c.fill, c.font = head_fill, head_font
                 elif ri % 2 == 0:
                     c.fill = zebra
-                if isinstance(v, float) and val and str(val).strip().endswith("%"):
-                    c.number_format = "0.00%"
-                widths[ci] = max(widths.get(ci, 8), min(len(str(v or "")) + 2, 60))
+                widths[ci] = max(widths.get(ci, 8), min(len(str(val or "")) + 2, 60))
         for ci, w in widths.items():
             ws.column_dimensions[get_column_letter(ci)].width = w
         if header and rows:

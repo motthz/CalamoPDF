@@ -365,6 +365,67 @@ def t_audit():
        and s2.render(0, 1, "auto").startswith("data:image/png"))
 
 
+def t_conversions():
+    """Files of other programs to PDF, and PDF cells to Excel: nothing is lost on the way."""
+    import datetime
+    from PIL import Image
+    from engine import convert as C, export as X
+    office = C._office_com, C._libreoffice
+    C._office_com = C._libreoffice = lambda *a: False             # the built-in conversion
+    T = "Perché città però più"
+
+    def text(name, raw=None):
+        if raw is not None:
+            with open(P(name), "wb") as f:
+                f.write(raw)
+        C.to_pdf(P(name), P(name + ".pdf"))
+        with fitz.open(P(name + ".pdf")) as d:
+            return " ".join(" ".join(p.get_text() for p in d).split())
+    try:
+        for enc in ("utf-8", "utf-8-sig", "utf-16", "cp1252"):
+            for name, raw in (("e.txt", T), ("e.csv", f"Nome;Costo\r\n{T};1,50\r\n"), ("e.html", f"<p>{T}</p>")):
+                got = text(name, raw.encode(enc))
+                ok(f"accenti da {name} {enc}", T in got, got)
+        got = text("largo.csv", "\n".join(";".join(f"Col{r}x{k}" for k in range(25)) for r in range(3)).encode())
+        ok("tabella larga tutta nel foglio", "Col0x24" in got.replace(" ", ""), got[:80])
+        import docx
+        from docx.oxml import parse_xml
+        from docx.oxml.ns import nsdecls
+        w = docx.Document()
+        p = w.add_paragraph("Vedi ")
+        p._p.append(parse_xml(f'<w:hyperlink {nsdecls("w")}><w:r><w:t>il sito</w:t></w:r></w:hyperlink>'))
+        b = io.BytesIO()
+        Image.new("RGBA", (40, 20), (0, 0, 0, 0)).save(b, "PNG")
+        w.add_picture(b)
+        t = w.add_table(2, 2)
+        t.cell(0, 0).merge(t.cell(0, 1)).text = "Unita"
+        w.save(P("w.docx"))
+        got = text("w.docx")
+        ok("Word: link e celle unite", "Vedi il sito" in got and got.count("Unita") == 1, got)
+        with fitz.open(P("w.docx.pdf")) as d:
+            ok("Word: immagini", len(d[0].get_images()) == 1)
+        import openpyxl
+        wb = openpyxl.Workbook()
+        wb.active.append([datetime.time(9, 30), datetime.date(2026, 3, 1), True, 0.225, 2026])
+        wb.active["D1"].number_format = "0.0%"
+        wb.save(P("x.xlsx"))
+        got = text("x.xlsx")
+        ok("Excel: ore, date, percentuali", all(x in got for x in ("09:30", "01/03/2026", "VERO", "22,5%", "2026")), got)
+        Image.new("RGBA", (80, 60), (0, 0, 0, 0)).save(P("t.png"))
+        px = C.images_to_pdf([P("t.png")])[0].get_pixmap()
+        ok("immagine trasparente su bianco", px.pixel(px.width // 2, px.height // 2) == (255, 255, 255))
+        try:
+            ok("file rotto", False, text("rotto.docx", b"no"))
+        except RuntimeError as e:
+            ok("file rotto: messaggio chiaro", "rotto.docx" in str(e), e)
+    finally:
+        C._office_com, C._libreoffice = office
+    ok("indirizzi con accenti", C.ascii_url("https://perché.it/città 1?a=b") == "https://xn--perch-fsa.it/citt%C3%A0%201?a=b")
+    for s, v in {"00123": "00123", "333 1234567": "333 1234567", "4111111111111111": "4111111111111111", "=2+2": "=2+2",
+                 "1.234,50 €": 1234.5, "22,5 %": .225, "1.234.567": 1234567, "1,234.50": 1234.5, "01.02.2026": "01.02.2026"}.items():
+        ok(f"cella Excel “{s}”", X._cell(s)[0] == v, X._cell(s))
+
+
 def t_second_audit():
     """Defects found using the app as a user does (1.7.4)."""
     d = fitz.open()
@@ -468,7 +529,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)
