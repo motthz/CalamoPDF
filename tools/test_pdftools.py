@@ -941,6 +941,35 @@ def t_loose():
     ok("commento scritto nella pagina: unisci", there(fitz.open(P("albero2.pdf"))) == (True, 1, ["Square"]), there(fitz.open(P("albero2.pdf"))))
 
 
+def t_compare():
+    """Two versions: a page added does not make the others different, a picture changed is a change."""
+    def make(pages, extra=()):
+        d = fitz.open()
+        for k in pages:
+            p = d.new_page()
+            for r in range(6):
+                p.insert_text((60, 80 + 20 * r), f"Capitolo {k}, riga {r}: testo del documento numero {k * 7 + r}", fontsize=11)
+            if k in extra:
+                p.draw_rect((300, 400, 380, 460), fill=(1, 0, 0))
+        d.save(P("versione.pdf" if extra or pages != [1, 2, 3, 4] else "base.pdf"))
+    make([1, 2, 3, 4])
+    s = Session()
+    s.open(P("base.pdf"))
+    status = lambda: [(p["page"], p["status"], p.get("otherPage")) for p in s.compare_with(P("versione.pdf"))["pages"] if p["status"] != "same"]
+    make([1, 9, 2, 3, 4])
+    ok("confronto: una pagina aggiunta", status() == [(0, "added", 1)], status())
+    make([1, 2, 4])
+    ok("confronto: una pagina tolta", status() == [(2, "removed", None)], status())
+    make([1, 2, 3, 4], extra=(3,))
+    r = s.compare_with(P("versione.pdf"))["pages"][2]
+    ok("confronto: un disegno in più", status() == [(2, "changed", None)] and r["look"] and fitz.Rect(r["boxes"][0]).intersects(fitz.Rect(300, 400, 380, 460)), r)
+    d = fitz.open(P("base.pdf"))
+    d[1].insert_text((60, 300), "Parole nuove", fontsize=11)
+    d.delete_page(0)
+    d.save(P("versione.pdf"))
+    ok("confronto: una tolta e una cambiata", status() == [(0, "removed", None), (1, "changed", None)], status())
+
+
 def t_as_drawn():
     """Text that cannot be written again the same is moved as it is drawn, and not changed."""
     d = fitz.open()
@@ -1078,7 +1107,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

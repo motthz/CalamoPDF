@@ -83,7 +83,7 @@ function drawExtras(P, frag, s) {
     Object.assign(d.style, box(h.bbox, s, 1));
     frag.appendChild(d);
   });
-  const dp = S.diffs.find(x => x.page === P.i);
+  const dp = S.diffs.find(x => x.page === P.i && x.status !== "added");
   if (dp) dp.boxes.forEach(b => {
     const d = document.createElement("div");
     d.className = "diff" + (dp.status === "removed" ? " gone" : "");
@@ -484,7 +484,7 @@ function renderSensitive() {
 function renderCompare(r) {
   const what = { changed: "modificata", added: "solo nell'altra versione", removed: "non c'è nell'altra versione" };
   $("#cmpList").innerHTML = `<p class="small">${r.changed ? `<b>${r.changed}</b> ${r.changed === 1 ? "pagina" : "pagine"} su ${r.total} ${r.changed === 1 ? "diversa" : "diverse"} da “${esc(r.other)}”.` : `Nessuna differenza con “${esc(r.other)}”.`}</p>`
-    + S.diffs.map((p, k) => `<button class="cmp-item" data-k="${k}" data-page="${p.page}"><b>Pagina ${p.page + 1}</b> <small>${what[p.status] || ""}${p.pixels ? " (scansione)" : ""}</small>
+    + S.diffs.map((p, k) => `<button class="cmp-item" data-k="${k}" data-page="${p.page}"><b>Pagina ${(p.otherPage ?? p.page) + 1}</b> <small>${what[p.status] || ""}${p.look ? " nell'aspetto, non nel testo" : p.pixels ? " (scansione)" : ""}</small>
       ${p.added.length ? `<span class="add">+ ${esc(p.added.join(" ").slice(0, 160))}</span>` : ""}
       ${p.removed.length ? `<span class="del">− ${esc(p.removed.join(" ").slice(0, 160))}</span>` : ""}</button>`).join("")
     + (S.diffs.length ? `<button class="btn ghost sm" id="cmpClear">Togli i segni del confronto</button>` : "");

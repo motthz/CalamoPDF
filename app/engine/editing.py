@@ -973,21 +973,73 @@ class EditingMixin:
             other = open_pdf(path)
             if other.needs_pass:
                 raise RuntimeError("Il PDF da confrontare è protetto da password.")
-            pages = []
-            n = max(len(self.doc), len(other))
-            for i in range(n):
-                if i >= len(self.doc):
-                    pages.append({"page": i, "status": "added", "boxes": [], "added": [_page_text(other[i])[:200]],
-                                  "removed": []})
-                    continue
-                if i >= len(other):
+            pages, last = [], 0
+            for i, j in self._pair_pages(other):
+                if i is None:                       # shown where it would be
+                    pages.append({"page": last, "otherPage": j, "status": "added", "boxes": [], "added": [_page_text(other[j])[:200]], "removed": []})
+                elif j is None:
                     pages.append({"page": i, "status": "removed", "boxes": [list(self.doc[i].rect)],
                                   "added": [], "removed": [_page_text(self.doc[i])[:200]]})
-                    continue
-                pages.append(self._compare_page(i, other[i]))
+                else:
+                    pages.append(self._compare_page(i, other[j]))
+                last = last if i is None else i
+            n = max(len(self.doc), len(other))
             changed = [p for p in pages if p["status"] != "same"]
             return {"pages": pages, "changed": len(changed), "total": n,
                     "other": os.path.basename(path)}
+
+    def _pair_pages(self, other):
+        """Which page of the other version is each page: [(page or None, page of the other or
+        None)]. A page added or taken away does not make all the following ones different."""
+        from collections import Counter
+        mine = [[w for w, _ in self._page_words(i, p)] for i, p in enumerate(self.doc)]
+        theirs = [p.get_text().split() for p in other]
+        thumbs = {}
+
+        def thumb(doc, k):
+            if (doc is other, k) not in thumbs:
+                page = doc[k]
+                thumbs[doc is other, k] = _gray_pix(page, 40 / max(page.rect.width, 1), (56, 40))
+            return thumbs[doc is other, k]
+
+        def alike(i, j):
+            a, b = Counter(mine[i]), Counter(theirs[j])
+            if sum(a.values()) >= 5 or sum(b.values()) >= 5:
+                return 2 * sum((a & b).values()) / (sum(a.values()) + sum(b.values()))
+            return max(0.0, 1 - np.abs(thumb(self.doc, i).astype(float) - thumb(other, j)).mean() / 12)
+        name = lambda doc, k, words: " ".join(words) if len(words) >= 5 else thumb(doc, k).astype(np.uint8).tobytes()
+        a = [name(self.doc, i, w) for i, w in enumerate(mine)]
+        b = [name(other, j, w) for j, w in enumerate(theirs)]
+        out = []
+        for op, a0, a1, b0, b1 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+            n, m = a1 - a0, b1 - b0
+            pairs = []
+            if op == "equal":
+                pairs = [(k, k) for k in range(n)]
+            elif n and m and n * m <= 10000:         # the same page with something changed
+                best = [[0.0] * (m + 1) for _ in range(n + 1)]
+                like = [[alike(a0 + x, b0 + y) for y in range(m)] for x in range(n)]
+                for x in range(n - 1, -1, -1):
+                    for y in range(m - 1, -1, -1):
+                        best[x][y] = max(best[x + 1][y], best[x][y + 1], best[x + 1][y + 1] + like[x][y] if like[x][y] > 0.3 else 0)
+                x = y = 0
+                while x < n and y < m:
+                    if like[x][y] > 0.3 and best[x][y] == best[x + 1][y + 1] + like[x][y]:
+                        pairs.append((x, y))
+                        x, y = x + 1, y + 1
+                    elif best[x][y] == best[x + 1][y]:
+                        x += 1
+                    else:
+                        y += 1
+            x = y = 0
+            for p, q in pairs + [(n, m)]:            # what is left between them: a page written anew, or added, or taken away
+                while x < p or y < q:
+                    out.append((a0 + x if x < p else None, b0 + y if y < q else None))
+                    x, y = min(x + 1, p), min(y + 1, q)
+                if p < n and q < m:
+                    out.append((a0 + p, b0 + q))
+                x, y = p + 1, q + 1
+        return out
 
     def _compare_page(self, i, opage):
         page = self.doc[i]
@@ -1018,13 +1070,16 @@ class EditingMixin:
                     boxes.append([near.x0 - 2, near.y0, near.x0 + 2, near.y1])
                 if b1 > b0:
                     added.append(" ".join(w for w, _ in wb[b0:b1]))
-            return {"page": i, "status": "changed" if boxes or added or removed else "same", "boxes": boxes,
-                    "added": added[:30], "removed": removed[:30]}
-        # pages without text (scans): compare the pictures
+            if boxes or added or removed:
+                return {"page": i, "status": "changed", "boxes": boxes, "added": added[:30], "removed": removed[:30]}
+        # the same words, or pages without text (scans): compare the pictures
         z = 0.75
         a = _gray_pix(page, z)
         b = _gray_pix(opage, z, a.shape)
         diff = np.abs(a.astype(int) - b.astype(int)) > 60
+        if len(wa) >= 5 and any(abs(p.x0 - q.x0) + abs(p.y0 - q.y0) > 1 for (_, p), (_, q) in zip(wa, wb)):
+            for _, r in wa + wb:                    # the words are a little elsewhere: only what is around them
+                diff[max(int(r.y0 * z) - 2, 0):int(r.y1 * z) + 3, max(int(r.x0 * z) - 2, 0):int(r.x1 * z) + 3] = False
         boxes = []
         if diff.mean() > 0.0003:
             from .writers import _components
@@ -1036,7 +1091,7 @@ class EditingMixin:
                 if cnt >= 6:
                     boxes.append([x0 / z, y0 / z, x1 / z, y1 / z])
         return {"page": i, "status": "changed" if boxes else "same", "boxes": boxes[:200],
-                "added": [], "removed": [], "pixels": True}
+                "added": [], "removed": [], "pixels": True, "look": len(wa) >= 5}
 
     def _page_words(self, i, page):
         words = [(w[4], self._shown(page, fitz.Rect(w[:4]))) for w in page.get_text("words")]
