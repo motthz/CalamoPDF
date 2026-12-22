@@ -72,7 +72,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 /* until the saved theme is known only the window's own colour shows: no dark flash for who uses the light one
    (if the answer never comes the page appears anyway) */
 .starting body { visibility: hidden; background: none; animation: started 0s 3s forwards; }
-.starting * { transition: none !important; }
+.starting *, .switching * { transition: none !important; }
 @keyframes started { to { visibility: visible; background: var(--bg); } }
 body {
   background: var(--bg); color: var(--text); font: 13px/1.45 var(--font);

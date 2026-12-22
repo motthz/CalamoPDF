@@ -230,7 +230,11 @@ function renderRecent(list) {
 // the start screen comes back (every document closed): the files opened meanwhile are there
 async function refreshRecent() { try { renderRecent(await call("recent")); } catch (e) { /* the old list stays */ } }
 function applyTheme(t) {
-  document.documentElement.dataset.theme = t;
+  const root = document.documentElement;
+  root.classList.add("switching");               // all at once: some parts fade more slowly than others
+  root.dataset.theme = t;
+  void getComputedStyle(document.body).color;
+  requestAnimationFrame(() => root.classList.remove("switching"));
   $$("#themeSwitch button").forEach(b => b.classList.toggle("active", b.dataset.theme === t));
 }
 function setDocUI(has) {
