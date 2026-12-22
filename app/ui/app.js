@@ -1962,7 +1962,9 @@ function fitOpts() {
 function fitToolbar() {
   const bar = $("#toolbar"), tools = $("#tools");
   tools.classList.remove("tight");
-  if (bar.scrollWidth > bar.clientWidth + 1) tools.classList.add("tight");
+  // the last button keeps its distance from the edge too (scrollWidth does not count the padding)
+  const end = bar.getBoundingClientRect().right - 10, last = [...bar.children].filter(e => e.offsetWidth).pop();
+  if (last && last.getBoundingClientRect().right > end) tools.classList.add("tight");
 }
 window.addEventListener("resize", fitToolbar);
 if (window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(fitOpts)).observe($("#toolOpts"));

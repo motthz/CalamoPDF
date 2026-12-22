@@ -702,6 +702,21 @@ class EditingMixin:
             self._touch(index)
             return {"objects": self.objects(index), "id": a.xref}
 
+    @staticmethod
+    def _marked_text(page, a):
+        """The words under a highlight or an underline, row by row (its rectangle also touches
+        the rows above and below)."""
+        v = a.vertices or []
+        rows = [fitz.Quad(v[k:k + 4]).rect for k in range(0, len(v) - 3, 4)] or [a.rect]
+        words = page.get_text("words")
+        out = []
+        for r in rows:
+            for w in words:
+                x, y = (w[0] + w[2]) / 2, (w[1] + w[3]) / 2
+                if r.x0 <= x <= r.x1 and r.y0 <= y <= r.y1:
+                    out.append(w[4])
+        return " ".join(out)
+
     def comments(self):
         """Every comment, mark and shape of the document, page by page."""
         with self.lock:
@@ -714,7 +729,7 @@ class EditingMixin:
                     text = a.info.get("content", "")
                     if not text and t in ("Highlight", "Underline", "StrikeOut"):
                         try:
-                            text = page.get_textbox(a.rect).strip()
+                            text = self._marked_text(page, a)
                         except Exception:
                             text = ""
                     out.append({"page": i, "id": a.xref, "type": TYPE_NAMES.get(t, t), "text": text,

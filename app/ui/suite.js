@@ -70,12 +70,15 @@ $("#toolMoreBtn").onclick = e => { e.stopPropagation(); $("#toolMenu").hidden = 
 $$("#toolMenu [data-tool]").forEach(b => b.onclick = () => setTool(b.dataset.tool));
 document.addEventListener("click", e => { if (!e.target.closest("#toolMore")) $("#toolMenu").hidden = true; });
 
+let MARKS = [], marksGen = 0, markSel = -1;     // bookmarks; markSel: the one clicked, with its buttons under it
 const _setDocUI = setDocUI;
 setDocUI = function (has) {
   _setDocUI(has);
   $("#toolOpts").hidden = !has;
   fitToolbar();
-  if (!has) { $("#marks").hidden = true; }
+  markSel = -1;
+  if (!has) $("#marks").hidden = true;
+  else if (S.sideView === "marks") showSide("marks");      // the bookmarks were being shown: those of this document
 };
 
 // ---------------------------------------------------------------- panels of the right side
@@ -244,7 +247,6 @@ function showSide(view) {
   if (view === "marks") loadMarks();
 }
 $$("#sideSwitch [data-side]").forEach(b => b.onclick = () => showSide(b.dataset.side));
-let MARKS = [], marksGen = 0, markSel = -1;     // markSel: the one clicked, with its buttons under it
 async function loadMarks() {
   if (!S.doc) return;
   const gen = ++marksGen;
