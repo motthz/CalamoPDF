@@ -576,6 +576,34 @@ def t_whole():
     ok("ripara: niente si perde", state(os.path.join(WORK, "riparato.pdf")) == state(a), state(os.path.join(WORK, "riparato.pdf")))
 
 
+def t_field_looks():
+    """Fields filled in are seen as they are filled, in every reader."""
+    d = fitz.open()
+    d.new_page()
+    s = Session()
+    s.open_bytes(d.tobytes(), "campi.pdf")
+    kinds = (("text", "Łódź, Iași"), ("text", "perché"), ("combo", "Żuk"), ("list", "due"), ("checkbox", True))
+    ids = [s.add_field(0, k, [50, 50 + 60 * i, 200, 90 + 60 * i], name=f"c{i}", options=["uno", "due", "Żuk"])["id"] for i, (k, _) in enumerate(kinds)]
+    ok("campo nuovo: si sa qual è (resta scelto)", all(ids) and len(set(ids)) == len(ids), ids)
+    s.fill_fields([{"page": 0, "id": x, "value": v} for x, (_, v) in zip(ids, kinds)])
+    p = s.doc[0]
+    seen = [p.get_text(clip=(50, 50 + 60 * i, 200, 90 + 60 * i)).strip() for i in range(3)]
+    ok("campi con lettere polacche e rumene: si vedono", seen == ["Łódź, Iași", "perché", "Żuk"], seen)
+
+    def dark(i):
+        px = p.get_pixmap(clip=(52, 52 + 60 * i, 198, 88 + 60 * i), colorspace=fitz.csGRAY)
+        ys = [y for y in range(px.height) if min(px.samples[y * px.stride:y * px.stride + px.width]) < 120]
+        return ys[0], px.height - ys[-1]
+    ok("la scritta sta in mezzo al campo", all(min(dark(i)) >= 1 and abs(dark(i)[0] - dark(i)[1]) < 9 for i in (0, 2)), [dark(i) for i in (0, 2)])
+    row = p.get_pixmap(clip=(150, 230, 190, 270))
+    ok("elenco: la voce scelta è evidenziata", any(row.pixel(20, y)[2] - row.pixel(20, y)[0] > 60 for y in range(row.height)))
+    ok("casella: la spunta è un disegno, non un carattere", "3" not in p.get_text(clip=(50, 290, 200, 330)))
+    s.save_pdfa(os.path.join(WORK, "campi-a.pdf"))
+    a = fitz.open(os.path.join(WORK, "campi-a.pdf"))
+    ok("PDF/A: il testo dei campi non è doppio", a[0].get_text().count("perché") == 1, a[0].get_text())
+    ok("PDF/A: anche i caratteri dei campi sono nel file", not s._missing_fonts(a) and s._missing_fonts(s.doc), s._missing_fonts(a))
+
+
 def t_second_audit():
     """Defects found using the app as a user does (1.7.4)."""
     d = fitz.open()
@@ -679,7 +707,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

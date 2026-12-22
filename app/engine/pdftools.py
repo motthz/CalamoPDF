@@ -10,6 +10,7 @@ import io
 import math
 import os
 import re
+import unicodedata
 from collections import Counter
 
 import numpy as np
@@ -49,6 +50,99 @@ def _fit(src, box):
     w, h = src[0] * k, src[1] * k
     x, y = box.x0 + (box.width - w) / 2, box.y0 + (box.height - h) / 2
     return fitz.Rect(x, y, x + w, y + h)
+
+
+def _refs(doc, x, key):
+    """The objects a dictionary of the file points to (one level of names, or the object itself)."""
+    kind, val = doc.xref_get_key(x, key)
+    if kind == "xref":
+        y = int(val.split()[0])
+        if doc.xref_is_stream(y) or doc.xref_get_key(y, "Type")[1] == "/Font":
+            return [y]
+        val = doc.xref_object(y, compressed=True)
+    elif kind != "dict":
+        return []
+    return [int(v) for v in re.findall(r"/[^\s/<>\[\]()]+\s+(\d+) 0 R", val)]
+
+
+def update_field(w):
+    """Draw a form field again. Where MuPDF's drawing goes wrong it is put right: letters
+    outside Western Europe (Ł, ș, ż) came out invisible in a field with automatic size, a list
+    did not show what is chosen, a tick was a "3" in the readers that follow the file to the letter."""
+    doc, x = w.parent.parent, w.xref
+    if w.field_type in (fitz.PDF_WIDGET_TYPE_TEXT, fitz.PDF_WIDGET_TYPE_COMBOBOX, fitz.PDF_WIDGET_TYPE_LISTBOX):
+        w.update()
+        look = next(iter(_refs(doc, x, "AP/N")), None)
+        m = re.search(rb"/F\d+ ([\d.]+) Tf\n[^\n]* Tm\n", doc.xref_stream(look) or b"") if look else None
+        if m:                                      # letters that its own fonts do not have
+            one_line = w.field_type != fitz.PDF_WIDGET_TYPE_LISTBOX and not (w.field_flags or 0) & 4096
+            x0, y0, x1, y1 = [float(v) for v in re.findall(r"-?[\d.]+", doc.xref_get_key(look, "BBox")[1])]
+            size = float(m.group(1))
+            if not size:                           # automatic, that is: invisible
+                size = 12.0
+                if one_line:
+                    helv, edge = fitz.Font("helv"), 4 * (w.border_width or 0)
+                    plain = unicodedata.normalize("NFKD", str(w.field_value or ""))
+                    wide = sum(helv.glyph_advance(ord(c)) if helv.has_glyph(ord(c)) else 0.7 for c in plain if not unicodedata.combining(c)) * 1.05 or 1
+                    size = max(min((y1 - y0 - edge) / 1.25, (x1 - x0 - edge) / wide), 2)
+                da = doc.xref_get_key(x, "DA")
+                w.text_fontsize = size
+                w.update()
+                w.text_fontsize = 0
+                if da[0] == "string":              # the size stays automatic for the next text
+                    doc.xref_set_key(x, "DA", fitz.get_pdf_str(da[1]))
+                look = next(iter(_refs(doc, x, "AP/N")), look)
+            if one_line:                           # MuPDF puts the line below the middle, half outside the field
+                s = re.sub(rb"\n[\d. -]+ re\nW n\n", b"\n", doc.xref_stream(look), count=1)
+                s = re.sub(rb"( [\d.-]+) [\d.-]+ Tm\n", lambda m: m.group(1) + b" %.3f Tm\n" % ((y1 - y0) / 2 + size * 0.35), s, count=1)
+                doc.update_stream(look, s)
+        if w.field_type == fitz.PDF_WIDGET_TYPE_LISTBOX:
+            _show_choice(doc, w)
+        return
+    w.update()
+    if w.field_type == fitz.PDF_WIDGET_TYPE_CHECKBOX:
+        for a in _refs(doc, x, "AP/N") + _refs(doc, x, "AP/D"):
+            # the tick is drawn, not written: a reader without that font showed a "3"
+            s = doc.xref_stream(a) or b""
+            m = re.search(rb"BT\n(.*?)([\d.]+) ([\d.]+) Td\n/ZaDb ([\d.]+) Tf\n\([34]\) Tj\nET\n", s, re.S)
+            if m:
+                x0, y0, k = (float(v) for v in m.groups()[1:])
+                pts = [(x0 + k * px, y0 + k * py) for px, py in ((0.05, 0.30), (0.15, 0.36), (0.29, 0.16), (0.63, 0.70), (0.70, 0.66), (0.33, 0.0), (0.25, 0.0))]
+                path = " ".join(f"{px:.3f} {py:.3f} {'l' if i else 'm'}" for i, (px, py) in enumerate(pts))
+                doc.update_stream(a, s[:m.start()] + m.group(1) + path.encode() + b" f\n" + s[m.end():])
+
+
+def _show_choice(doc, w):
+    """The chosen line of a list stands out, and is in sight."""
+    look = next(iter(_refs(doc, w.xref, "AP/N")), None)
+    opts = [o[1] if isinstance(o, (list, tuple)) else o for o in w.choice_values or []]
+    keys = [o[0] if isinstance(o, (list, tuple)) else o for o in w.choice_values or []]
+    vals = w.field_value if isinstance(w.field_value, (list, tuple)) else [w.field_value]
+    rows = [k for k in range(len(opts)) if opts[k] in vals or keys[k] in vals]
+    if not look or not rows:
+        return
+    s = (doc.xref_stream(look) or b"").decode("latin-1")
+    m = re.search(r"BT\n(?:[^\n]* rg\n)?([\d.]+) ([\d.]+) Td\n0 -([\d.]+) Td\n", s)
+    if not m:
+        # with letters its own fonts do not have, MuPDF writes the list upside down (y goes down)
+        m = re.search(r"([\d.]+) [\d.]+ ([\d.]+) [\d.]+ re\nW n\n(?=[^\n]* rg\nBT\n[^\n]* Tf\n[^\n]* ([\d.]+) Tm\n[^\n]*TJ\n(?:0 -([\d.]+) Td)?)", s)
+        if not m:
+            return
+        left, width, first, step = (float(v or 0) for v in m.groups())
+        step = step or first
+        height = float(re.findall(r"-?[\d.]+", doc.xref_get_key(look, "BBox")[1])[3])
+        up = max(first + step * rows[0] + step * 0.3 - height, 0)
+        bars = "".join(f"{left / 2:.2f} {first + step * (k - 0.75):.2f} {width + left:.2f} {step:.2f} re f\n" for k in rows)
+        s = s[:m.end()] + f"1 0 0 1 0 {-up:.3f} cm\nq .6 .75 .95 rg\n{bars}Q\n" + s[m.end():]
+        doc.update_stream(look, s.encode("latin-1"))
+        return
+    left, top, step = (float(v) for v in m.groups())
+    width = float(re.findall(r"-?[\d.]+", doc.xref_get_key(look, "BBox")[1])[2])
+    seen = max(int((top - left) // step), 1)
+    up = max(rows[0] - seen + 1, 0) * step         # scrolled as far as the chosen line
+    bars = "".join(f"{left / 2:.2f} {top + up - step * (k + 1) - step * 0.25:.2f} {width - left:.2f} {step:.2f} re f\n" for k in rows)
+    s = s[:m.start()] + "q .6 .75 .95 rg\n" + bars + "Q\n" + s[m.start():m.start(2)] + f"{top + up:.3f}" + s[m.end(2):]
+    doc.update_stream(look, s.encode("latin-1"))
 
 
 def _baked(doc):
@@ -145,7 +239,7 @@ class PdfToolsMixin:
                             for o in p2.widgets(types=[fitz.PDF_WIDGET_TYPE_RADIOBUTTON]) or []:
                                 if o.field_name == w.field_name and o.xref != w.xref:
                                     o.field_value = False
-                                    o.update()
+                                    update_field(o)
                                     touched.add(i2)
                         w = self._widget(page, v["id"])
                         w.field_value = True
@@ -157,7 +251,7 @@ class PdfToolsMixin:
                     continue
                 else:
                     w.field_value = "" if val is None else str(val)
-                w.update()
+                update_field(w)
                 touched.add(int(v["page"]))
             self._touch(*touched)
             return {**self.info(), "fields": self.fields()}
@@ -197,7 +291,11 @@ class PdfToolsMixin:
                 w.field_flags |= 4096
         elif kind == "signature":
             w.fill_color = None
-        page.add_widget(w)
+        page.add_widget(w)                       # (w itself does not know its number in the file)
+        new = page.annot_xrefs()[-1][0]
+        w = self._widget(page, new)
+        if kind != "signature":
+            update_field(w)
         return w
 
     def add_field(self, index, kind, rect, name="", options=None, multiline=False):
@@ -240,7 +338,7 @@ class PdfToolsMixin:
                 w.field_flags = (w.field_flags | 4096) if multiline else (w.field_flags & ~4096)
             if required is not None:
                 w.field_flags = (w.field_flags | 2) if required else (w.field_flags & ~2)
-            w.update()
+            update_field(w)
             self._touch(int(index))
             return {**self.info(), "fields": self.fields()}
 
@@ -790,7 +888,76 @@ class PdfToolsMixin:
             for f in page.get_fonts():
                 if f[1] == "n/a" and f[2] != "Type3":
                     miss.setdefault(F.clean_name(f[3]) or f[4], []).append(i)
+        for name in self._bare_fonts(doc).values():
+            miss.setdefault(F.clean_name(name), [])
         return miss
+
+    @staticmethod
+    def _bare_fonts(doc):
+        """{xref: name} of the fonts not in the file that comments and fields are written with
+        (get_fonts() only tells those of the page itself)."""
+        out, seen = {}, set()
+
+        def look(x, key=""):
+            """The fonts in the resources of an object, and in those of the drawings it uses."""
+            for f in _refs(doc, x, key + "Resources/Font"):
+                sub = doc.xref_get_key(f, "Subtype")[1]
+                if sub not in ("/Type1", "/TrueType", "/MMType1") or f in out:
+                    continue
+                d = doc.xref_get_key(f, "FontDescriptor")
+                d = int(d[1].split()[0]) if d[0] == "xref" else 0
+                if not d or not any(doc.xref_get_key(d, k)[0] == "xref" for k in ("FontFile", "FontFile2", "FontFile3")):
+                    out[f] = doc.xref_get_key(f, "BaseFont")[1].lstrip("/")
+            for f in _refs(doc, x, key + "Resources/XObject"):
+                if f not in seen:
+                    seen.add(f)
+                    look(f)
+        for page in doc:
+            for x, t, *_ in page.annot_xrefs():
+                for state in ("N", "D", "R"):
+                    for a in _refs(doc, x, "AP/" + state):
+                        if a not in seen:
+                            seen.add(a)
+                            look(a)
+        return out
+
+    def _embed_bare_fonts(self, doc):
+        """Put in the file the fonts of comments and fields, which stay as they are (their text
+        can still be edited). Returns how many."""
+        bare = self._bare_fonts(doc)
+        for x, name in bare.items():
+            low = F.clean_name(name).lower()
+            symbol = "zadb" if "dingbat" in low else "symb" if low.startswith("symbol") else ""
+            if not symbol:
+                bold, italic, serif, mono = F.style_from(F.clean_name(name), 0)
+                symbol = ("cour cobo coit cobi" if mono else "tiro tibo tiit tibi" if serif else "helv hebo heit hebi").split()[bold + 2 * italic]
+            font = fitz.Font(symbol)
+            if symbol in ("zadb", "symb"):
+                doc.xref_set_key(x, "Encoding", "null")        # its own signs, not letters
+                flags = 4
+            else:
+                flags = 32
+                if doc.xref_get_key(x, "Encoding")[0] == "null":
+                    doc.xref_set_key(x, "Encoding", "/WinAnsiEncoding")
+            for k in ("FirstChar", "LastChar", "Widths", "FontDescriptor"):
+                doc.xref_set_key(x, k, "null")
+            doc.xref_set_key(x, "Subtype", "/Type1")
+            if symbol in ("zadb", "symb"):
+                widths = [w for _, w in doc.get_char_widths(x)[32:256]]
+            else:
+                widths = [font.glyph_advance(ord(bytes([c]).decode("cp1252", "replace"))) for c in range(32, 256)]
+            f, d = doc.get_new_xref(), doc.get_new_xref()
+            doc.update_object(f, "<</Subtype/Type1C>>")
+            doc.update_stream(f, font.buffer)
+            b = [round(v * 1000) for v in fitz.Rect(font.bbox)]
+            up = round(font.ascender * 1000)
+            base = re.sub(r"[^A-Za-z0-9+-]", "", font.name) or "Carattere"
+            doc.update_object(d, f"<</Type/FontDescriptor/FontName/{base}/Flags {flags}/FontBBox[{b[0]} {b[1]} {b[2]} {b[3]}]/ItalicAngle "
+                                 f"{-12 if symbol[-2:] in ('it', 'bi') else 0}/Ascent {up}/Descent {round(font.descender * 1000)}/CapHeight 700/StemV 80/FontFile3 {f} 0 R>>")
+            for k, v in (("BaseFont", "/" + base), ("FirstChar", "32"), ("LastChar", "255"), ("FontDescriptor", f"{d} 0 R"),
+                         ("Widths", "[%s]" % " ".join(str(round(w * 1000)) for w in widths))):
+                doc.xref_set_key(x, k, v)
+        return len(bare)
 
     def _has_js(self, doc):
         try:
@@ -882,6 +1049,12 @@ class PdfToolsMixin:
                 page = _set_box(page, "CropBox", page.mediabox)
             else:
                 cut = None
+            # what is written in comments and fields is not in the page: rewritten there, it
+            # would be twice (see _embed_bare_fonts)
+            aside = doc.xref_get_key(page.xref, "Annots")
+            if aside[0] in ("xref", "array"):
+                doc.xref_set_key(page.xref, "Annots", "null")
+                page = doc.reload_page(page)
             d = page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE | fitz.TEXT_MEDIABOX_CLIP)
             todo = []
             for b in d["blocks"]:
@@ -891,10 +1064,7 @@ class PdfToolsMixin:
                     if any(F.clean_name(s["font"]) in bad for s in l["spans"]):
                         todo.append(l)
             if not todo:
-                if cut:
-                    page = _set_box(page, "CropBox", cut)
-                if rot:
-                    page.set_rotation(rot)
+                self._page_back(page, aside, cut, rot)
                 continue
             for l in todo:
                 r = fitz.Rect(l["bbox"])
@@ -937,12 +1107,20 @@ class PdfToolsMixin:
                     else:
                         tw.write_text(page, morph=(o, m))
             page.clean_contents()                  # the fonts no longer used leave the resources
-            if cut:
-                page = _set_box(page, "CropBox", cut)
-            if rot:
-                page.set_rotation(rot)
+            self._page_back(page, aside, cut, rot)
             changed.append(i)
         return changed
+
+    @staticmethod
+    def _page_back(page, annots, cut, rot):
+        doc = page.parent
+        if annots[0] in ("xref", "array"):
+            doc.xref_set_key(page.xref, "Annots", annots[1])
+            page = doc.reload_page(page)
+        if cut:
+            page = _set_box(page, "CropBox", cut)
+        if rot:
+            page.set_rotation(rot)
 
     def save_pdfa(self, path, progress=None):
         """A PDF/A-2b copy for long-term archiving (e.g. for public offices): fonts
@@ -958,7 +1136,7 @@ class PdfToolsMixin:
                     thumbnails=False, xml_metadata=True)
             fixed = self._embed_missing_fonts(d, progress)
             if fixed:
-                done.append(f"Caratteri incorporati in {len(fixed)} pagine")
+                done.append(f"Caratteri incorporati in {len(fixed)} pagin{'a' if len(fixed) == 1 else 'e'}")
             for p in d:
                 for a in p.annots() or []:
                     try:
@@ -966,6 +1144,8 @@ class PdfToolsMixin:
                         a.update()
                     except Exception:
                         pass
+            if self._embed_bare_fonts(d) and not fixed:
+                done.append("Caratteri incorporati nei commenti e nei campi")
             cat = d.pdf_catalog()
             af = d.xref_get_key(cat, "AcroForm")
             if af[0] == "xref":

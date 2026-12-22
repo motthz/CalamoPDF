@@ -11,6 +11,8 @@ import numpy as np
 import pymupdf as fitz
 from PIL import Image
 
+from .pdftools import update_field
+
 ROLE_KEY = "CalamoRole"          # set on the pictures Calamo itself puts on a page
 
 
@@ -434,7 +436,7 @@ class GraphicsMixin:
                 if w is None:
                     raise RuntimeError("Campo non trovato.")
                 w.rect = _map_rect(page, f, fitz.Rect(w.rect))
-                w.update()
+                update_field(w)
             elif kind == "scan":
                 self._move_scan(page, box, f)
             else:
@@ -598,7 +600,7 @@ class GraphicsMixin:
             tag_image(self.doc, nx, image_role(self.doc, xref) or "Graphic")
         for w in fields:
             w.rect = _map_rect(page, f, fitz.Rect(w.rect))
-            w.update()
+            update_field(w)
         tws = []
         for sp in pieces:
             font = self._font_for(page, sp, sp["text"], {})

@@ -4,6 +4,7 @@
 
 - **Tabelle**: aggiungere o togliere una riga spostava il testo della tabella sotto ma non i suoi bordi. Ora si sposta solo il testo fino al primo disegno o immagine, e se non c'è spazio Calamo lo dice. Chiudere la finestra con celle modificate ma non applicate ora chiede prima di perderle.
 - **Moduli**: passando da un campo all'altro con Tab il cursore spariva e quello che scrivevi andava perso.
+- **Moduli, come si vedono**: nei campi compilati i nomi con lettere polacche, rumene, ceche (Ł, ș, ż) erano invisibili; negli elenchi non si vedeva la voce scelta; in alcuni programmi la spunta di una casella diventava un “3”; un campo appena disegnato ora resta scelto, pronto da rinominare. In PDF/A il testo dei campi usciva doppio e i loro caratteri non erano nel file.
 - **Annulla**: un'operazione fallita lasciava un passo che non annullava niente. Dopo annulla e ripeti si aggiornano anche commenti, segnalibri, ricerca, confronto e dati sensibili trovati.
 - **Schede**: tornando a un documento si riparte dalla pagina e dallo zoom di prima; l'avviso di un documento non resta più sopra un altro; *Adatta alla larghezza* (Ctrl+0) tiene la pagina che stai leggendo.
 - **Finestre e tastiera**: Esc chiude sempre la finestra o il menu aperto, Invio conferma, Tab resta nella finestra e le scorciatoie non agiscono più sul documento sotto. Nuovo documento con Ctrl+N. La password di un PDF non si vede più mentre la scrivi.
