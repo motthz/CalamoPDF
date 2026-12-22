@@ -14,18 +14,15 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from . import fonts as F
+from .pages import table_page
 
 HAND_FONT = "Segoe Print"
 
 
 def _tables(page):
+    """The tables of a page, in displayed coordinates."""
     try:
-        if page.first_annot is not None:
-            # without the comments: a rectangle drawn over a table is not one of its lines
-            one = fitz.open()
-            one.insert_pdf(page.parent, from_page=page.number, to_page=page.number, annots=False, links=False)
-            _tables.keep = one                  # the tables read their text from this page
-            page = one[0]
+        page, _tables.keep = table_page(page)       # the tables read their text from this page
         return [t for t in page.find_tables().tables if t.row_count >= 2 and t.col_count >= 2]
     except Exception:
         return []

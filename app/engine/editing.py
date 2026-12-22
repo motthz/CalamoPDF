@@ -7,6 +7,7 @@ import base64
 import datetime
 import difflib
 import io
+import math
 import os
 import re
 import secrets
@@ -371,7 +372,7 @@ class EditingMixin:
     def move_block(self, index, bbox, dx, dy, checkpoint=True):
         """Drag a block of digital text: every piece is written again, with its own font,
         size and colour, dx/dy further on (displayed coordinates); the original is removed."""
-        from .document import REDACT_KW, _append_words, _to_text, _write_upright
+        from .document import REDACT_KW, _redact, _append_words, _to_text, _write_upright
         with self.lock:
             page = self.doc[index]
             b, lines = self._raw_block(page, bbox)
@@ -392,7 +393,7 @@ class EditingMixin:
                         pieces.append(sp)
             for l in lines:
                 page.add_redact_annot(_to_text(page, self._shrink(l["bbox"])))
-            page.apply_redactions(**REDACT_KW)
+            _redact(page, **REDACT_KW)
             tws = []
             for sp in pieces:
                 font = self._font_for(page, sp, sp["text"], {})
@@ -540,6 +541,8 @@ class EditingMixin:
             pix = page.get_pixmap(clip=a.rect * page.rotation_matrix, dpi=200, alpha=True, annots=True)
             img = Image.open(io.BytesIO(pix.tobytes("png")))
             l, t, r, b = (max(0.0, min(0.95, float(v))) for v in frac)
+            if l + r > 0.98 or t + b > 0.98:
+                raise RuntimeError("Il ritaglio è troppo piccolo.")
             W, H = img.size
             img = img.crop((int(W * l), int(H * t), int(W * (1 - r)), int(H * (1 - b))))
             box = fitz.Rect(obj["rect"])
@@ -612,10 +615,14 @@ class EditingMixin:
         page = self.doc[index]
         r = fitz.Rect(rect)
         out = []
+        turn = self._reading_turn(page, r)
 
         def crossed(b):
             # a drag straight along the line, as with a real highlighter: it has almost no
             # height, and takes the words it goes through
+            if turn % 2:
+                return (r.width < b.width * 0.7 and b.x0 <= (r.x0 + r.x1) / 2 <= b.x1
+                        and min(b.y1, r.y1) - max(b.y0, r.y0) > b.height * 0.4)
             return (r.height < b.height * 0.7 and b.y0 <= (r.y0 + r.y1) / 2 <= b.y1
                     and min(b.x1, r.x1) - max(b.x0, r.x0) > b.width * 0.4)
         for w in page.get_text("words"):
@@ -630,13 +637,35 @@ class EditingMixin:
                     out.append(b)
         return out
 
+    @staticmethod
+    def _reading_turn(page, rect):
+        """Which way the text in rect goes as it is seen: 0 to the right, 1 down, 2 upside down, 3 up."""
+        r, votes = fitz.Rect(rect), [0, 0, 0, 0]
+        for b in page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)["blocks"]:
+            for l in b.get("lines", []):
+                s = fitz.Rect(l["bbox"]) * page.rotation_matrix
+                if s.x0 < r.x1 and s.x1 > r.x0 and s.y0 < r.y1 + 1 and s.y1 > r.y0 - 1:
+                    k = round(math.degrees(math.atan2(l["dir"][1], l["dir"][0])) + page.rotation) // 45
+                    votes[((k + 1) // 2) % 4] += sum(len(x["text"]) for x in l["spans"])
+        return votes.index(max(votes))
+
     def mark_text(self, index, rect, kind, color=None):
         """Highlight / underline / strike out the text inside the dragged rectangle; on a
         scan without readable text, the rectangle itself is marked."""
         with self.lock:
             page = self.doc[index]
             words = self._words_in(index, rect)
-            if words:
+            turn = self._reading_turn(page, rect) if words else 0
+            if turn % 2 and words:
+                # text seen on its side: its lines are columns
+                words.sort(key=lambda b: ((b.x0 + b.x1) / 2, b.y0))
+                lines = []
+                for b in words:
+                    if lines and abs((lines[-1].x0 + lines[-1].x1) / 2 - (b.x0 + b.x1) / 2) < b.width * 0.5:
+                        lines[-1] |= b
+                    else:
+                        lines.append(fitz.Rect(b))
+            elif words:
                 # one quad per line of text
                 words.sort(key=lambda b: ((b.y0 + b.y1) / 2, b.x0))
                 lines = []
@@ -648,7 +677,13 @@ class EditingMixin:
             else:
                 # (a line drawn where nothing is written marks nothing)
                 lines = [fitz.Rect(rect)] if min(fitz.Rect(rect).width, fitz.Rect(rect).height) >= 3 else []
-            quads = [self._text_rect(page, b).quad for b in lines if not b.is_empty]
+            quads = []
+            for b in lines:
+                if not b.is_empty:
+                    # from the corner where the line begins: the viewer draws the mark along it
+                    c = [p * page.derotation_matrix for p in (b.tl, b.tr, b.br, b.bl)]
+                    ul, ur, lr, ll = c[turn:] + c[:turn]
+                    quads.append(fitz.Quad(ul, ur, ll, lr))
             if not quads:
                 raise RuntimeError("Trascina sopra al testo da segnare.")
             self._checkpoint(index)
@@ -798,6 +833,7 @@ class EditingMixin:
     def redact(self, areas, metadata=False):
         """Black out areas for good: the text under them is removed (not just covered),
         the pixels of scans are blacked out. areas: [{page, bbox}]."""
+        from .document import _redact
         with self.lock:
             by_page = {}
             for a in areas:
@@ -813,7 +849,7 @@ class EditingMixin:
                 for r in rects:
                     page.add_redact_annot(self._text_rect(page, fitz.Rect(r.x0 - 1, r.y0 - 1, r.x1 + 1, r.y1 + 1)),
                                           fill=(0, 0, 0))
-                page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS,
+                _redact(page, images=fitz.PDF_REDACT_IMAGE_PIXELS,
                                       graphics=fitz.PDF_REDACT_LINE_ART_NONE,
                                       text=fitz.PDF_REDACT_TEXT_REMOVE)
                 # what was read on the page under the black boxes is gone too
@@ -886,7 +922,7 @@ class EditingMixin:
                     tw = fitz.TextWriter(page.rect, color=wcol)
                     _append_words(tw, (c.x - w / 2, c.y + wsize * 0.35), wm, font, wsize)
                     angle = float(spec.get("wm_angle", 45))
-                    rot = fitz.Matrix(1, 0, 0, 1, -c.x, -c.y) * fitz.Matrix(-angle) * fitz.Matrix(1, 0, 0, 1, c.x, c.y)
+                    rot = fitz.Matrix(1, 0, 0, 1, -c.x, -c.y) * fitz.Matrix(angle) * fitz.Matrix(1, 0, 0, 1, c.x, c.y)       # upwards, left to right
                     _write_upright(page, tw, opacity=float(spec.get("wm_opacity") or 0.18), pre=rot)
                 self._touch(i)
             return {**self.info(), "stamped": len(pages)}

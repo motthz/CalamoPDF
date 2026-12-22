@@ -104,6 +104,19 @@ def _append_words(tw, pos, text, font, size):
     return x
 
 
+def _redact(page, **kw):
+    """page.apply_redactions(): on a page both turned and with its edges cut PyMuPDF paints the
+    boxes in the wrong place, so the page is put straight meanwhile."""
+    rot = page.rotation
+    if rot:
+        page.set_rotation(0)
+    try:
+        page.apply_redactions(**kw)
+    finally:
+        if rot:
+            page.set_rotation(rot)
+
+
 def _write_upright(page, tw, opacity=-1, pre=None):
     """Write a TextWriter filled in displayed coordinates so the text lands exactly there,
     reading horizontally, whatever the page rotation and cropbox.
@@ -886,7 +899,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             for r in redact:
                 page.add_redact_annot(_to_text(page, self._shrink(r)))
             if redact:
-                page.apply_redactions(**REDACT_KW)
+                _redact(page, **REDACT_KW)
             tws = []
             for x, y, runs in writers:
                 self._write_runs(page, tws, x, y, runs, style)
@@ -922,7 +935,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             self._checkpoint(index)
             for l in lines:
                 page.add_redact_annot(_to_text(page, self._shrink(l["bbox"])))
-            page.apply_redactions(**REDACT_KW)
+            _redact(page, **REDACT_KW)
             self._touch(index)
             return self.blocks(index)
 
@@ -949,7 +962,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             r = fitz.Rect(rect)
             self._checkpoint(index)
             page.add_redact_annot(_to_text(page, r), fill=False)
-            page.apply_redactions(**REDACT_KW)
+            _redact(page, **REDACT_KW)
             self._cover(page, r)
             self._touch(index)
             return self.blocks(index)

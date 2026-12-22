@@ -466,6 +466,13 @@ def t_exports():
     ok("Word: ogni pagina con la sua misura", [round(x.page_width.pt) for x in w.sections] == [300, 842, 595], [x.page_width.pt for x in w.sections])
 
 
+def t_frames():
+    """Every operation on pages turned, cut, with their origin elsewhere."""
+    import page_frames
+    bad = page_frames.run()
+    ok(f"{len(page_frames.OPS)} operazioni uguali su pagine ruotate e ritagliate", not bad, bad[:6])
+
+
 def t_second_audit():
     """Defects found using the app as a user does (1.7.4)."""
     d = fitz.open()
@@ -569,7 +576,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

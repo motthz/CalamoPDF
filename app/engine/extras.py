@@ -11,6 +11,7 @@ import numpy as np
 import pymupdf as fitz
 
 from . import fonts as F
+from .pages import table_page
 
 
 def _shown(page, r):
@@ -157,25 +158,19 @@ class ExtrasMixin:
     def _find_tables(self, index):
         page = self.doc[index]
         try:
-            # on the page alone, without its comments: a rectangle or an arrow drawn over a
-            # table would be taken for some of its lines
-            if page.first_annot is not None:
-                one = fitz.open()
-                one.insert_pdf(self.doc, from_page=index, to_page=index, annots=False, links=False)
-                found = one[0].find_tables()
-            else:
-                found = page.find_tables()
+            alone, _keep = table_page(page)
+            found = alone.find_tables()
         except Exception:
             return []
         out = []
         for t in found.tables:
             rows = []
             for row in t.rows:
-                cells = [(_shown(page, c) if c else None) for c in row.cells]
+                cells = [(fitz.Rect(c) if c else None) for c in row.cells]
                 rows.append(cells)
             if len(rows) < 1 or max(len(r) for r in rows) < 2:
                 continue
-            out.append({"bbox": _shown(page, t.bbox), "rows": rows})
+            out.append({"bbox": fitz.Rect(t.bbox), "rows": rows})
         return out
 
     def _table_public(self, t, k):
@@ -310,7 +305,7 @@ class ExtrasMixin:
 
     def edit_table(self, index, tid, changes):
         """changes: [{r, c, text}] - new text of some cells, written with the cell's style."""
-        from .document import REDACT_KW
+        from .document import REDACT_KW, _redact
         with self.lock:
             page = self.doc[index]
             t = self._table(index, tid)
@@ -328,7 +323,7 @@ class ExtrasMixin:
                 return self.table_cells(index, tid)
             self._checkpoint(index)
             if sum(self._clear_cell(page, spans, cell) for cell, _, _ in todo):
-                page.apply_redactions(**REDACT_KW)
+                _redact(page, **REDACT_KW)
             for cell, text, st in todo:
                 self._write_cell(page, cell, text, st)
             self._touch(index)
@@ -385,7 +380,7 @@ class ExtrasMixin:
         """Add a row under row r ('add') or delete row r ('delete'). The rows below keep
         their text (moved one row down or up); the table grows or shrinks at the bottom and
         the text under the table follows."""
-        from .document import REDACT_KW, _to_text, _unrot
+        from .document import REDACT_KW, _redact, _to_text, _unrot, _view_matrix
         with self.lock:
             page = self.doc[index]
             t = self._table(index, tid)
@@ -418,18 +413,18 @@ class ExtrasMixin:
                     pass
                 y0, y1 = box.y1, box.y1 + h
                 xs = sorted({round(c.x0, 2) for c in rows[-1]} | {round(rows[-1][-1].x1, 2)})
-                shape = page.new_shape()
+                shape, back = page.new_shape(), ~_view_matrix(page)
                 for x in xs:
-                    a, b = fitz.Point(x, y0) * page.derotation_matrix, fitz.Point(x, y1) * page.derotation_matrix
+                    a, b = fitz.Point(x, y0) * back, fitz.Point(x, y1) * back
                     shape.draw_line(a, b)
-                shape.draw_line(fitz.Point(box.x0, y1) * page.derotation_matrix, fitz.Point(box.x1, y1) * page.derotation_matrix)
+                shape.draw_line(fitz.Point(box.x0, y1) * back, fitz.Point(box.x1, y1) * back)
                 shape.finish(color=color, width=lw)
                 shape.commit(overlay=True)
                 new_rows = [list(x) for x in rows] + [[fitz.Rect(c.x0, c.y0 + h, c.x1, c.y1 + h) for c in rows[-1]]]
                 moved = list(range(r + 1, len(rows)))           # these rows go one down
                 cleared = sum(self._clear_cell(page, spans, c) for j in moved for c in rows[j])
                 if cleared:
-                    page.apply_redactions(**REDACT_KW)
+                    _redact(page, **REDACT_KW)
                 for j in moved:
                     for c, cell in enumerate(new_rows[j + 1]):
                         self._write_cell(page, cell, texts[j][c], styles[j][c])
@@ -437,7 +432,7 @@ class ExtrasMixin:
                 moved = list(range(r + 1, len(rows)))           # these rows go one up
                 cleared = sum(self._clear_cell(page, spans, c) for j in [r] + moved for c in rows[j])
                 if cleared:
-                    page.apply_redactions(**REDACT_KW)
+                    _redact(page, **REDACT_KW)
                 for j in moved:
                     for c, cell in enumerate(rows[j - 1]):
                         self._write_cell(page, cell, texts[j][c], styles[j][c])
@@ -447,7 +442,7 @@ class ExtrasMixin:
                 band = fitz.Rect(box.x0 - lw * 2 - 1, last.y0 + lw * 0.75 + 0.2, box.x1 + lw * 2 + 1, last.y1 + lw * 2 + 0.5)
                 paper = self._paper_colour(page, last)
                 page.add_redact_annot(_to_text(page, band), fill=False)
-                page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE,
+                _redact(page, images=fitz.PDF_REDACT_IMAGE_NONE,
                                       graphics=fitz.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
                                       text=fitz.PDF_REDACT_TEXT_REMOVE)
                 # a picture of the paper, not a filled rectangle: a rectangle would draw the

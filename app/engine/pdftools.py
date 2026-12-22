@@ -17,6 +17,7 @@ import pymupdf as fitz
 
 from . import fonts as F
 from .editing import parse_pages
+from .pages import set_box as _set_box, shown_box as _shown_box, straighten
 from .storage import gc
 
 FIELD_TYPES = {"text": fitz.PDF_WIDGET_TYPE_TEXT, "checkbox": fitz.PDF_WIDGET_TYPE_CHECKBOX,
@@ -51,13 +52,15 @@ def _fit(src, box):
 
 
 def _baked(doc):
-    """A copy of the document with annotations and form fields drawn into the pages: what
-    show_pdf_page needs to place a page with everything that is on it."""
+    """A copy of the document with annotations and form fields drawn into the pages, and turned
+    pages really turned: what show_pdf_page needs to place a page as it is seen."""
     copy = fitz.open(stream=doc.tobytes(encryption=fitz.PDF_ENCRYPT_NONE), filetype="pdf")
     try:
         copy.bake()
     except Exception:
         pass
+    for i in range(len(copy)):
+        straighten(copy[i])
     return copy
 
 
@@ -464,20 +467,19 @@ class PdfToolsMixin:
                 page = self.doc[i]
                 cb = page.cropbox
                 u = (r * page.derotation_matrix).normalize()
-                u = fitz.Rect(u.x0 + cb.x0, u.y0 + cb.y0, u.x1 + cb.x0, u.y1 + cb.y0) & page.mediabox
-                page.set_cropbox(u)
+                _set_box(page, "CropBox", _shown_box(page, fitz.Rect(u.x0 + cb.x0, u.y0 + cb.y0, u.x1 + cb.x0, u.y1 + cb.y0)))
             self._forget_pages([i for i, _ in plans])
             self._touch(*[i for i, _ in plans])
             return {**self.info(), "cropped": len(plans)}
 
     def reset_crop(self, spec=""):
         with self.lock:
-            pages = [i for i in parse_pages(spec, len(self.doc)) if self.doc[i].cropbox != self.doc[i].mediabox]
+            pages = [i for i in parse_pages(spec, len(self.doc)) if tuple(_shown_box(self.doc[i])) != tuple(self.doc[i].mediabox)]
             if not pages:
                 return {**self.info(), "cropped": 0}
             self._checkpoint(pages[0] if len(pages) == 1 else None)
             for i in pages:
-                self.doc[i].set_cropbox(self.doc[i].mediabox)
+                _set_box(self.doc[i], "CropBox", self.doc[i].mediabox)
             self._forget_pages(pages)
             self._touch(*pages)
             return {**self.info(), "cropped": len(pages)}
@@ -850,7 +852,7 @@ class PdfToolsMixin:
     def _embed_missing_fonts(self, doc, progress=None):
         """Rewrite the text set in fonts that are not in the file with installed fonts that
         get embedded, at the same place, size and width. Returns the pages changed."""
-        from .document import REDACT_KW
+        from .document import REDACT_KW, _redact
         changed = []
         resolver = F.FontResolver(doc)
         from .document import text_width as length
@@ -861,7 +863,8 @@ class PdfToolsMixin:
                 if part and not part.startswith(" "):
                     tw.append((x, y), part, font=font, fontsize=size)
                 x += length(font, part, size)
-        for i, page in enumerate(doc):
+        for i in range(len(doc)):
+            page = doc[i]
             if progress:
                 progress(i, len(doc))
             bad = {F.clean_name(f[3]) for f in page.get_fonts() if f[1] == "n/a" and f[2] != "Type3"}
@@ -870,6 +873,11 @@ class PdfToolsMixin:
             rot = page.rotation
             if rot:
                 page.set_rotation(0)
+            cut = _shown_box(page)                 # the text beyond the edges cut away needs its fonts too
+            if tuple(cut) != tuple(page.mediabox):
+                page = _set_box(page, "CropBox", page.mediabox)
+            else:
+                cut = None
             d = page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE | fitz.TEXT_MEDIABOX_CLIP)
             todo = []
             for b in d["blocks"]:
@@ -879,6 +887,8 @@ class PdfToolsMixin:
                     if any(F.clean_name(s["font"]) in bad for s in l["spans"]):
                         todo.append(l)
             if not todo:
+                if cut:
+                    page = _set_box(page, "CropBox", cut)
                 if rot:
                     page.set_rotation(rot)
                 continue
@@ -890,7 +900,7 @@ class PdfToolsMixin:
                 else:
                     r = fitz.Rect(r.x0 + r.width * 0.18, r.y0, r.x1 - r.width * 0.18, r.y1)
                 page.add_redact_annot(r)
-            page.apply_redactions(**REDACT_KW)
+            _redact(page, **REDACT_KW)
             for l in todo:
                 dx, dy = l["dir"]
                 angle = -math.degrees(math.atan2(dy, dx))
@@ -923,6 +933,8 @@ class PdfToolsMixin:
                     else:
                         tw.write_text(page, morph=(o, m))
             page.clean_contents()                  # the fonts no longer used leave the resources
+            if cut:
+                page = _set_box(page, "CropBox", cut)
             if rot:
                 page.set_rotation(rot)
             changed.append(i)
@@ -1055,7 +1067,7 @@ class PdfToolsMixin:
         """A page as a picture without its text, and its lines of text where they are:
         (png or None, [{x, y, w, h, angle, spans}]) in points of the displayed page. The box
         is the line's as if written straight: with an angle it turns around its centre."""
-        from .document import REDACT_KW
+        from .document import REDACT_KW, _redact
         page = self.doc[i]
         one = fitz.open()
         one.insert_pdf(self.doc, from_page=i, to_page=i, annots=True)
@@ -1068,7 +1080,7 @@ class PdfToolsMixin:
             if not l["hidden"]:                    # (the invisible text of a scan: nothing to take away)
                 p1.add_redact_annot(fitz.Rect(l["bbox"]))
         if lines:
-            p1.apply_redactions(**REDACT_KW)
+            _redact(p1, **REDACT_KW)
         pix = p1.get_pixmap(dpi=150, alpha=False, annots=True)
         arr = np.frombuffer(pix.samples, dtype=np.uint8)
         out = []
@@ -1261,12 +1273,15 @@ class PdfToolsMixin:
                 if r.width < 40 or r.height < 18:
                     raise RuntimeError("Il riquadro della firma è troppo piccolo.")
                 # displayed -> PDF user space (origin bottom left)
-                u = (r * page.derotation_matrix) * ~page.transformation_matrix
+                from .document import _mupdf_ctm
+                u = r * ~_mupdf_ctm(page)
                 u.normalize()
                 box = (u.x0, u.y0, u.x1, u.y1)
+            turn = self.doc[int(index)].rotation
             data = self._signed_bytes()
         return signing.sign(data, out_path, cert_path, password, page=int(index), box=box, field=field,
-                            reason=reason, location=location, tsa_url=tsa_url)
+                            reason=reason, location=location, tsa_url=tsa_url,
+                            page_turn=turn)
 
     def verify_signatures(self):
         from . import signing

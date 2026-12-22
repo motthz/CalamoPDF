@@ -42,6 +42,8 @@ def create_certificate(name, email="", org="", password="", years=3):
     name = (name or "").strip()
     if not name:
         raise RuntimeError("Scrivi il tuo nome e cognome.")
+    if len(name) > 64 or len((org or "").strip()) > 64:
+        raise RuntimeError("Il nome e l'organizzazione possono avere al massimo 64 caratteri.")
     if len(password or "") < 4:
         raise RuntimeError("Scegli una password di almeno 4 caratteri per proteggere il certificato.")
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -113,32 +115,86 @@ def certificate_info(path, password):
             "validTo": after.strftime("%d/%m/%Y"), "expired": after < datetime.datetime.now(datetime.timezone.utc)}
 
 
+def _text_page(lines, width, height):
+    """A small PDF with these lines, in letters of any alphabet: the picture of a signature."""
+    import html
+    import tempfile
+    import pymupdf as fitz
+    d = fitz.open()
+    p = d.new_page(width=width, height=height)
+    p.insert_htmlbox(p.rect + (6, 4, -6, -4), "<div style='font-family:sans-serif;font-size:9pt;line-height:1.25'>"
+                     + "<br>".join(html.escape(x) for x in lines) + "</div>", scale_low=0)
+    path = os.path.join(tempfile.mkdtemp(prefix="calamo-firma-"), "firma.pdf")
+    d.save(path)
+    return path
+
+
+def _field_turn(data, name):
+    """How the page of an empty signature field is turned."""
+    import pymupdf as fitz
+    with fitz.open(stream=data, filetype="pdf") as d:
+        for p in d:
+            if any(x.field_name == name for x in p.widgets() or []):
+                return p.rotation
+    return 0
+
+
 def sign(data, out_path, cert_path, password, page=0, box=None, field=None, reason="", location="",
-         tsa_url="", show_date=True):
+         tsa_url="", show_date=True, page_turn=0):
     """Sign the PDF bytes `data` into out_path. box: (x0, y0, x1, y1) in PDF coordinates of
     a new visible signature on `page`; field: the name of an empty signature field to use."""
     from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
     from pyhanko.sign import fields, signers
-    from pyhanko.stamp import TextStampStyle
+    from pyhanko.pdf_utils import generic
+    from pyhanko.pdf_utils.layout import BoxConstraints
+    from pyhanko.stamp import StaticStampStyle, TextStampStyle
 
     _, cert, _ = _load(cert_path, password)               # a clear error for a wrong password
     signer = signers.SimpleSigner.load_pkcs12(pfx_file=cert_path, passphrase=_pw(password))
     if signer is None:
         raise RuntimeError("Non riesco a usare questo certificato.")
     w = IncrementalPdfFileWriter(io.BytesIO(data), strict=False)
+    turn = None
     if not field:
         existing = {f[0] for f in fields.enumerate_sig_fields(w.prev, filled_status=None)}
         k = 1
         while f"Firma{k}" in existing:
             k += 1
         field = f"Firma{k}"
+        turn = page_turn
         fields.append_signature_field(w, fields.SigFieldSpec(sig_field_name=field, on_page=int(page),
                                                              box=tuple(int(round(v)) for v in box)))
     meta = signers.PdfSignatureMetadata(field_name=field, reason=reason or None, location=location or None,
                                         subfilter=fields.SigSeedSubFilter.PADES, md_algorithm="sha256",
                                         name=_cn(cert.subject))
     text = "Firmato digitalmente da\n%(signer)s" + ("\nData: %(ts)s" if show_date else "")
-    style = TextStampStyle(stamp_text=text, timestamp_format="%d/%m/%Y %H:%M", border_width=1)
+    if turn is None:
+        turn = _field_turn(data, field)
+
+    class Upright(TextStampStyle):
+        """The writing reads straight on a page turned as well."""
+        def create_stamp(self, writer, box, text_params):
+            if turn in (90, 270):
+                box = BoxConstraints(width=box.height, height=box.width)
+            try:
+                _cn(cert.subject).encode("cp1252")
+                stamp = super().create_stamp(writer, box, text_params)
+            except UnicodeEncodeError:
+                # a Polish, Romanian or Russian name: the stamp's own font does not have its letters
+                now = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
+                lines = ["Firmato digitalmente da", _cn(cert.subject)] + ([f"Data: {now}"] if show_date else [])
+                stamp = StaticStampStyle.from_pdf_file(_text_page(lines, box.width, box.height), border_width=1).create_stamp(writer, box, text_params)
+            if turn:
+                plain = stamp.as_form_xobject
+
+                def turned():
+                    x = plain()
+                    m = {90: (0, 1, -1, 0), 180: (-1, 0, 0, -1), 270: (0, -1, 1, 0)}[turn] + (0, 0)
+                    x["/Matrix"] = generic.ArrayObject(generic.NumberObject(v) for v in m)
+                    return x
+                stamp.as_form_xobject = turned
+            return stamp
+    style = Upright(stamp_text=text, timestamp_format="%d/%m/%Y %H:%M", border_width=1)
     timestamper = None
     if tsa_url:
         from pyhanko.sign.timestamps import HTTPTimeStamper

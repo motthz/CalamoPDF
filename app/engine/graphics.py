@@ -103,13 +103,31 @@ class _mapping:
         return fitz.Rect(self.point(r.tl), self.point(r.br)).normalize()
 
     def unrot_point(self, page, p):
-        """A point in the page's own coordinates, moved (in its own coordinates)."""
-        return self.point(fitz.Point(p) * page.rotation_matrix) * page.derotation_matrix
+        """A point of a drawing found on the page, moved: where to draw it."""
+        from .document import _view_matrix
+        return self.point(fitz.Point(p) * page.rotation_matrix) * ~_view_matrix(page)
 
 
 def _map_rect(page, f, r):
     """A rect in the page's own coordinates, moved by f (displayed coordinates)."""
     return f.rect(fitz.Rect(r) * page.rotation_matrix) * page.derotation_matrix
+
+
+def _image_turn(im):
+    """How a picture of the page is turned (0, 90, 180, 270, as insert_image wants it), None if
+    it is on a slant or mirrored. A page scanned on its side has them turned."""
+    t = im.get("transform") or (1, 0, 0, 1, 0, 0)
+    if abs(t[1]) < 1e-3 and abs(t[2]) < 1e-3 and t[0] * t[3] > 0:
+        return 0 if t[0] > 0 else 180
+    if abs(t[0]) < 1e-3 and abs(t[3]) < 1e-3 and t[1] * t[2] < 0:
+        return 90 if t[1] < 0 else 270
+    return None
+
+
+def _map_drawn(page, f, r):
+    """The same for something that is drawn again there (see document._view_matrix)."""
+    from .document import _unrot
+    return _unrot(page, f.rect(fitz.Rect(r) * page.rotation_matrix))
 
 
 def _dilate(mask, r):
@@ -437,7 +455,7 @@ class GraphicsMixin:
     def resize_block(self, index, bbox, rect, checkpoint=True):
         """A block of digital text made bigger or smaller: every piece is written again with
         its font and colour, its size and position scaled (the proportions are kept)."""
-        from .document import REDACT_KW, _append_words, _to_text, _write_upright
+        from .document import REDACT_KW, _redact, _append_words, _to_text, _write_upright
         from .editing import _shown_rect
         with self.lock:
             page = self.doc[index]
@@ -454,7 +472,7 @@ class GraphicsMixin:
             pieces = [sp for l in lines for sp in l["spans"] if sp["text"].strip()]
             for l in lines:
                 page.add_redact_annot(_to_text(page, self._shrink(l["bbox"])))
-            page.apply_redactions(**REDACT_KW)
+            _redact(page, **REDACT_KW)
             tws = []
             for sp in pieces:
                 font = self._font_for(page, sp, sp["text"], {})
@@ -506,7 +524,7 @@ class GraphicsMixin:
 
     def _move_vector(self, page, index, box, f):
         """The drawings of a group, and the text, pictures and fields inside it."""
-        from .document import REDACT_KW, _append_words, _to_text, _write_upright
+        from .document import REDACT_KW, _redact, _append_words, _to_text, _write_upright
         own = box * page.derotation_matrix
         best, score = None, 0.0
         for rect, paths in self._vector_groups(page):
@@ -539,18 +557,18 @@ class GraphicsMixin:
         for r, im in images:
             if self._image_uses(im["xref"]) > 1:
                 continue
-            pngs.append((r, im["xref"], self._image_png(im["xref"])))
+            pngs.append((r, im["xref"], self._image_png(im["xref"]), _image_turn(im) or 0))
         # away from where they were
         for l in lines:
             page.add_redact_annot(_to_text(page, self._shrink(l["bbox"])))
         if lines:
-            page.apply_redactions(**REDACT_KW)
+            _redact(page, **REDACT_KW)
         page.add_redact_annot(red, fill=False)
         kw = dict(REDACT_KW, graphics=fitz.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED)
         if "text" in kw:
             kw["text"] = fitz.PDF_REDACT_TEXT_NONE
-        page.apply_redactions(**kw)
-        for _, xref, _ in pngs:
+        _redact(page, **kw)
+        for _, xref, _, _ in pngs:
             page.delete_image(xref)
         # and drawn again where they go, in their order
         shape = page.new_shape()
@@ -575,8 +593,8 @@ class GraphicsMixin:
                          fill_opacity=p.get("fill_opacity") if p.get("fill_opacity") is not None else 1,
                          stroke_opacity=p.get("stroke_opacity") if p.get("stroke_opacity") is not None else 1)
         shape.commit()
-        for r, xref, png in pngs:
-            nx = page.insert_image(_map_rect(page, f, fitz.Rect(r)), stream=_fresh(png), keep_proportion=False)
+        for r, xref, png, turn in pngs:
+            nx = page.insert_image(_map_drawn(page, f, fitz.Rect(r)), stream=_fresh(png), keep_proportion=False, rotate=turn)
             tag_image(self.doc, nx, image_role(self.doc, xref) or "Graphic")
         for w in fields:
             w.rect = _map_rect(page, f, fitz.Rect(w.rect))
@@ -602,13 +620,13 @@ class GraphicsMixin:
         if self._image_uses(xref) > 1:
             raise RuntimeError("Questa immagine è usata in più punti del documento: non la sposto per non cambiarli tutti.")
         r, im = found
-        t = im.get("transform") or (1, 0, 0, 1, 0, 0)
-        if abs(t[1]) > 1e-3 or abs(t[2]) > 1e-3 or t[0] < 0 or t[3] < 0:
-            raise RuntimeError("Questa immagine è ruotata: spostala con lo strumento Oggetti.")
+        turn = _image_turn(im)
+        if turn is None:
+            raise RuntimeError("Questa immagine è inclinata o specchiata: non riesco a spostarla.")
         png = self._image_png(xref)
         role = image_role(self.doc, xref)
         page.delete_image(xref)
-        nx = page.insert_image(_map_rect(page, f, fitz.Rect(r)), stream=_fresh(png), keep_proportion=False)
+        nx = page.insert_image(_map_drawn(page, f, fitz.Rect(r)), stream=_fresh(png), keep_proportion=False, rotate=turn)
         tag_image(self.doc, nx, role or "Graphic")
 
     def _move_scan(self, page, box, f, zoom=3.0):

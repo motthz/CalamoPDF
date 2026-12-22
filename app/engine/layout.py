@@ -197,7 +197,7 @@ def page_items(session, index, with_background=False):
         items = []
         # digital tables (ruled with lines) and their text
         dtables = _tables(page)
-        trects = [_shown(page, fitz.Rect(t.bbox)) for t in dtables]
+        trects = [fitz.Rect(t.bbox) for t in dtables]
         for t, tr in zip(dtables, trects):
             try:
                 rows = [[(c or "").replace("\n", " ").strip() for c in r] for r in t.extract()]
