@@ -719,7 +719,9 @@ function bindOverlay(P) {
     if (S.tool === "edit") {
       const blk = e.target.closest(".blk"), ink = e.target.closest(".ink");
       if (ink) return openInk(P, (P.data.ink || []).find(l => l.id === +ink.dataset.id), ink);
-      if (blk) return startEdit(P, P.data.blocks.find(b => b.id === +blk.dataset.id), e);
+      const b = blk && P.data.blocks.find(b => b.id === +blk.dataset.id);
+      if (b && b.fixed) return toast(b.fixed);
+      if (b) return startEdit(P, b, e);
       if ((P.data.turned || []).some(r => pt.x >= r[0] && pt.x <= r[2] && pt.y >= r[1] && pt.y <= r[3]))
         toast("Questo testo è scritto di traverso: per modificarlo ruota la pagina finché è diritto.");
     } else if (S.tool === "text") {

@@ -256,6 +256,24 @@ def unicode_font(doc, xref, buf, font):
     return head + rows + body
 
 
+# Arabic, Hebrew, the scripts of India: written from the right, or with letters that change shape
+# with their neighbours; and the sign for a letter the PDF does not say which is
+HARD = re.compile("[\u0590-\u08ff\u0900-\u0dff\ufb1d-\ufdff\ufe70-\ufeff\ufffd]")
+
+
+EAST = re.compile("[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\U00020000-\U0002ffff]")           # Chinese, Japanese, Korean
+
+
+def why_not(text):
+    """Why Calamo cannot write this text, "" if it can."""
+    m = HARD.search(text)
+    if not m:
+        return ""
+    if "\ufffd" in text:
+        return "Questo PDF non dice quali lettere sono: il testo si può spostare o eliminare, non modificare."
+    return "Calamo non sa scrivere in questo alfabeto: il testo si può spostare o eliminare, non modificare."
+
+
 class FontResolver:
     """Per-document font resolver with embedded-font reuse."""
 

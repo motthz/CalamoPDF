@@ -476,11 +476,15 @@ class GraphicsMixin:
                 self._checkpoint(index)
             pieces = self._spans_of(page, lines)
             marks = MK.find(page, lines, self.TEXT_FLAGS)
+            place = lambda x, y: (new.x0 + (x - old.x0) * k, new.y0 + (y - old.y0) * k)
+            lay = self._lay_as_drawn(page, lines, place) if self._drawn_only(page, lines) else None
             for l in lines:
                 page.add_redact_annot(_to_text(page, self._shrink(l["bbox"])))
             _redact(page, **REDACT_KW)
             tws = []
-            place = lambda x, y: (new.x0 + (x - old.x0) * k, new.y0 + (y - old.y0) * k)
+            if lay:
+                lay()
+                pieces = []
             for sp in pieces:
                 self._write_again(page, tws, sp, place(*sp["origin"]), k)
             for tw in tws:

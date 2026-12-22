@@ -16,6 +16,7 @@ import numpy as np
 import pymupdf as fitz
 from PIL import Image, ImageOps
 
+from . import fonts as F
 from . import marks as MK
 from . import pages as PG
 from .convert import on_white
@@ -369,6 +370,44 @@ class EditingMixin:
             return {"objects": self.objects(index)}
 
     # ================================================================== dragging page content
+    def _drawn_only(self, page, lines):
+        """Is this text to be moved as it is drawn, not written again? What Calamo cannot write
+        the same: some alphabets, fonts made of drawings or that cannot be used to write, letters
+        slanted by the page."""
+        if any(F.HARD.search(l["text"]) or F.EAST.search(l["text"]) for l in lines):
+            return True
+        outside = {F.clean_name(f[3]) for f in page.get_fonts(full=True) if f[1] in ("n/a", "")}         # not in the file
+        for sp in (s for l in lines for s in l["spans"] if s["text"].strip()):
+            own = self.resolver.embedded(page, sp["font"], sp["flags"], sp["text"])
+            if sp["font"].startswith("Type3") or not (F.can_write(own, sp["text"]) if own else F.clean_name(sp["font"]) in outside):
+                return True
+        return bool(re.search(rb"(?<![\d.-])[\d.]*[1-9][\d.]* 0 -?[\d.]*[1-9][\d.]* -?[\d.]+ -?[\d.]+ -?[\d.]+ (?:Tm|cm)\b", page.read_contents()))
+
+    def _lay_as_drawn(self, page, lines, place):
+        """The text of these lines moved without writing it again: a copy of the page with
+        nothing else on it, laid where place(point) says. The original is still to be removed."""
+        from .document import REDACT_KW, _redact, _shown, _to_text, _unrot
+        one = fitz.open()
+        PG.insert(one, self.doc, from_page=page.number, to_page=page.number, annots=False, links=False, widgets=False)
+        p = one[0]
+        mine = [q for l in lines for q in l["parts"]]
+        p.add_redact_annot(_to_text(p, p.rect), fill=False)
+        _redact(p, images=fitz.PDF_REDACT_IMAGE_REMOVE, graphics=fitz.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED, text=fitz.PDF_REDACT_TEXT_NONE)
+        same = lambda a, b: all(abs(u - v) < 0.5 for u, v in zip(a, b))
+        for b in p.get_text("dict", flags=self.TEXT_FLAGS)["blocks"]:
+            for l in b.get("lines", []):
+                if not any(same(_shown(p, l["bbox"]), q) for q in mine):
+                    p.add_redact_annot(self._shrink(fitz.Rect(l["bbox"])), fill=False)
+        _redact(p, **REDACT_KW)
+        box = fitz.Rect(mine[0])
+        for q in mine:
+            box |= q
+        by = max(s["size"] for l in lines for s in l["spans"]) * 0.4
+        box = fitz.Rect(box.x0 - by, box.y0 - by, box.x1 + by, box.y1 + by) & page.rect
+        p = PG.straighten(p)
+        to = fitz.Rect(*place(box.x0, box.y0), *place(box.x1, box.y1))
+        return lambda: page.show_pdf_page(_unrot(page, to), one, 0, clip=box, rotate=page.rotation)
+
     def move_block(self, index, bbox, dx, dy, checkpoint=True):
         """Drag a block of digital text: every piece is written again, with its own font,
         size and colour, dx/dy further on (displayed coordinates); the original is removed."""
@@ -388,10 +427,14 @@ class EditingMixin:
                 self._checkpoint(index)
             pieces = self._spans_of(page, lines)
             marks = MK.find(page, lines, self.TEXT_FLAGS)
+            lay = self._lay_as_drawn(page, lines, lambda x, y: (x + dx, y + dy)) if self._drawn_only(page, lines) else None
             for l in lines:
                 page.add_redact_annot(_to_text(page, self._shrink(l["bbox"])))
             _redact(page, **REDACT_KW)
             tws = []
+            if lay:
+                lay()
+                pieces = []
             for sp in pieces:
                 self._write_again(page, tws, sp, (sp["origin"][0] + dx, sp["origin"][1] + dy))
             for tw in tws:

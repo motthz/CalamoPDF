@@ -93,14 +93,15 @@ def text_width(font, text, size):
     return w * size
 
 
-def _append_words(tw, pos, text, font, size):
+def _append_words(tw, pos, text, font, size, spaces=False):
     """TextWriter.append without the space characters: each word is placed where it goes
     and the gaps are left empty. Windows fonts draw the space and the no-break space with
     the same glyph, and MuPDF records it as a no-break space: copied or searched, "dopo il"
-    would not be "dopo il". Readers put real spaces back from the gaps."""
+    would not be "dopo il". Readers put real spaces back from the gaps, but not next to
+    Chinese and Japanese characters: spaces=True writes them."""
     x, y = pos
     for part in re.split(r"( +)", text):
-        if part and not part.startswith(" "):
+        if part and (spaces or not part.startswith(" ")):
             tw.append((x, y), part, font=font, fontsize=size)
         x += text_width(font, part, size)
     return x
@@ -851,7 +852,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     "size": round(main["size"], 2), "color": _hex(main["color"]),
                     "bold": bold, "italic": italic, "lineHeight": lh,
                     "align": self._align(lines[0]["bbox"], brect) if len(lines) == 1 else "left",
-                    "firstBaseline": o0[1],
+                    "firstBaseline": o0[1], "fixed": F.why_not(text),
                 })
             styles = self.hands[index].listing(self.ink.get(index, [])) if index in self.hands else []
             return {"blocks": out, "turned": turned, "ink": self._ink_public(index), "styles": styles,
@@ -912,6 +913,15 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
 
     def _write_runs(self, page, writers, x, y, runs, override, wider=0.0):
         """wider: added to every space (a justified line)."""
+        spaces = any(F.EAST.search(t) for t, _ in runs)
+        if spaces:                                  # a space on its own is not written: with what is before it
+            glued = []
+            for t, s in runs:
+                if glued and t and not t.strip():
+                    glued[-1] = (glued[-1][0] + t, glued[-1][1])
+                else:
+                    glued.append((t, s))
+            runs = glued
         for text, s, font in self._pieces(page, runs, override):
             size = override.get("size") or s["size"]
             color = _rgb(override["color"]) if override.get("color") else \
@@ -922,7 +932,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 if t == " ":
                     x += wider
                 else:
-                    _append_words(tw, (x, y), t, font, size)
+                    _append_words(tw, (x, y), t, font, size, spaces)
                 x += font.text_length(t, fontsize=size) + track
             writers.append(tw)
         return x
@@ -1011,6 +1021,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             old, old_styles, starts = self._paragraph(lines, brect)
             if new_text == old and not style:
                 return self.blocks(index)
+            if F.why_not(new_text):
+                raise RuntimeError(F.why_not(new_text))
             if checkpoint:
                 self._checkpoint(index)
 
@@ -1180,6 +1192,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             return self.blocks(index)
 
     def add_text(self, index, x, y, text, style):
+        if F.why_not(text):
+            raise RuntimeError("Calamo non sa scrivere in questo alfabeto.")
         with self.lock:
             page = self.doc[index]
             self._checkpoint(index)

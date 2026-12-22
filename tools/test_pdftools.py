@@ -16,6 +16,7 @@ shutil.rmtree(WORK, ignore_errors=True)
 os.makedirs(WORK)
 os.environ["CALAMO_DATA"] = os.path.join(WORK, "data")
 sys.path.insert(0, os.path.join(ROOT, "app"))
+import numpy as np  # noqa: E402
 import pymupdf as fitz  # noqa: E402
 from engine.document import Session  # noqa: E402
 from engine import batch, files, signing  # noqa: E402
@@ -926,6 +927,40 @@ def t_loose():
     ok("commento scritto nella pagina: unisci", there(fitz.open(P("albero2.pdf"))) == (True, 1, ["Square"]), there(fitz.open(P("albero2.pdf"))))
 
 
+def t_as_drawn():
+    """Text that cannot be written again the same is moved as it is drawn, and not changed."""
+    d = fitz.open()
+    d.new_page().insert_htmlbox((60, 60, 500, 300), "<p dir=rtl>שלום עולם זה טקסט</p><p>中文文本 日本語 mixed</p><p>Riga normale — “virgolette” fine</p>")
+    d.save(P("scritture.pdf"))
+    for x in range(1, d.xref_length()):
+        if d.xref_get_key(x, "ToUnicode")[0] != "null":
+            d.xref_set_key(x, "ToUnicode", "null")
+    d.save(P("senza-lettere.pdf"))
+    ink = lambda s, box: np.frombuffer(s.doc[0].get_pixmap(dpi=144, clip=box, alpha=False).samples, np.uint8).astype(int)
+    for name in ("scritture", "senza-lettere"):
+        s = Session()
+        s.open(P(name + ".pdf"))
+        for k in range(3):
+            b = s.blocks(0)["blocks"][k]
+            r = fitz.Rect([round(v) for v in b["bbox"]]) + (-4, 0, 4, 0)
+            was = ink(s, r)
+            s.move_block(0, b["bbox"], -40 if k == 0 else 40, 300)
+            now = ink(s, r + ((-40, 300, -40, 300) if k == 0 else (40, 300, 40, 300)))
+            ok(f"{name}: spostato uguale {k + 1}", was.shape == now.shape and np.abs(was - now).mean() < 1.5, was.shape == now.shape and np.abs(was - now).mean())
+            s.undo()
+        b = s.blocks(0)["blocks"][0]
+        try:
+            s.edit_block(0, b["bbox"], b["text"] + " x")
+            ok(f"{name}: non si modifica", False)
+        except RuntimeError as e:
+            ok(f"{name}: non si modifica", b["fixed"] == str(e) and "spostare" in str(e), e)
+    s.open(P("scritture.pdf"))
+    b = s.blocks(0)["blocks"][1]
+    s.edit_block(0, b["bbox"], b["text"] + " ok")
+    ok("cinese e latino: gli spazi restano", s.blocks(0)["blocks"][1]["text"].split() == ["中文文本", "日本語", "mixed", "ok"] or
+       any(q["text"].split() == ["中文文本", "日本語", "mixed", "ok"] for q in s.blocks(0)["blocks"]), [q["text"] for q in s.blocks(0)["blocks"]])
+
+
 def t_second_audit():
     """Defects found using the app as a user does (1.7.4)."""
     d = fitz.open()
@@ -1029,7 +1064,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)
