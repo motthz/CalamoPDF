@@ -78,12 +78,15 @@ def analyse(rgb, letter_h):
 
 
 def _dilate(m, r=1):
-    out = m.copy()
+    """Every pixel closer than r to one of m, diagonals included."""
+    tall = m.copy()
     for k in range(1, r + 1):
-        out[k:] |= m[:-k]
-        out[:-k] |= m[k:]
-        out[:, k:] |= m[:, :-k]
-        out[:, :-k] |= m[:, k:]
+        tall[k:] |= m[:-k]
+        tall[:-k] |= m[k:]
+    out = tall.copy()
+    for k in range(1, r + 1):
+        out[:, k:] |= tall[:, :-k]
+        out[:, :-k] |= tall[:, k:]
     return out
 
 
@@ -102,9 +105,10 @@ def _bridge(line, hole, axis, max_gap):
     return out if axis == 1 else out.T
 
 
-def _row_fill(out, src, hole, max_dist):
+def _row_fill(out, src, hole, max_dist, near_px=6, alike=False):
     """Fill hole pixels along their row from the nearest src pixels left and right.
-    Returns the mask of the pixels filled (both sides found within max_dist)."""
+    Returns the mask of the pixels filled (both sides found within max_dist; with alike,
+    only where the two sides have the same colour)."""
     H, W = src.shape
     idx = np.arange(W)[None, :].repeat(H, axis=0)
     left = np.maximum.accumulate(np.where(src, idx, -1), axis=1)
@@ -114,11 +118,21 @@ def _row_fill(out, src, hole, max_dist):
     if not len(ys):
         return ok
     li, ri = left[ys, xs], right[ys, xs]
-    cl, cr = out[ys, li], out[ys, ri]
+    # the colour of the few source pixels on each side, not of a single one: one speckle of
+    # the paper would otherwise become a streak as long as the gap
+    csum = np.concatenate([np.zeros((H, 1, 3), np.float64), np.cumsum(out * src[:, :, None], axis=1, dtype=np.float64)], axis=1)
+    cnt = np.concatenate([np.zeros((H, 1), np.int64), np.cumsum(src, axis=1)], axis=1)
+    a0, b1 = np.maximum(li - near_px + 1, 0), np.minimum(ri + near_px, W)
+    cl = ((csum[ys, li + 1] - csum[ys, a0]) / (cnt[ys, li + 1] - cnt[ys, a0])[:, None]).astype(np.float32)
+    cr = ((csum[ys, b1] - csum[ys, ri]) / (cnt[ys, b1] - cnt[ys, ri])[:, None]).astype(np.float32)
     t = ((xs - li) / np.maximum(ri - li, 1))[:, None]
     lin = cl * (1 - t) + cr * t
     near = np.where(t < 0.5, cl, cr)
     sharp = (np.abs(cl - cr).max(axis=1) > 30)[:, None]
+    if alike:
+        same = ~sharp[:, 0]
+        ok[ys[~same], xs[~same]] = False
+        ys, xs, lin, near, sharp = ys[same], xs[same], lin[same], near[same], sharp[same]
     out[ys, xs] = np.where(sharp, near, lin)
     return ok
 
@@ -143,10 +157,22 @@ def _fill(rgb, valid, holes):
 
 
 def _box(a, k):
-    """Box blur (mean over k x k), via cumulative sums."""
+    """Box blur (mean over k x k), via cumulative sums (in double precision: the sums of a
+    large image are too big for the few digits of a float32, which left dark dots)."""
     p = k // 2
-    c = np.pad(a, ((p + 1, p), (p + 1, p)), mode="edge").cumsum(0).cumsum(1)
-    return (c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]) / (k * k)
+    c = np.pad(a, ((p + 1, p), (p + 1, p)), mode="edge").astype(np.float64).cumsum(0).cumsum(1)
+    return ((c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]) / (k * k)).astype(np.float32)
+
+
+def _halo(gray, ink, letter_h):
+    """The paper right around the strokes is much rougher than the paper further away."""
+    near = _dilate(ink, max(int(letter_h * 0.16), 7)) & ~_dilate(ink, 5)
+    far = ~_dilate(ink, max(int(letter_h * 0.3), 12))
+    step = np.zeros_like(gray)
+    step[:, 1:] = np.abs(np.diff(gray, axis=1))
+    if near.sum() < 50 or far.sum() < 50:
+        return False
+    return float(step[near].mean()) > 2 * float(step[far].mean()) + 0.15
 
 
 def erase_letters(rgb, region, letter_h, seed=0):
@@ -187,10 +213,15 @@ def erase_letters(rgb, region, letter_h, seed=0):
     inside[y0:y1, x0:x1] = True
     # the soft edges of the strokes (anti-aliasing, scanner blur, ink bleeding) go too
     gray = _gray(rgb)
-    bg = paper(gray, max(letter_h * 0.8, 6))
-    touched = gray < bg * 0.96
     core = grown
-    hole = (_dilate(core, 5) & touched) | _dilate(core, 3)
+    others = ink & ~core
+    # all the paper around the strokes, not only its darker pixels: with the lighter ones left
+    # alone, and copied in the gaps, a grainy paper came out brighter where the word was
+    hole = _dilate(core, 5) & (_dilate(core, 3) | ~_dilate(others, 2))
+    # a photo or a scan is compressed: around the strokes it keeps a halo of speckles that
+    # would go on telling what was written there
+    if _halo(gray, ink, letter_h):
+        hole |= _dilate(core, max(int(letter_h * 0.16), 5)) & ~_dilate(others, 5)
     hole &= inside
     lines = vert | horiz
     hole &= ~(lines & ~_dilate(letters, 1))           # a line's own pixels stay as they are
@@ -208,8 +239,10 @@ def erase_letters(rgb, region, letter_h, seed=0):
     # 2. row by row, from the nearest paper on the left and on the right: horizontal
     #    lines, the edges of a highlighter, shading continue; where the two sides differ
     #    (the end of a highlighter stroke) the nearer one wins, keeping the edge sharp
-    src = ~hole & ~_dilate(vert, 1) & ~(_dilate(ink, 1) & ~horiz)
+    src = ~hole & ~_dilate(vert, 1) & ~_dilate(letters, 3)
     done = _row_fill(out, src, hole, gap)
+    #    a gap longer than that (a long word) too, when the paper is the same on its two sides
+    done |= _row_fill(out, src, hole & ~done, W, alike=True)
     hole_left = hole & ~done
     # 3. what is left: from the paper all around
     valid = ~hole & ~_dilate(ink, 1) & ~(vert | horiz)

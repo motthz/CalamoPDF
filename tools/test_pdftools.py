@@ -473,6 +473,48 @@ def t_frames():
     ok(f"{len(page_frames.OPS)} operazioni uguali su pagine ruotate e ritagliate", not bad, bad[:6])
 
 
+def t_erase():
+    """A word taken off a scan leaves nothing behind: no halo, no dashes, no lighter patch."""
+    import numpy as np
+    from PIL import Image
+    from engine import letters
+    font = fitz.Font("helv")
+
+    def scan(kind, word):
+        d = fitz.open()
+        p = d.new_page(width=450, height=130)
+        p.draw_rect(p.rect, color=None, fill=(0.96, 0.95, 0.92))
+        if kind == "righe":
+            for y in range(15, 130, 30):
+                p.draw_line((0, y), (450, y), color=(0.47, 0.59, 0.78), width=1)
+        if kind == "evidenziatore":
+            p.draw_rect((85, 38, 250, 66), color=None, fill=(1, 0.94, 0.24))
+        tw = fitz.TextWriter(p.rect)
+        tw.append((20, 58), "Prima", font, 22)
+        tw.append((350, 58), "Dopo", font, 22)
+        if word:
+            tw.append((110, 58), "parola gigli", font, 22)
+        tw.write_text(p, color=(0.1, 0.1, 0.25))
+        px = p.get_pixmap(dpi=144)
+        a = np.frombuffer(px.samples, np.uint8).reshape(px.height, px.width, 3)
+        if kind == "carta granulosa":
+            a = np.clip(a + np.random.default_rng(1).normal(0, 5, a.shape[:2])[:, :, None], 0, 255).astype(np.uint8)
+        b = io.BytesIO()
+        Image.fromarray(a).save(b, "JPEG", quality=60)
+        return np.asarray(Image.open(b).convert("RGB"))
+
+    for kind in ("carta liscia", "righe", "evidenziatore", "carta granulosa"):
+        a, want = scan(kind, True), scan(kind, False).astype(int)
+        patch, n, (x0, y0, x1, y1) = letters.erase_letters(a, (216, 82, 460, 130), 44)
+        got = a.copy()
+        got[y0:y1, x0:x1] = patch
+        there = np.abs(a - want).max(axis=2) > 60            # where the word was
+        diff = np.abs(got - want).max(axis=2)
+        shift = abs(float((got - want)[there].mean()))
+        ok(f"parola cancellata senza tracce: {kind}", int((diff > 40).sum()) < 25 and shift < 3,
+           (int((diff > 40).sum()), round(shift, 1)))
+
+
 def t_second_audit():
     """Defects found using the app as a user does (1.7.4)."""
     d = fitz.open()
@@ -576,7 +618,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)
