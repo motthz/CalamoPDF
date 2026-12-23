@@ -181,7 +181,7 @@ def blanks(page, lines, taken):
     for r, t, color in _drawn(page)[0]:
         if r.width < 14 or t > 1.6 or any(r.x0 < q.x1 + 3 and r.x1 > q.x0 - 3 and r.y0 < q.y1 + 3 and r.y1 > q.y0 - 3 for q in taken):
             continue
-        row = [l for l in lines if l["bbox"].y0 + l["bbox"].height * 0.6 < r.y0 < l["bbox"].y1 + 2 and l["chars"][0][0].strip()]
+        row = [l for l in lines if l["bbox"].y0 + l["bbox"].height * 0.6 < r.y0 < l["bbox"].y1 + 2 and any(c[0].strip() for c in l["chars"][:3])]
         words = [[c[1] for c in l["chars"] if not c[0].isspace()] for l in row]
         if any(q.x0 < r.x1 - 1 and q.x1 > r.x0 + 1 for some in words for q in some):
             continue                                # (under a word)
@@ -500,6 +500,11 @@ def stretched(lines, box, one):
 
 def _same_row(p, q):
     return min(p[3], q[3]) - max(p[1], q[1]) >= min(p[3] - p[1], q[3] - q[1]) * 0.5
+
+
+def even(span):
+    """Is it written with letters all as wide (Courier)?"""
+    return bool(span["flags"] & 8) or bool(re.search(r"courier|consol|mono|menlo", span["font"], re.I))
 
 
 def by_hand(rows):

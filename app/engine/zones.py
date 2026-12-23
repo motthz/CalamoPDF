@@ -14,7 +14,7 @@ def panels(page, tables):
     out, area = [], abs(page.rect)
     for d in PG.drawings(page):
         r = _shown(page, d["rect"]) & page.rect
-        if r.is_empty or r.width < 60 or r.height < 14 or r.height < 24 and r.width < 150 or abs(r) > area * 0.6:
+        if r.is_empty or r.width < 30 or r.height < 14 or r.height < 24 and r.width < 150 or r.width < 60 and not d.get("color") or abs(r) > area * 0.6:
             continue
         if any(abs(r & t) > abs(r) * 0.5 or abs(r & t) > 0 and not (r + (-1, -1, 1, 1)).contains(t) for t in tables):
             continue
@@ -26,7 +26,28 @@ def panels(page, tables):
             same["fill"], same["line"] = fill or same["fill"], line or same["line"]
         else:
             out.append({"bbox": r, "fill": fill, "line": line})
+    for p in out:                                   # a coloured bar down its left side
+        for d in PG.drawings(page):
+            r = _shown(page, d["rect"])
+            if d.get("fill") and 1.5 <= r.width <= 9 and abs(r.x0 - p["bbox"].x0) < 1.5 and abs(r.y0 - p["bbox"].y0) < 1.5 and abs(r.y1 - p["bbox"].y1) < 1.5 and d["fill"] != p["fill"]:
+                p["bar"] = (r.width, d["fill"])
     return sorted((p for p in out if p["line"] or p["fill"] and min(p["fill"]) < 0.985), key=lambda p: -abs(p["bbox"]))
+
+
+def frame(page):
+    """The frame drawn around the whole page (a certificate): (box, thickness, colour, is it double?) or None."""
+    from .document import _shown
+    found = []
+    for d in PG.drawings(page):
+        r = _shown(page, d["rect"])
+        if abs(r & page.rect) > abs(page.rect) * 0.6 and page.rect.contains(r):
+            line = _box(d)[1]
+            if line and line[0] < 12:
+                found.append((r, *line))
+    if not found:
+        return None
+    found.sort(key=lambda f: -abs(f[0]))
+    return (*found[0], any(found[0][0].contains(f[0]) and 0.5 < f[0].x0 - found[0][0].x0 < 8 for f in found[1:]))
 
 
 def _box(d):
@@ -56,11 +77,29 @@ def _bands(items):
     out, low = [], None
     for it in sorted(items, key=lambda it: it["bbox"][1]):
         b = it["bbox"]
-        if low is None or b[1] >= low - 1:
+        if low is None or b[1] >= low - 1 and b[1] > out[-1][0]["bbox"][1] + 1:         # (two lines drawn side by side are together)
             out.append([it])
         else:
             out[-1].append(it)
         low = b[3] if low is None else max(low, b[3])
+    return out
+
+
+def _with_names(bands):
+    """The lines drawn side by side to sign on, together with who signs there, written above or below."""
+    out = list(bands)
+    k = 0
+    while k < len(out):
+        if len(out[k]) > 1 and all(it["kind"] == "rule" for it in out[k]):
+            for n, reach in ((k + 1, 20), (k - 1, 60)):
+                if not 0 <= n < len(out) or any(it["kind"] != "text" for it in out[n]):
+                    continue
+                far = min(it["bbox"][1] for it in out[max(n, k)]) - max(it["bbox"][3] for it in out[min(n, k)])
+                if far < reach and 1 < len(out[n]) and len(_columns(out[k] + out[n])) == len(out[k]) == len(_columns(out[n])):
+                    out[min(n, k):max(n, k) + 1] = [out[min(n, k)] + out[max(n, k)]]
+                    k = min(n, k)
+                    break
+        k += 1
     return out
 
 
@@ -84,7 +123,7 @@ def _lines(items):
 def _goes_on(cols):
     """Are these the columns of an article, a text that goes on from the foot of one to the top of the
     next? In Word it is one text, easier to change than one cut in cells."""
-    if len(cols) < 2:
+    if len(cols) < 2 or any(sum(it["kind"] == "rule" for it in c) > 1 for c in cols):         # (a little table)
         return False
     wide, sizes = [], set()
     for c in cols:
@@ -106,6 +145,8 @@ def _apart(cols):
         return False
     if any(s and all(LK.MARK.fullmatch("".join(sp["text"] for sp in l["spans"]).strip() + " ") for l in s) for s in said):
         return False                                # the signs of a list
+    if None in said and sum(any(it["kind"] == "rule" for it in c) and any(it["kind"] == "text" for it in c) for c in cols) > 1:
+        return True                                 # the lines to sign on, with a name each
     if None in said:
         return any(it["kind"] != "rule" for c, s in zip(cols, said) if s is None for it in c)
     most = max(said, key=len)
@@ -146,7 +187,7 @@ def arrange(items, boxes):
                                                        for l in it["block"]["lines"]])
         items.append({"kind": "zone", "bbox": list(r), "cells": [dict(p, items=arrange(_order(inside), inner))]})
         made = True
-    bands, k = _bands(items), 0
+    bands, k = _with_names(_bands(items)), 0
     while k < len(bands):
         go = next((n for n in range(len(bands), k, -1) if _goes_on(_columns([it for b in bands[k:n] for it in b]))), None)
         if go:

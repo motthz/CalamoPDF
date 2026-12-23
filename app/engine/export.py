@@ -100,6 +100,9 @@ def _paragraphs(b, upright):
     wide = right - min(l["bbox"][0] for l in b["lines"])
     middle = upright and len(b["lines"]) > 1 and _set([l["bbox"] for l in b["lines"]]) in ("center", "right")
     own = upright and LK.by_hand(LK.said(b["lines"]))
+    if middle and len(b["lines"]) < 9 and not own:  # centred lines: one that ends early says that all are ended by hand
+        q = [(l["bbox"], _line_text(l).split() or [""]) for l in b["lines"]]
+        own = any(z[2] - z[0] > 0 and (z[2] - z[0]) * (len(t[0]) + 1) / max(len(" ".join(t)), 1) < wide - (a[2] - a[0]) - (a[3] - a[1]) * 0.5 for (a, _), (z, t) in zip(q, q[1:]))
     prev, alone = None, False
     for l in b["lines"]:
         text = _line_text(l)
@@ -316,16 +319,17 @@ def _space(word, gap):
     pf.line_spacing = Pt(max(gap.pt, 1))
 
 
-def _rule(para, width, color, side="bottom"):
-    """A line under a paragraph (or over it)."""
+def _rule(para, width, color, side="bottom", alone=False):
+    """A line under a paragraph (or over it). alone: not one with those of the paragraphs beside it."""
     bdr, low = OxmlElement("w:pBdr"), OxmlElement("w:" + side)
     for k, v in (("val", "single"), ("sz", str(min(max(round(width * 8), 2), 48))), ("space", "2"), ("color", _hex(color))):
         low.set(qn("w:" + k), v)
     bdr.append(low)
-    between = OxmlElement("w:between")              # (alike paragraphs in a row show one line only, without it)
-    for k, v in low.attrib.items():
-        between.set(k, v)
-    bdr.append(between)
+    if not alone:
+        between = OxmlElement("w:between")          # (alike paragraphs in a row show one line only, without it)
+        for k, v in low.attrib.items():
+            between.set(k, v)
+        bdr.append(between)
     pr = para._p.get_or_add_pPr()
     # its place among the properties is fixed
     after = [e for e in pr if e.tag in {qn("w:" + t) for t in ("shd", "tabs", "spacing", "ind", "contextualSpacing", "jc", "rPr")}]
@@ -350,6 +354,24 @@ def _borders(tbl, width, color):
         tbl._tbl.tblPr.append(bdr)
 
 
+def _page_frame(sec, frame, size, margins, first):
+    """The frame around the page of a section. first: only on its first page."""
+    r, width, color, double = frame
+    far = {"top": r.y0, "left": r.x0, "bottom": size[1] - r.y1, "right": size[0] - r.x1}
+    page = max(far.values()) <= 31 or any(not 0 <= room - far[side] <= 31 for side, room in zip(("top", "left", "bottom", "right"), margins))       # (Word counts up to 31 points, from the paper or from the text)
+    bdr = OxmlElement("w:pgBorders")
+    bdr.set(qn("w:offsetFrom"), "page" if page else "text")
+    if first:
+        bdr.set(qn("w:display"), "firstPage")
+    for side, room in zip(("top", "left", "bottom", "right"), margins):
+        e = OxmlElement("w:" + side)
+        for k, v in (("val", "double" if double else "single"), ("sz", str(min(max(round(width * 8), 2), 96))),
+                     ("space", str(round(min(max(far[side] if page else room - far[side], 0), 31)))), ("color", _hex(color))):
+            e.set(qn("w:" + k), v)
+        bdr.append(e)
+    next(e for e in sec._sectPr if e.tag == qn("w:pgMar")).addnext(bdr)
+
+
 def _write_table(word, cells, box, left, line=None):
     """A digital table: columns as wide as on the page, merged cells, and in every cell the
     text with its look, its place and the colour behind."""
@@ -366,18 +388,27 @@ def _write_table(word, cells, box, left, line=None):
     at = lambda v, x: min(range(len(v)), key=lambda k: abs(v[k] - x))
     regular = len(xs) == n and len(ys) == len(cells)
     tbl = word.add_table(rows=len(cells), cols=n)
-    tbl.style = "Table Grid"
-    if line:
+    if line:                                        # (without lines, only colours: no lines in Word too)
+        tbl.style = "Table Grid"
         _borders(tbl, *line)
+    side_ = _narrow(known)
     if regular:
         tbl.autofit = False
         ends = xs[1:] + [box[2]]
         for k, col in enumerate(tbl.columns):
             col.width = Pt(max(ends[k] - xs[k], 4))
         ind = OxmlElement("w:tblInd")
-        ind.set(qn("w:w"), str(round((box[0] - left + 5.4) * 20)))         # (counted from the text of the cells)
+        ind.set(qn("w:w"), str(round((box[0] - left + side_) * 20)))         # (counted from the text of the cells)
         ind.set(qn("w:type"), "dxa")
         tbl._tbl.tblPr.append(ind)
+        if side_ < 5.4:
+            mar = OxmlElement("w:tblCellMar")
+            for side in ("left", "right"):
+                e = OxmlElement("w:" + side)
+                e.set(qn("w:w"), str(round(side_ * 20)))
+                e.set(qn("w:type"), "dxa")
+                mar.append(e)
+            tbl._tbl.tblPr.append(mar)
     for ri, row in enumerate(cells):
         for ci, c in enumerate(row):
             cell = tbl.cell(ri, ci)
@@ -428,6 +459,13 @@ def _write_table(word, cells, box, left, line=None):
                 elif j:
                     _join(para, pieces)
                 _write_runs(para, pieces)
+
+
+def _narrow(cells):
+    """The room at the two sides of the text of a table: that of Word (5.4 points), or less where the
+    longest text of a column would not fit any more on its line."""
+    room = [(c["bbox"].width - (max(ch[1].x1 for ch in l) - min(ch[1].x0 for ch in l)) - 1) / 2 for c in cells for l in c["lines"] if l]
+    return min(max(min(room, default=5.4), 1), 5.4)
 
 
 def _picture(run, png, width):
@@ -484,6 +522,12 @@ def _write_zone(word, zone, W, left, usable):
                 for n, v in (("val", "single"), ("sz", str(min(max(round(c["line"][0] * 8), 2), 48))), ("space", "0"), ("color", _hex(c["line"][1]))):
                     e.set(qn("w:" + n), v)
                 bdr.append(e)
+            part.append(bdr)
+        elif c.get("bar"):
+            bdr, e = OxmlElement("w:tcBorders"), OxmlElement("w:left")
+            for n, v in (("val", "single"), ("sz", str(min(round(c["bar"][0] * 8), 72))), ("space", "0"), ("color", _hex(c["bar"][1]))):
+                e.set(qn("w:" + n), v)
+            bdr.append(e)
             part.append(bdr)
         if c["fill"]:
             _shade(part, c["fill"])
@@ -855,12 +899,14 @@ def _write_items(word, items, W, left, usable, top, inside=False):
     row_para, row_bottom = None, None
     beside = None                               # the pictures just written
     before = None                               # the text just written, if the last thing is text
+    ruled = 0                                   # how many lines to write on, one after the other
     text_below, text_to = None, 0               # where the text just written ends, if the last thing is text
     for it in items:
         kind, bb = it["kind"], it["bbox"]
         space = max(bb[1] - last_bottom, 0)
         late, space = max(late - space, 0), max(space - late, 0)            # (a little less where it is wide: the page must not spill over)
         gap = Pt(max(0, min(space, 40), space - 12 - bb[1] * 0.06))
+        ruled = ruled if kind == "rule" else 0
         if kind == "text":
             # in a column what is set in is so from the side of the column, that becomes the margin
             k = 0 if inside else len(word.element.body) - 1      # (the last thing of the body is the section)
@@ -898,7 +944,11 @@ def _write_items(word, items, W, left, usable, top, inside=False):
         elif kind == "rule":
             if text_below is not None and bb[1] - text_below < 14 and word.paragraphs:
                 para = word.paragraphs[-1]
-                if text_to <= bb[2] + 2 and bb[2] < left + usable * 0.9 and not para.alignment:       # as long as the text, not as the page
+                if bb[2] > left + usable + 1 and not para.alignment:
+                    para.paragraph_format.right_indent = Pt(left + usable - bb[2])
+                elif para.alignment == WD_ALIGN_PARAGRAPH.CENTER and before is not None and abs(sum(before["bbox"][::2]) - bb[0] - bb[2]) < 6 and bb[0] <= before["bbox"][0] + 2 and bb[2] - bb[0] < usable * 0.95:
+                    para.paragraph_format.left_indent, para.paragraph_format.right_indent = Pt(max(bb[0] - left, 0)), Pt(max(left + usable - bb[2], 0))
+                elif text_to <= bb[2] + 2 and bb[2] < left + usable * 0.9 and not para.alignment:       # as long as the text, not as the page
                     para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0))
                 _rule(para, it["width"], it["color"])
             else:
@@ -909,8 +959,13 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                 if bb[2] - bb[0] < usable * 0.9:
                     para.paragraph_format.left_indent = Pt(max(bb[0] - left, 0))
                     para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0))
-                _rule(para, it["width"], it["color"])
+                pf = para.paragraph_format          # (alike lines one after the other would be drawn together, as a frame)
+                pf.right_indent = Pt((pf.right_indent.pt if pf.right_indent else 0) + 0.5 * (ruled % 2))
+                _rule(para, it["width"], it["color"], alone=True)
             last_bottom, row_para = max(last_bottom or 0, bb[3]), None
+            ruled += 1
+            text_below = before = beside = None
+            continue
         elif kind == "zone":
             if text_below is not None and gap is not None:
                 word.paragraphs[-1].paragraph_format.space_after = gap
@@ -989,7 +1044,7 @@ def to_docx(session, path, progress=None):
     become text, its ruled tables Word tables, its drawings pictures: never the page as
     one picture (unless there is nothing to read on it, like a photo)."""
     from .layout import page_items
-    from .zones import arrange
+    from .zones import arrange, frame
     session = LK.as_read(session)
     doc = session.doc
     word = Document()
@@ -1028,6 +1083,9 @@ def to_docx(session, path, progress=None):
             left, high, right, low = _margins(session, pi, running)
             sec.top_margin, sec.bottom_margin = Pt(high), Pt(min(max(low * 0.5, 14), 40))
             sec.left_margin, sec.right_margin, known = Pt(left), Pt(right), sec
+            around = frame(doc[pi]) if not info["scan"] else None
+            if around:
+                _page_frame(sec, around, size, (high, left, sec.bottom_margin.pt, right), pi + 1 < n and not frame(doc[pi + 1]))
             _number_from(sec, next((pi + v["number"] for v in running.values() if v["number"] is not None), pi + 1), pi)
             sec.different_first_page_header_footer = any(not v["all"] for v in running.values())
             if pi:

@@ -425,18 +425,29 @@ def drawings(page):
 
 
 def shades(page):
-    """Where the page has a colour that fades into another one (no drawing of get_drawings, no
-    picture): the boxes, as displayed."""
+    """Where the page has a colour that fades into another one, or a picture repeated as a pattern or
+    written in the page itself (no drawing of get_drawings, no picture with a number): the boxes, as displayed."""
     log = [kind for kind, _ in page.get_bboxlog()]
-    if "fill-shade" not in log:
+    if "fill-image" in log:
+        own = [fitz.Rect(i["bbox"]) for i in page.get_image_info(xrefs=True) if not i["xref"]]
+        for k, (kind, r) in enumerate(page.get_bboxlog() if own else ()):
+            if kind == "fill-image" and any(max(abs(a - b) for a, b in zip(q, r)) < 1 for q in own):
+                log[k] = tuple(r)
+    if "fill-shade" not in log and not any(isinstance(k, tuple) for k in log):
         return []
     out, open_, at = [], None, -1
     for d in page.get_drawings(extended=True) + [{"seqno": len(log), "type": "f"}]:
         if d["type"] == "clip":
             open_ = d if not open_ or d.get("level", 0) >= open_.get("level", 0) else open_
         elif d.get("seqno") is not None:
-            if open_ and "fill-shade" in log[at + 1:d["seqno"]]:
-                r = fitz.Rect(open_["scissor"]) * page.rotation_matrix & page.rect
+            some = log[at + 1:d["seqno"]]
+            tiles = [fitz.Rect(k) for k in some if isinstance(k, tuple)]
+            if open_ and "fill-shade" in some:
+                tiles = [fitz.Rect(open_["scissor"])]
+            elif open_:                             # (of a pattern only what its shape lets be seen)
+                tiles = [q & fitz.Rect(open_["scissor"]) for q in tiles]
+            for r in tiles:
+                r = r * page.rotation_matrix & page.rect
                 if not r.is_empty and r not in out:
                     out.append(r)
             open_, at = None, d["seqno"]
@@ -466,15 +477,19 @@ def close_cells(page, blocks, flags):
         ls = b.get("lines", [])
         rows += [(k, n) for n, l in enumerate(ls) if len(ls) > 1 and l["dir"][0] > 0.99 and " " in "".join(s["text"] for s in l["spans"]).strip()
                  and any(o is not l and row(l["bbox"], o["bbox"]) for o in ls[max(n - 1, 0):n + 2])]
-    if not rows:
+    # (or a whole row of narrow cells read as one line, where the lines between them are taller than the text)
+    sure = set(rows)
+    rows += [(k, n) for k, b in enumerate(blocks) for n, l in enumerate(b.get("lines", [])) if (k, n) not in sure and l["dir"][0] > 0.99
+             and " " in "".join(s["text"] for s in l["spans"]).strip()]
+    upright = bars(page) if rows else []
+    if not upright:
         return blocks
-    upright = bars(page)
     cut, raw = {}, None
     for k, n in rows:
         l = blocks[k]["lines"][n]
         x0, y0, x1, y1 = l["bbox"]
         mid = (y0 + y1) / 2
-        at = sorted({round(x, 1) for x, top, low in upright if top < mid < low and x0 + 2 < x < x1 - 2})
+        at = sorted({round(x, 1) for x, top, low in upright if top < mid < low and x0 + 2 < x < x1 - 2 and ((k, n) in sure or low - top > (y1 - y0) * 1.25)})
         if not at:
             continue
         if raw is None:
@@ -508,7 +523,7 @@ def close_cells(page, blocks, flags):
                     r = fitz.Rect(cs[0]["bbox"]) | cs[-1]["bbox"]
                     spans.append(dict(s, text="".join(c["c"] for c in cs), origin=cs[0]["origin"], bbox=(r.x0, s["bbox"][1], r.x1, s["bbox"][3])))
             if spans:
-                new.append(dict(l, spans=spans, bbox=(spans[0]["bbox"][0], y0, spans[-1]["bbox"][2], y1)))
+                new.append(dict(l, item=bool(new), spans=spans, bbox=(spans[0]["bbox"][0], y0, spans[-1]["bbox"][2], y1)))
         cut[k, n] = new
     return [dict(b, lines=[q for n, l in enumerate(b["lines"]) for q in cut.get((k, n), [l])]) if any(j == k for j, _ in cut) else b for k, b in enumerate(blocks)]
 
@@ -529,7 +544,13 @@ def together(d, page=None, flags=None):
     with) where a word set wide is a word: MuPDF gives "T i t o l o" for one, with spaces of
     its own. The ones between the words stay. d itself, changed."""
     of = lambda s: s["text"] if "text" in s else "".join(c["c"] for c in s["chars"])       # noqa: E731
-    if not any(_WIDE.search("".join(of(s) for s in l["spans"])) for b in d["blocks"] for l in b.get("lines", [])):
+
+    def wide(l):
+        """Could this line be of words set wide?"""
+        t = "".join(of(s) for s in l["spans"])
+        return bool(_WIDE.search(t)) or 4 < len(t.strip()) < 60 and " " in t.strip() and abs(l["dir"][0]) > 0.99 \
+            and l["bbox"][2] - l["bbox"][0] > len(t) * max(s["size"] for s in l["spans"]) * 0.62
+    if not any(wide(l) for b in d["blocks"] for l in b.get("lines", []) if l["spans"]):
         return d
     if page is not None:
         raw = page.get_text("rawdict", textpage=flags) if isinstance(flags, fitz.TextPage) else page.get_text("rawdict", flags=flags)
@@ -546,6 +567,7 @@ def together(d, page=None, flags=None):
         for l in b.get("lines", []):
             chars = [(s, c) for s in l["spans"] for c in s["chars"]]
             if not _WIDE.search("".join(c["c"] for _, c in chars)):
+                _closer(l, chars)
                 continue
             put = [k for k in range(1, len(chars) - 1) if chars[k][1].get("synthetic") and chars[k][1]["c"] == " "]
             letters = sum(1 for _, c in chars if c["c"].isalpha())
@@ -573,6 +595,25 @@ def together(d, page=None, flags=None):
                     whole.append(s)
             l["spans"], l["wide"] = whole, usual
     return d
+
+
+def _closer(l, chars):
+    """The spaces MuPDF put in a line set a little wide, where the letters happen to be some more
+    apart ("ATTES TATO"): they go if the other letters are nearly as far from each other."""
+    put = [k for k in range(1, len(chars) - 1) if chars[k][1].get("synthetic") and chars[k][1]["c"] == " "]
+    if not put or l["dir"][0] < 0.99:
+        return
+    apart = [(b["bbox"][0] - a["bbox"][2]) / s["size"] for (s, a), (_, b) in zip(chars, chars[1:]) if a["c"].isalpha() and b["c"].isalpha()]
+    usual = sorted(apart)[len(apart) // 2] if len(apart) > 2 else 0
+    if usual < 0.06:
+        return
+    extra = {id(chars[k][1]) for k in put if chars[k - 1][1]["c"].isalpha() and chars[k + 1][1]["c"].isalpha()
+             and (chars[k + 1][1]["bbox"][0] - chars[k - 1][1]["bbox"][2]) / chars[k][0]["size"] < max(max(apart) + 0.03, usual * 1.3)}
+    for s in l["spans"]:
+        s["chars"] = [c for c in s["chars"] if id(c) not in extra]
+    l["spans"] = [s for s in l["spans"] if s["chars"]]
+    if extra:
+        l["wide"] = usual * chars[0][0]["size"]
 
 
 def text(page, kind, flags):

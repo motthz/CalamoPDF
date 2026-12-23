@@ -1666,12 +1666,20 @@ class PdfToolsMixin:
         p1 = one[0]
         written = LK.page_lines(p1)
         looks = {tuple(round(v, 1) for v in l["bbox"]): l["chars"] for l in written}
-        lines = [l for b in PG.together(p1.get_text("dict", flags=LK.FLAGS), p1, LK.FLAGS)["blocks"] if b.get("type") == 0 for l in b["lines"]
+        lines = [l for b in PG.close_cells(p1, PG.together(p1.get_text("dict", flags=LK.FLAGS), p1, LK.FLAGS)["blocks"], LK.FLAGS) if b.get("type") == 0 for l in b["lines"]
                  if "".join(s["text"] for s in l["spans"]).strip()]
         for l in lines:
             l["hidden"] = all(s.get("alpha", 255) == 0 for s in l["spans"] if s["text"].strip())
-            chars = looks.get(tuple(round(v, 1) for v in self._shown(p1, l["bbox"])))
+            q = self._shown(p1, l["bbox"])
+            chars = looks.get(tuple(round(v, 1) for v in q)) or next((          # (one cell of a row that is a line)
+                [c for c in w["chars"] if q.x0 - 0.5 < (c[1].x0 + c[1].x1) / 2 < q.x1 + 0.5] for w in written if (w["bbox"] + (-1, -1, 1, 1)).contains(q)), None)
             l["runs"] = LK.runs(chars) if chars and not l["hidden"] else [(LK.plain(s["text"]), s, (False, False, None)) for s in l["spans"]]
+            # where each run begins and ends along the line
+            l["ends"], k = [], 0
+            if chars and l["dir"][0] > 0.99 and not p1.rotation and not l["hidden"] and 0 <= len(chars) - sum(len(t) for t, _, _ in l["runs"]) < 4:
+                for t, _, _ in l["runs"]:
+                    l["ends"].append((chars[k][1].x0, chars[k + len(t) - 1][1].x1) if t else None)
+                    k += len(t)
         # the lines under and through the words are written with them
         upright = self._line_list({"bbox": p1.rect, "lines": [l for l in lines if l["dir"][0] > 0.99 and not l["hidden"]]}, p1) if not p1.rotation else []
         marks = [m for m in MK.find(p1, [l for l in upright if len(l["parts"]) == 1], LK.FLAGS) if m["kind"] == "rule"]
@@ -1705,7 +1713,7 @@ class PdfToolsMixin:
                 if look[2] is not None and not any(r.contains(fitz.Point(sp["origin"]) * p1.rotation_matrix + (1, -2)) or
                                                    r.intersects(self._shown(p1, sp["bbox"])) for r in strips):
                     l["runs"][k] = (t, sp, (look[0], look[1], None))
-            out.append({"x": cx - w / 2, "y": cy - h / 2, "w": w, "h": h, "angle": angle, "runs": l["runs"],
+            out.append({"x": cx - w / 2, "y": cy - h / 2, "w": w, "h": h, "angle": angle, "runs": l["runs"], "ends": l["ends"],
                         "hidden": l["hidden"]})
         return pix.tobytes("png") if arr.size and arr.min() < 245 else None, out
 
@@ -1719,18 +1727,30 @@ class PdfToolsMixin:
         for l in lines:
             spans = []
             gaps, wide = sum(t.count(" ") for t, _, _ in l["runs"]), 0.0
-            if gaps and not l["hidden"]:            # a justified line: its spaces are wider
-                natural = sum(F.system_font(s["font"], *F.style_from(F.clean_name(s["font"]), s["flags"]))[0].text_length(t, fontsize=s["size"])
-                              for t, s, _ in l["runs"])
-                wide = (l["w"] - natural) / gaps
+            fonts = [F.system_font(s["font"], *F.style_from(F.clean_name(s["font"]), s["flags"]))[0] for _, s, _ in l["runs"]]
+            length = lambda t, s, font: font.text_length(t, fontsize=s["size"]) if all(font.has_glyph(ord(c)) for c in t) else None       # noqa: E731
+            natural = [length(t, s, font) for (t, s, _), font in zip(l["runs"], fonts)]
+            if gaps and not l["hidden"] and None not in natural:            # a justified line: its spaces are wider
+                wide = (l["w"] - sum(natural)) / gaps
                 wide = wide if 0.3 < wide < l["h"] * 2 else 0.0
-            for (text, s, look), (script, _) in zip(l["runs"], LK.script(l["runs"])):
+            at = l["x"]
+            for k, ((text, s, look), (script, _)) in enumerate(zip(l["runs"], LK.script(l["runs"]))):
                 bold, italic, serif, mono = F.style_from(F.clean_name(s["font"]), s["flags"])
                 css = f"font-family:'{F.css_family(s['font'], s['flags'])}',{'monospace' if mono else 'serif' if serif else 'sans-serif'};" \
                       f"font-size:{s['size']:.1f}pt;color:" + ("transparent" if l["hidden"] else f"#{s['color'] & 0xffffff:06x}")
                 css += (";font-weight:bold" if bold else "") + (";font-style:italic" if italic else "")
                 css += ";text-decoration:" + " ".join(["underline"] * look[0] + ["line-through"] * look[1]) if look[0] or look[1] else ""
                 css += f";background:#{''.join(f'{round(v * 255):02x}' for v in look[2])}" if look[2] else ""
+                end = l["ends"][k] if l["ends"] and len(l["runs"]) > 1 and None not in natural else None
+                if end:                             # every run where it is, also after a word in a little frame
+                    own = (end[1] - end[0] - natural[k]) / text.count(" ") if text.count(" ") else 0.0
+                    own = own if 0.05 < abs(own) < l["h"] * 2 else 0.0
+                    if text.strip():
+                        css += f";margin-left:{end[0] - at:.2f}pt;word-spacing:{own:.2f}pt"
+                        at = end[0] + natural[k] + own * text.count(" ")
+                    else:
+                        css += ";word-spacing:0"
+                        at += natural[k]
                 css += ";position:relative;top:-0.45em" if script == "super" else ";position:relative;top:0.2em" if script == "sub" else ""
                 spans.append(f'<span style="{css}">{_xmp_escape(text)}</span>')
             turn = f";transform:rotate({l['angle']}deg)" if l["angle"] else ""
@@ -1817,13 +1837,22 @@ class PdfToolsMixin:
                     tf.word_wrap = False
                     tf.auto_size = MSO_AUTO_SIZE.NONE      # the box stays where the line was
                     para = tf.paragraphs[0]
-                    for (text, s, look), (script, size) in zip(l["runs"], LK.script(l["runs"])):
+                    pieces = []                            # the space before a word in a little frame is wider
+                    for m, ((text, s, look), (script, size)) in enumerate(zip(l["runs"], LK.script(l["runs"]))):
+                        more = l["ends"][m + 1][0] - l["ends"][m][1] if len(l["ends"]) > m + 1 and l["ends"][m] and l["ends"][m + 1] else 0
+                        if text[-1:] == " " and 0.5 < more < 40:
+                            pieces += [(text[:-1], s, look, script, size, 0), (" ", s, look, script, size, more)]
+                        else:
+                            pieces.append((text, s, look, script, size, 0))
+                    for text, s, look, script, size, more in pieces:
                         if not text:
                             continue
                         run = para.add_run()
                         run.text = text
                         f = run.font
                         f.size = Pt(max(1, round(size * k * 2) / 2))
+                        if more:
+                            run._r.get_or_add_rPr().set("spc", str(round(more * k * 100)))
                         if script:
                             run._r.get_or_add_rPr().set("baseline", "30000" if script == "super" else "-25000")
                         bold, italic, _, _ = F.style_from(F.clean_name(s["font"]), s["flags"])

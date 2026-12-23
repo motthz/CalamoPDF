@@ -956,7 +956,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if spans:
                 box = _shown(page, l["bbox"])
                 lines.append({"bbox": box, "spans": spans, "text": "".join(s["text"] for s in spans), "parts": [box],
-                              "flows": l.get("flows", False)})
+                              "flows": l.get("flows", False), "item": l.get("item", False)})
         return Session._rows(lines, _shown(page, b["bbox"]))
 
     @staticmethod
@@ -978,7 +978,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         for row in rows:
             size = row[0]["spans"][0]["size"]
             gaps = [b["bbox"].x0 - a["bbox"].x1 for a, b in zip(row, row[1:])]
-            if not gaps or max(gaps) > size * (4 if len(gaps) > 2 else 2) or max(gaps) - min(gaps) > size * 0.4 \
+            if not gaps or any(l["item"] for l in row[1:]) or max(gaps) > size * (4 if len(gaps) > 2 else 2) or max(gaps) - min(gaps) > size * 0.4 \
                     or row[0]["bbox"].x0 > box.x0 + size * 4 or row[-1]["bbox"].x1 < box.x1 - 1.5:
                 out += row
                 continue
@@ -990,8 +990,31 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 elif k < len(row) - 1 and not l["text"].endswith(" ") and not row[k + 1]["text"].startswith(" "):
                     spans[-1] = dict(spans[-1], text=spans[-1]["text"] + " ", own=spans[-1]["text"])
             out.append({"bbox": row[0]["bbox"] | row[-1]["bbox"], "spans": spans, "text": "".join(s["text"] for s in spans),
-                        "parts": [l["bbox"] for l in row], "flows": row[-1]["flows"]})
+                        "parts": [l["bbox"] for l in row], "flows": row[-1]["flows"], "item": row[0].get("item", False)})
         return out
+
+    @staticmethod
+    def _items(page, blocks):
+        """Mark ("item") the lines that begin on their own though they look like the end of a sentence:
+        those after a dot drawn on the page, and the lines of some code in a text."""
+        from .looks import drawn_bullets, even
+        some = [b for b in blocks if b.get("type") == 0 and len(b["lines"]) > 1 and all(l["dir"][0] > 0.99 for l in b["lines"])]
+        if not some or page.rotation:
+            return
+        typed = lambda b: all(even(s) for l in b["lines"] for s in l["spans"] if s["text"].strip())       # noqa: E731
+        count = lambda bs: sum(len(b["lines"]) for b in bs)                                              # noqa: E731
+        code = [b for b in some if typed(b)]
+        if code and count(code) * 5 < 3 * count(b for b in blocks if b.get("type") == 0):
+            for b in code:
+                for l in b["lines"][1:]:
+                    l["item"] = True
+        dots = [r for r, _ in drawn_bullets(page)]
+        for b in some if dots else ():
+            for l in b["lines"]:
+                q = l["bbox"]
+                high = q[3] - q[1]
+                if any(0 < q[0] - r.x1 < high * 1.6 and q[1] + high * 0.2 < (r.y0 + r.y1) / 2 < q[3] - high * 0.1 for r in dots):
+                    l["item"] = True
 
     def _text_blocks(self, page, flags=None, comments=False):
         """The blocks of the page (get_text "dict"). MuPDF now and then cuts a paragraph in two
@@ -1008,6 +1031,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 if any(q.y < p.y - r.height * 0.5 and min(r.x1, t.x1) - max(r.x0, t.x0) > min(r.width, t.width) * 0.5 for (r, p), (t, q) in zip(seen, seen[1:])):
                     order = sorted(range(len(seen)), key=lambda n: (round(seen[n][1].y), seen[n][1].x))
                     out[k] = dict(b, lines=[b["lines"][n] for n in order])
+        self._items(page, out)
         for box, text in self.__dict__.get("_wholes", {}).get(page.xref, []):
             inside = [b for b in out if b.get("type") == 0 and fitz.Point(_middle(_shown(page, b["bbox"]))) in box]
             # its number, left where it was, may be read with the next item of the list
@@ -1134,7 +1158,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 full = False                        # a title and what is under it
             if not l["flows"] and heavy(l) and not heavy(lines[j + 1]) and lines[j + 1]["text"].strip()[:1].isupper() and not txt.endswith((":", ",")):
                 full = False
-            if LIST_MARK.match(lines[0]["text"]):
+            q, r = l["bbox"], lines[j + 1]["bbox"]
+            if lines[j + 1].get("item") or not l["flows"] and r.x0 - q.x1 > high * 1.5 and abs(l["spans"][-1]["origin"][1] - lines[j + 1]["spans"][0]["origin"][1]) < high * 0.35:
+                full = False                        # after a drawn dot, or on the other side of a blank to fill in
+            elif LIST_MARK.match(lines[0]["text"]):
                 if LIST_MARK.match(lines[j + 1]["text"]):
                     full = False                    # the next item of a list
                 elif lines[j + 1]["bbox"].x0 - min(q["bbox"].x0 for q in lines if LIST_MARK.match(q["text"])) > 4:
@@ -1262,7 +1289,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     glued.append((t, s))
             runs = glued
         before = None
-        for text, s, font in self._pieces(page, runs, override):
+        pieces = list(self._pieces(page, runs, override))
+        for (text, s, font), then in zip(pieces, pieces[1:] + [None]):
             size = _sized(s, override)
             up = s.get("rise", 0) * size / s["size"]
             color = _rgb(override["color"]) if override.get("color") else \
@@ -1271,9 +1299,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             track = s.get("track", 0) * size / s["size"]
             # (words set wide are far from each other: with a space between, or they are two lines)
             for t in re.findall(r"[^ ] ?| ", text) if track else re.findall(r"[^ ]+ ?| ", text) if wider else [text]:
-                if t != " ":
+                alone = not text.strip() and before is not None and then is not None and before is not then[2] and bool(font.has_glyph(32))
+                if t != " " or alone:
                     # (between two fonts a gap is not always read as a space)
-                    _append_words(tw, (x, y - up), t, font, size, spaces or track > size * 0.1 or t[0] == " " and before not in (None, font) and bool(font.has_glyph(32)))
+                    _append_words(tw, (x, y - up), t, font, size, spaces or alone or track > size * 0.1 or bool(font.has_glyph(32)) and (
+                        t[0] == " " and before not in (None, font) or t[-1] == " " and then is not None and then[2] is not font and then[0][:1] != " "))
                 x += font.text_length(t, fontsize=size) + track * len(t) + (wider if t[-1:] == " " else 0)
             writers.append(tw)
             before = font

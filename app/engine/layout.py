@@ -273,6 +273,11 @@ def page_items(session, index, with_background=False):
                     break
             else:
                 blocks.append((r, {"type": 0, "bbox": tuple(r), "lines": [line]}))
+        mono = lambda b: all(LK.even(sp) for l in b["lines"] for sp in l["spans"] if sp["text"].strip())        # noqa: E731
+        if sum(len(b["lines"]) for _, b in blocks if mono(b)) * 5 < 3 * sum(len(b["lines"]) for _, b in blocks):
+            for _, b in blocks:                     # some code in a manual: every line is one (not so in a letter all typed)
+                if len(b["lines"]) > 1 and mono(b):
+                    b["loose"] = True
         # pictures of the page content (not the scan itself, not what Calamo put there)
         pictures = []
         area = abs(R)
@@ -335,6 +340,8 @@ def page_items(session, index, with_background=False):
             if any(any(c for c in row) for row in rows):
                 items.append({"kind": "table", "bbox": t["bbox"], "rows": rows})
                 t["used"] = used
+    bare = [t for t in stables if "used" not in t]              # (nothing written in it, or nobody read it: a picture)
+    stables = [t for t in stables if "used" in t]
     used_boxes = [tuple(b) for t in stables for b in t.get("used", [])]
     for r, b in blocks:
         if tuple(r) not in used_boxes:
@@ -343,18 +350,26 @@ def page_items(session, index, with_background=False):
         q = [l["bbox"] for l in g]
         items.append({"kind": "read", "bbox": [min(b[0] for b in q), min(b[1] for b in q), max(b[2] for b in q), max(b[3] for b in q)], "lines": g})
     if rgb is not None:
-        pictures += [(r, png) for r, png in ((r, _cut(rgb, r)) for r in drawings) if png is not None]
+        with s.lock:                                # (one with a colour of its own behind is no drawing on the paper)
+            full = [] if scan else [_shown(page, d["rect"]) for d in PG.drawings(page) if d.get("fill") and min(d["fill"]) < 0.985 and LK._solid(d)] if drawings else []
+            shots = [(r, _shot(page, r) if any(abs(r & f) > abs(r) * 0.95 for f in full) else _cut(rgb, r)) for r in drawings]
+        pictures += [(r, png) for r, png in shots if png is not None]
     for r, png in pictures:
         items.append({"kind": "image", "bbox": list(r), "png": png})
     recognised = bool(ink or blocks or stables)
     if scan and rgb is not None:
         if recognised:
+            for t in bare:
+                b = fitz.Rect(t["bbox"]) & R
+                img = _cut(rgb, b + (-1, -1, 1, 1))
+                if img is not None:
+                    items.append({"kind": "image", "bbox": list(b), "png": img, "cut": True})
             # the drawings of the scan (stamps, logos, boxes) as pictures of their own
             for g in s.graphics(index):
                 if g["kind"] != "scan":
                     continue
                 b = fitz.Rect(g["bbox"])
-                if any(abs(b & fitz.Rect(t["bbox"])) > abs(b) * 0.5 for t in stables):
+                if any(abs(b & fitz.Rect(t["bbox"])) > abs(b) * 0.5 for t in stables + bare):
                     continue
                 if sum(abs(q & b) for q in (fitz.Rect(l["bbox"]) + (-1, -1, 1, 1) for l in ink if l["text"].strip()) if q.intersects(b)) > abs(b) * 0.6:
                     continue                        # words, that are there as text

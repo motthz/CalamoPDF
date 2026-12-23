@@ -299,7 +299,8 @@ def tables(page):
                 less.add(k)
             elif hug and not any(not h and q[2] == fill and abs(q[1].y0 - r.y0) < 1 and abs(q[1].y1 - r.y1) < 1 for q, h in zip(fills, hugs)):
                 less.add(k)
-    kw = {"paths": [d for k, d in enumerate(drawn) if k not in less]} if less else {}
+    more = _stripes(page, [q for q in fills if q[0] not in less], drawn)
+    kw = {"paths": [d for k, d in enumerate(drawn) if k not in less] + more} if less or more else {}
 
     def odd(found):
         """Slivers for cells, or tables one beside the other as cells are?"""
@@ -314,7 +315,65 @@ def tables(page):
             if again and not odd(again):
                 found = again
                 break
-    return [_columns_again(page, t) for t in found]
+    return [_columns_again(page, t) for t in found if _closed(t, drawn + more)]
+
+
+def _closed(t, drawn):
+    """Is something drawn along the sides of this table? The corner between a picture and a coloured
+    notice under it looks like a cell, but nothing is there on two of its sides."""
+    x0, y0, x1, y1 = t.bbox
+    along = {"top": [], "foot": [], "left": [], "right": []}
+    for d in drawn:
+        r = d["rect"]
+        if r.x1 < x0 - 4 or r.x0 > x1 + 4 or r.y1 < y0 - 4 or r.y0 > y1 + 4:
+            continue
+        parts = [fitz.Rect(i[1], i[2]).normalize() if i[0] == "l" else r for i in d["items"] if i[0] in ("l", "re", "qu")] if len(d["items"]) < 60 else [r]
+        for q in parts or [r]:
+            for side, v in (("top", y0), ("foot", y1)):
+                if min(abs(q.y0 - v), abs(q.y1 - v)) < 4:
+                    along[side].append((q.x0, q.x1))
+            for side, v in (("left", x0), ("right", x1)):
+                if min(abs(q.x0 - v), abs(q.x1 - v)) < 4:
+                    along[side].append((q.y0, q.y1))
+
+    def share(side, a, b):
+        done, at = 0.0, a
+        for p, q in sorted(along[side]):
+            p, q = max(p, at), min(q, b)
+            if q > p:
+                done, at = done + q - p, q
+        return done / max(b - a, 1)
+    return not (min(share("top", x0, x1), share("foot", x0, x1)) < 0.6 and min(share("left", y0, y1), share("right", y0, y1)) < 0.6)
+
+
+def _stripes(page, fills, drawn):
+    """The rows left white in a table with a coloured row and one without: drawings like those of the
+    rows beside them, for find_tables(). (No lines there: only the coloured rows would be found, each alone.)"""
+    rows = {}
+    for k, r, fill in fills:
+        if r.height > 9 and r.width > 14:
+            rows.setdefault((round(r.y0), round(r.y1)), []).append((k, r, fill))
+    rows = sorted((v for v in rows.values() if len(v) > 1), key=lambda v: v[0][1].y0)
+    same = lambda a, b: len(a) == len(b) and all(p[2] == q[2] and abs(p[1].x0 - q[1].x0) < 1 and abs(p[1].x1 - q[1].x1) < 1        # noqa: E731
+                                                 for p, q in zip(sorted(a, key=lambda c: c[1].x0), sorted(b, key=lambda c: c[1].x0)))
+    out, words = [], None
+    for n, (a, b) in enumerate(zip(rows, rows[1:])):
+        top, low, high = a[0][1].y1, b[0][1].y0, a[0][1].height
+        if not same(a, b) or not high * 0.5 < low - top < max(high * 3.2, 60):
+            continue
+        words = words or [fitz.Rect(w[:4]) for w in page.get_text("words")]
+        between = [(top, low)]
+        after = rows[n + 2] if n + 2 < len(rows) else None
+        if not (after and same(b, after)):          # the last row, if it is white
+            end = b[0][1].y1
+            foot = [w for w in words if end - 1 < w.y0 and w.y1 < end + (low - top) * 1.1 and a[0][1].x0 < w.x1 and w.x0 < max(c[1].x1 for c in a)]
+            if sum(any(c[1].x0 - 1 < w.x0 and w.x1 < c[1].x1 + 1 for w in foot) for c in b) > 1:
+                between.append((end, end + low - top))
+        for y0, y1 in between:
+            for k, r, _ in a:
+                box = fitz.Rect(r.x0, y0, r.x1, y1)
+                out.append(dict(drawn[k], rect=box, items=[("re", box, 1)]))
+    return out
 
 
 def _columns_again(page, t):

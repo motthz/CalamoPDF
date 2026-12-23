@@ -274,6 +274,19 @@ def why_not(text):
     return "Calamo non sa scrivere in questo alfabeto: il testo si può spostare o eliminare, non modificare."
 
 
+def _own_widths(buf, font):
+    """A font whose letters are all as wide is written by MuPDF with one width, that browsers may leave
+    wrong (they take away the letters not used, with their widths): the letters would be one over the
+    other. Said to be a font like the others, each letter has its width."""
+    if buf[:4] not in (b"\0\1\0\0", b"true"):
+        return font
+    where = {buf[k:k + 4]: struct.unpack(">I", buf[k + 8:k + 12])[0] for k in range(12, 12 + 16 * struct.unpack(">H", buf[4:6])[0], 16)}
+    post = where.get(b"post")
+    if post is None or not any(buf[post + 12:post + 16]):
+        return font
+    return fitz.Font(fontbuffer=buf[:post + 12] + bytes(4) + buf[post + 16:])
+
+
 class FontResolver:
     """Per-document font resolver with embedded-font reuse."""
 
@@ -335,6 +348,7 @@ class FontResolver:
                     more = unicode_font(self.doc, xref, buf, font)
                     if more:
                         font = fitz.Font(fontbuffer=more)
+                    font = _own_widths(more or buf, font)
             except Exception:
                 pass
             self._loaded[xref] = font
