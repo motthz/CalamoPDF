@@ -789,7 +789,7 @@ def by_hand(rows):
     if not 0 < len(rows) < 7:
         return False
     right, wide = max(r[2] for r, _ in rows), max(r[2] for r, _ in rows) - min(r[0] for r, _ in rows)
-    if len(rows) > 1 and wide < max(230, 17 * (rows[0][0][3] - rows[0][0][1])) and all(re.match(r"\s*([^\Wa-zà-ÿ_]|\+\d|\S+@|www\.|http)", t) for _, t in rows):
+    if len(rows) > 1 and wide < max(230, 17 * (rows[0][0][3] - rows[0][0][1])) and all(re.match(r"\s*([^\Wa-zà-ÿ_]|\+\d|\S+@|www\.|http|[\w-]+(\.[\w-]+)*\.[a-z]{2,}(/\S*)?\s*$)", t) for _, t in rows):
         return True
     for (p, a), (q, b) in zip(rows, rows[1:]):
         word = (b.split() or [""])[0]

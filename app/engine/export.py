@@ -105,7 +105,7 @@ def _paragraphs(b, upright):
     wide = right - min(l["bbox"][0] for l in b["lines"])
     middle = upright and len(b["lines"]) > 1 and _set([l["bbox"] for l in b["lines"]]) in ("center", "right")
     own = upright and LK.by_hand(LK.said(b["lines"]))
-    if middle and len(b["lines"]) < 9 and not own and _set([l["bbox"] for l in b["lines"]]) == "center":
+    if middle and len(b["lines"]) < 9 and not own:
         own = LK.ended_by_hand([(l["bbox"], _line_text(l)) for l in b["lines"]])
     prev, alone = None, False
     for l in b["lines"]:
@@ -452,6 +452,8 @@ def _write_table(word, cells, box, left, line=None):
                 e.set(qn("w:type"), "dxa")
                 mar.append(e)
             tbl._tbl.tblPr.append(mar)
+    top_of = lambda o: min(ch[1].y0 for l in o["lines"] for ch in l)            # noqa: E731
+    foot_of = lambda o: max(ch[1].y1 for l in o["lines"] for ch in l)           # noqa: E731
     for ri, row in enumerate(cells):
         for ci, c in enumerate(row):
             cell = tbl.cell(ri, ci)
@@ -503,6 +505,8 @@ def _write_table(word, cells, box, left, line=None):
                 a, z = min(l[0][1].x0 for l in lines) - q.x0, q.x1 - max(l[-1][1].x1 for l in lines)
                 return "center" if a > 6 and abs(a - z) < 3 else "right" if z <= 12 and a > z + 6 else None
             mode = side(c["lines"])
+            if mode != "right" and regular and _ends_with(c, [o[ci] for o in cells if len(o) > ci and o[ci] and o[ci]["lines"] and o[ci] is not c]):
+                mode = "right"
             if mode == "center":                    # (as long as its column is wide, but the others begin where it does)
                 x = min(l[0][1].x0 for l in c["lines"])
                 if any(o[ci] and o[ci]["lines"] and o[ci] is not c and abs(min(l[0][1].x0 for l in o[ci]["lines"]) - x) < 1
@@ -520,9 +524,12 @@ def _write_table(word, cells, box, left, line=None):
                 para.alignment = ALIGN.get(apart[0])
             else:
                 apart = None
-            above, below = min(ch[1].y0 for l in c["lines"] for ch in l) - q.y0, q.y1 - max(ch[1].y1 for l in c["lines"] for ch in l)
-            if above > 3 and abs(above - below) < 4:
+            above, below = top_of(c) - q.y0, q.y1 - foot_of(c)
+            level = [o for o in row if o and o["lines"] and o is not c and abs(top_of(o) - top_of(c)) < 1 and o["bbox"].y1 - foot_of(o) > above + 4]
+            if above > 3 and abs(above - below) < 4 and not level:
                 cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+            elif 1.5 < above < 12 and below > above - 1:
+                para.paragraph_format.space_before = Pt(above - 1)
             for li, (l, j) in enumerate(zip(c["lines"], c["joins"])):
                 pieces = LK.runs(l)
                 if j == "\n" and apart:
@@ -535,6 +542,15 @@ def _write_table(word, cells, box, left, line=None):
                 elif j:
                     _join(para, pieces)
                 _write_runs(para, pieces)
+
+
+def _ends_with(c, others):
+    """Does this amount end where those of its column do, that begin each at another place?"""
+    ends = lambda o: max(l[-1][1].x1 for l in o["lines"])                       # noqa: E731
+    begins = [round(min(l[0][1].x0 for l in o["lines"])) for o in others + [c] if abs(ends(o) - ends(c)) < 0.8]
+    text = "".join(ch[0] for l in c["lines"] for ch in l).strip()
+    return len(c["lines"]) == 1 and len(begins) > max(2, len(others) * 0.6) and len(set(begins)) > 1 and max(begins) - min(begins) > 2 \
+        and re.fullmatch(r"[-–+€$£%.,'\d\s]+", text) is not None
 
 
 def _upwards(lines):
@@ -836,7 +852,7 @@ def _margins(session, first, run=None):
             if not painted:
                 break
         else:
-            out = (out[0], 0, out[2], -1 if last == first + 1 and "foot" not in (run or {}) and any(r.y1 > size.height - 1.5 for r in painted) else out[3])
+            out = (out[0], 0, out[2], -1 if last == first + 1 and "foot" not in (run or {}) and any(r.y1 > size.height - 6 for r in painted) else out[3])
     return out
 
 

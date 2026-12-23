@@ -393,6 +393,19 @@ def _stripes(page, fills, drawn):
     return out
 
 
+def _with_wide(cols, words, top, low):
+    """The cells of a row of a table with these columns: where words go on from a column to the next they are one cell."""
+    out = []
+    for k, (a, b) in enumerate(cols):
+        on = k and (any(w[0] < a - 2 and w[2] > a + 2 for w in words) or any(
+            w[2] <= a + 2 and v[0] >= a - 2 and abs(w[3] - v[3]) < 1 and 0 < v[0] - w[2] < (w[3] - w[1]) * 0.27 for w in words for v in words))
+        if on:
+            first = max(n for n, c in enumerate(out) if c)
+            out[first] = (*out[first][:2], b, low)
+        out.append(None if on else (a, top, b, low))
+    return out
+
+
 def _rows_under(page, t, drawn):
     """A table where only the header has its cells coloured, and each row under it just a line at its foot
     (as style sheets draw them, a piece for each cell): those rows are of the table too. So are the
@@ -422,10 +435,11 @@ def _rows_under(page, t, drawn):
     for low in steps:
         own = [w for w in words if top < (w[1] + w[3]) / 2 < low and x0 < (w[0] + w[2]) / 2 < x1]
         one = any(abs(r.y0 - top) < 2 and abs(r.y1 - low) < 2 for r in groups)
-        if not own or low - top > max(90, 8 * (own[0][3] - own[0][1])) or not one and any(w[0] < a[1] - 2 and w[2] > a[1] + 2 for w in own for a in cols[:-1]) \
+        cells = [(x0, top, x1, low)] + [None] * (len(cols) - 1) if one else _with_wide(cols, own, top, low)
+        if not own or low - top > max(90, 8 * (own[0][3] - own[0][1])) or not one and sum(map(bool, cells)) < 2 \
                 or min(w[1] for w in own) - top > 3 * (own[0][3] - own[0][1]):
             break
-        rows.append(SimpleNamespace(cells=[(x0, top, x1, low)] + [None] * (len(cols) - 1) if one else [(a, top, b, low) for a, b in cols]))
+        rows.append(SimpleNamespace(cells=cells))
         top = low
     if len(rows) == len(t.rows):
         return t
