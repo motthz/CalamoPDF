@@ -1437,6 +1437,38 @@ def t_box_with_notes():
         ok(f"riquadro allargato con quello che ha dentro ({rot}°)", all(r in box() + (-2, -2, 2, 2) for k, r in where().items() if k != "Square"), (box(), where()))
 
 
+def t_centred():
+    """A centred paragraph is one and stays centred; words over each other are moved whole; an
+    added word looks like the text, not like the bold word beside it."""
+    html = ('prato casa prato <u>SOTTO</u> ombra albero stella stella EVID mare foglia casa seme luce casa mare strada prato seme stella '
+            '<b>GRASS</b> <a href="http://a.it">LINK</a> mare stella casa luce campo ombra pietra campo')
+    for family in ("serif", "sans-serif"):
+        d = fitz.open()
+        d.new_page(width=600, height=800).insert_htmlbox((60, 60, 300, 400), f'<p style="font-size:13px;font-family:{family};text-align:center">{html}</p>')
+        s = Session()
+        s.open_bytes(d.tobytes(), "x.pdf")
+        b = s.blocks(0)["blocks"]
+        ok(f"paragrafo centrato in un pezzo ({family})", len(b) == 1, [x["text"][:30] for x in b])
+        s.edit_block(0, b[0]["bbox"], b[0]["text"].replace("EVID mare", "EVID ombray").replace("GRASS", "GRASS nuova"))
+        lines = [(l["bbox"][0] + l["bbox"][2]) / 2 for q in s.doc[0].get_text("dict")["blocks"] for l in q["lines"]]
+        ok(f"paragrafo centrato resta centrato ({family})", max(lines) - min(lines) < 3, lines)
+        bold = "".join(z["text"] for q in s.doc[0].get_text("dict")["blocks"] for l in q["lines"] for z in l["spans"] if z["flags"] & 16)
+        ok(f"parola aggiunta dopo una in grassetto ({family})", bold.strip() == "GRASS", bold)
+        # another text laid over it in one piece, as Calamo does with what it cannot write again
+        o = fitz.open()
+        o.new_page(width=600, height=800).insert_htmlbox((60, 60, 300, 400), f'<p style="font-size:13px;font-family:{family}">Sopra per sbaglio</p>')
+        d = fitz.open()
+        p = d.new_page(width=600, height=800)
+        p.show_pdf_page(p.rect, o, 0)
+        p.insert_htmlbox((64, 64, 300, 400), f'<p style="font-size:13px;font-family:{family}">Altre parole qui e poi ancora</p>')
+        s = Session()
+        s.open_bytes(d.tobytes(), "x.pdf")
+        b = next(x for x in s.blocks(0)["blocks"] if x["text"].startswith("Altre"))
+        s.move_block(0, b["bbox"], 5, 100)
+        text = " ".join(s.doc[0].get_text().split())
+        ok(f"parole una sull'altra spostate intere ({family})", "Sopra per sbaglio" in text and "Altre parole qui e poi ancora" in text, text)
+
+
 def t_as_drawn():
     """Text that cannot be written again the same is moved as it is drawn, and not changed."""
     d = fitz.open()
@@ -1574,7 +1606,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

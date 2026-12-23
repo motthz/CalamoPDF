@@ -182,13 +182,126 @@ def lines(page, todo, flags):
         gone = _marked(page, glyphs, [q for l in todo for q in l["parts"]], _shown, flags)
         others = [fitz.Rect(g[2]) for g, z in zip(glyphs, gone) if not z and chr(g[0]).strip()]
         crossed = any((o & a).width > 0.6 and (o & a).height > 0.6 for a in areas for o in others)
-        if crossed and any(gone) and (_take(page, glyphs, gone) or form(page, todo, [], flags)):
-            return
+        if crossed and any(gone):
+            if _take(page, glyphs, gone) or form(page, todo, [], flags):
+                return
+            if unfold(page):
+                glyphs = _glyphs(page)
+                if _take(page, glyphs, _marked(page, glyphs, [q for l in todo for q in l["parts"]], _shown, flags)):
+                    return
     except Exception:
         pass
     for a in areas:
         page.add_redact_annot(a)
     _redact(page, **REDACT_KW)
+
+
+_NAMED = {b"Tf": "Font", b"Do": "XObject", b"gs": "ExtGState", b"sh": "Shading", b"cs": "ColorSpace", b"CS": "ColorSpace",
+          b"scn": "Pattern", b"SCN": "Pattern", b"BDC": "Properties", b"DP": "Properties"}
+_OWN_COLOURS = (b"/DeviceGray", b"/DeviceRGB", b"/DeviceCMYK", b"/Pattern")
+
+
+def _entries(doc, val):
+    """{key: value} of a dictionary, given as xref_get_key gives it."""
+    kind, text = val
+    if kind == "xref":
+        x = int(text.split()[0])
+    elif kind == "dict":
+        x = doc.get_new_xref()
+        doc.update_object(x, text)
+    else:
+        return {}
+    return {k: doc.xref_get_key(x, k) for k in doc.xref_get_keys(x)}
+
+
+def _value(kind, val):
+    return "/" + val.lstrip("/") if kind == "name" else fitz.get_pdf_str(val) if kind == "string" else val
+
+
+def unfold(page):
+    """Write in the page itself what it takes from elsewhere in one piece (forms), so that a
+    part of it can be changed without touching the rest. The page looks the same, or nothing is
+    changed. True if there was something to write."""
+    doc = page.parent
+    old, look = page.get_contents(), None
+    res = None
+    try:
+        at = page.xref                                 # the resources may be written higher in the tree
+        for _ in range(30):
+            res = doc.xref_get_key(at, "Resources")
+            if res[0] != "null":
+                break
+            at = int(doc.xref_get_key(at, "Parent")[1].split()[0])
+        kept = doc.xref_get_key(page.xref, "Resources")
+        done, count = False, 0
+        for _ in range(4):                              # a form may hold others
+            here = _entries(doc, res)
+            groups = {k: _entries(doc, v) for k, v in here.items() if v[0] in ("dict", "xref") and k in _NAMED.values()}
+            data, out, last, args = page.read_contents(), [], 0, None
+            for t, a, b in _tokens(data):
+                if t != b"Do" or args is None:
+                    args = (t, a) if t[:1] == b"/" else None
+                    continue
+                name, start = args[0][1:].decode("latin-1"), args[1]
+                args = None
+                kind, val = groups.get("XObject", {}).get(name, ("null", ""))
+                if kind != "xref":
+                    continue
+                x = int(val.split()[0])
+                if doc.xref_get_key(x, "Subtype")[1] != "/Form" or doc.xref_get_key(x, "OC")[0] != "null":
+                    continue
+                own = doc.xref_get_key(x, "Resources")
+                if own[0] == "null":
+                    return False
+                count += 1
+                if count > 60:
+                    return False
+                for key, val in _entries(doc, own).items():
+                    if key in _NAMED.values():
+                        groups.setdefault(key, {}).update({f"u{x}_{k}": v for k, v in _entries(doc, val).items()})
+                inner, piece, end, ops = doc.xref_stream(x) or b"", [], 0, []
+                for u, c, d in _tokens(inner):
+                    if u[:1] == b"/":
+                        ops.append((u, c, d))
+                    elif u in _NAMED:
+                        n = ops[-1:] if u in (b"BDC", b"DP") else ops[:1] if u == b"Tf" else ops[-1:]
+                        if n and not (u in (b"cs", b"CS") and n[0][0] in _OWN_COLOURS) and not (u in (b"BDC", b"DP") and len(ops) != 2):
+                            piece += [inner[end:n[0][1]], b"/u%d_" % x, n[0][0][1:]]
+                            end = n[0][2]
+                        ops = []
+                    elif u[:1].isalpha() or u in (b"'", b'"', b"T*"):
+                        ops = []
+                nums = lambda key: [float(v) for v in re.findall(r"-?\d*\.?\d+", doc.xref_get_key(x, key)[1])]       # noqa: E731,B023
+                m, box = nums("Matrix") or [1, 0, 0, 1, 0, 0], nums("BBox")
+                head = b"q " + b" ".join(b"%.6f" % v for v in m) + b" cm "
+                if len(box) == 4:
+                    head += b"%.4f %.4f %.4f %.4f re W n " % (box[0], box[1], box[2] - box[0], box[3] - box[1])
+                out += [data[last:start], head, b"\n"] + piece + [inner[end:], b"\nQ "]
+                last = b
+            if not out:
+                break
+            if look is None:
+                look = page.get_pixmap(dpi=60, annots=False).samples, [g[:2] for g in _glyphs(page)], len(PG.drawings(page))
+            text = "<<" + "".join(f"/{k} {_value(*v)}" for k, v in here.items() if k not in groups)
+            text += "".join(f"/{k}<<" + "".join(f"/{n} {_value(*v)}" for n, v in g.items()) + ">>" for k, g in groups.items()) + ">>"
+            new = doc.get_new_xref()
+            doc.update_object(new, text)
+            doc.xref_set_key(page.xref, "Resources", f"{new} 0 R")
+            res = ("xref", f"{new} 0 R")
+            _content(page, b"".join(out) + data[last:])
+            done = True
+        if not done:
+            return False
+        now = page.get_pixmap(dpi=60, annots=False).samples
+        same = len(now) == len(look[0]) and (now == look[0] or max(abs(u - v) for u, v in zip(now, look[0]) if u != v) < 12)
+        if same and [g[:2] for g in _glyphs(page)] == look[1] and len(PG.drawings(page)) == look[2]:
+            return True
+    except Exception:
+        if res is None:
+            return False
+    doc.xref_set_key(page.xref, "Resources", _value(*kept) if kept[0] != "null" else "null")
+    doc.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{c} 0 R" for c in old) + "]")
+    return False
 
 
 def _content(page, data):
@@ -225,6 +338,7 @@ def only(page, boxes, flags):
         if m == n and done:
             return True
         _content(page, data)
+        return bool(unfold(page) and tidy()[1])
     except Exception:
         pass
     return False

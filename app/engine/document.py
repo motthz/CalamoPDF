@@ -766,7 +766,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         i = 0
         while i < len(tops):
             ra, a = tops[i]
-            k = next((k for k in range(i + 1, len(tops)) if ra.y1 - 2 < tops[k][0].y0 < ra.y1 + 30
+            tight = max(2, _shown(page, a["lines"][-1]["bbox"]).height * 0.35)          # lines close to each other
+            k = next((k for k in range(i + 1, len(tops)) if ra.y1 - tight < tops[k][0].y0 < ra.y1 + 30
                       and tops[k][0].x0 < ra.x1 and tops[k][0].x1 > ra.x0 and self._continues(page, a, tops[k][1])), None)
             if k is None:
                 i += 1
@@ -803,7 +804,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         last, first = la[-1], lb[0]
         sa, sb = last["spans"][-1], first["spans"][0]
         text, size = last["text"].rstrip(), sa["size"]
-        if not text or text[-1] in ".:;!?" or not first["text"][:1].islower() or abs(size - sb["size"]) > 0.1 \
+        if not text or text[-1] in ".:;!?" or abs(size - sb["size"]) > 0.1 \
                 or F.family_key(sa["font"]) != F.family_key(sb["font"]):
             return False
         # the same distance from line to line
@@ -813,6 +814,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if abs(gap - step) > size * 0.08 if step > 0 else not size < gap < size * 1.7:
             return False
         A, B, wide = last["bbox"], first["bbox"], max(ra.width, rb.width)
+        if not first["text"][:1].islower():
+            # a name, perhaps: when the paragraph is one already, and the word had no room above
+            word = first["text"].split(" ")[0]
+            if len(la) < 2 or not word[:1].isalpha() or A.width + B.width * (len(word) + 1) / len(first["text"]) < wide:
+                return False
         if A.width < size * 15 or A.width < wide * 0.75:
             return False
         if abs(ra.x0 - rb.x0) < 1.5 and abs(A.x0 - ra.x0) < 1.5 and abs(B.x0 - ra.x0) < 1.5:
@@ -1095,6 +1101,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             # centred or against the right edge: every line, also one as wide as the paragraph
             seen = {self._align(l["ink"], brect) for l in lines if brect.width - l["ink"].width >= 13}
             common = seen.pop() if len(seen) == 1 and all(b > a for a, b in zip(rows, rows[1:])) else None
+            # (lines almost as wide as each other, too: none begins where the others do)
+            mid = [(l["ink"].x0 + l["ink"].x1) / 2 for l in lines]
+            left, right = [l["ink"].x0 for l in lines], [l["ink"].x1 for l in lines]
+            if len(lines) > 2 and max(mid) - min(mid) < 1 and min(max(left) - min(left), max(right) - min(right)) > 1.5 and not style.get("align"):
+                common, edges = "center", []
 
             # the last line may be the widest: the column is as wide as the paragraphs around it
             edge = brect.x1

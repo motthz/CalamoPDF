@@ -89,6 +89,39 @@ def links_in(page, box):
             if l.get("xref") and fitz.Rect(l["from"]) in box]
 
 
+def _steps(a, b):
+    """How the words a became b, as difflib says it: keeping the most words, spaces count little."""
+    n, m = len(a), len(b)
+    if n * m > 4e5:
+        return difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if n * m < 4e6 else [("replace", 0, n, 0, m)]
+    worth = [len(w) + 9 if w[0].isalnum() else 1 if w.isspace() else 5 for w in a]
+    best = [[0] * (m + 1) for _ in range(n + 1)]                 # of what follows
+    for i in range(n - 1, -1, -1):
+        w, v, row, below = a[i], worth[i], best[i], best[i + 1]
+        for j in range(m - 1, -1, -1):
+            row[j] = max(row[j + 1], below[j], below[j + 1] + v if w == b[j] else 0)
+    same, i, j = [], 0, 0
+    while i < n and j < m:
+        if a[i] == b[j] and best[i][j] == best[i + 1][j + 1] + worth[i]:
+            same.append((i, j))
+            i, j = i + 1, j + 1
+        elif best[i][j] == best[i + 1][j]:
+            i += 1
+        else:
+            j += 1
+    out, i, j = [], 0, 0
+    for x, y in same + [(n, m)]:
+        if x > i or y > j:
+            out.append(("replace", i, x, j, y))
+        if x < n:
+            if out and out[-1][0] == "equal" and out[-1][2] == x:
+                out[-1] = ("equal", out[-1][1], x + 1, out[-1][3], y + 1)
+            else:
+                out.append(("equal", x, x + 1, y, y + 1))
+        i, j = x + 1, y + 1
+    return out
+
+
 class Trace:
     """What became of each character of a text when it was changed, also in several places at
     once. styles(old): the look of the new ones. at(a, b): where that stretch is now."""
@@ -111,7 +144,7 @@ class Trace:
         a, b = cut(old[p:len(old) - q]), cut(new[p:len(new) - q])
         self.origin, self.swaps = list(range(p)), []
         i = p
-        for kind, a0, a1, b0, b1 in (difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if len(a) * len(b) < 4e6 else [("replace", 0, len(a), 0, len(b))]):
+        for kind, a0, a1, b0, b1 in _steps(a, b):
             was, now = "".join(a[a0:a1]), "".join(b[b0:b1])
             if kind == "equal":
                 self.origin += range(i, i + len(was))
@@ -128,12 +161,22 @@ class Trace:
                 self.origin += range(i + len(was) - t, i + len(was))
             i += len(was)
         self.origin += range(i, len(old))
+        for k, (i0, i1, j0, j1) in enumerate(self.swaps):
+            # " word" added after a bold one is "word " before the next: it is not bold too
+            if i0 == i1 and j1 > j0 and new[j0] == " " and j1 < len(new) and new[j1] == " " and i0 < len(old) and old[i0] == " ":
+                self.origin[j0], self.origin[j1] = i0, None
+                self.swaps[k] = (i0 + 1, i0 + 1, j0 + 1, j1 + 1)
 
     def styles(self, looks):
         out = [None if o is None else looks[o] for o in self.origin]
+        alike = lambda x, y: x is y or all(x.get(k) == y.get(k) for k in ("font", "size", "color", "flags"))      # noqa: E731
         for i0, i1, j0, j1 in self.swaps:
             if i0 == 0 or i0 < len(looks) and (self.old[i0 - 1] == "\n" or self.old[i0 - 1] == " " and i1 > i0):
                 near = looks[i0]                        # a word in place of another, or the start of a line
+            elif i0 == i1 and 1 < i0 < len(looks) and self.old[i0 - 1] == " " and self.old[i0 - 2] != " " and self.old[i0] != " ":
+                # a word added between two that look different: as most of the text
+                u, v = looks[i0 - 2], looks[i0]
+                near = u if alike(u, v) else max(looks, key=lambda x: sum(alike(x, y) for y in looks))
             else:
                 near = looks[i0 - 1]
             out[j0:j1] = [near] * (j1 - j0)
