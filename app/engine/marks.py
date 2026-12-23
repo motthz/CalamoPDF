@@ -278,6 +278,43 @@ def _bands(page):
     return out
 
 
+def tables(page):
+    """The tables of a page (pages.table_page) as find_tables() gives them. The colour behind
+    single words is no cell, and cells with a border each, close to each other (as browsers draw
+    them), are one table."""
+    drawn = page.get_drawings()
+    fills = [(k, fitz.Rect(d["rect"]), d["fill"]) for k, d in enumerate(drawn) if d.get("type") == "f" and d.get("fill")
+             and d["rect"].width > 3 and d["rect"].height > 3 and (len(d["items"]) == 1 or len(d["items"]) == 4)]
+    less = set()
+    if 1 < len(fills) < 800:
+        words = [fitz.Rect(w[:4]) for w in page.get_text("words")]
+        hugs = []
+        for k, r, fill in fills:
+            on = [w for w in words if w.y0 < (r.y0 + r.y1) / 2 < w.y1 and w.x1 > r.x0 + 0.5 and w.x0 < r.x1 - 0.5]
+            high = max((w.height for w in on), default=0)
+            hugs.append(bool(on) and r.height < high * 1.4 and abs(min(w.x0 for w in on) - r.x0) < high * 0.35 and abs(max(w.x1 for w in on) - r.x1) < high * 0.35)
+        for (k, r, fill), hug in zip(fills, hugs):
+            if any(q[0] != k and q[2] == fill and abs(q[1]) > abs(r) * 1.05 and r in q[1] + (-0.5, -0.5, 0.5, 0.5) for q in fills):
+                less.add(k)
+            elif hug and not any(not h and q[2] == fill and abs(q[1].y0 - r.y0) < 1 and abs(q[1].y1 - r.y1) < 1 for q, h in zip(fills, hugs)):
+                less.add(k)
+    kw = {"paths": [d for k, d in enumerate(drawn) if k not in less]} if less else {}
+
+    def odd(found):
+        """Slivers for cells, or tables one beside the other as cells are?"""
+        if any(c and (c[2] - c[0] < 5 or c[3] - c[1] < 5) for t in found for row in t.rows for c in row.cells):
+            return True
+        boxes = [fitz.Rect(t.bbox) for t in found]
+        return any(a.x0 - 5 < b.x1 and b.x0 - 5 < a.x1 and a.y0 - 5 < b.y1 and b.y0 - 5 < a.y1 for k, a in enumerate(boxes) for b in boxes[k + 1:])
+    found = page.find_tables(**kw).tables
+    if odd(found):
+        for snap in (4.5, 6):
+            again = page.find_tables(snap_tolerance=snap, **kw).tables
+            if again and not odd(again):
+                return again
+    return found
+
+
 def find(page, lines, flags):
     """The marks of these lines (Session._line_list): each with the line it is on and the
     characters of the line it goes with, first and one past the last."""

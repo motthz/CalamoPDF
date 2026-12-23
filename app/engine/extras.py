@@ -161,11 +161,11 @@ class ExtrasMixin:
         page = self.doc[index]
         try:
             alone, _keep = table_page(page)
-            found = alone.find_tables()
+            found = MK.tables(alone)
         except Exception:
             return []
         out = []
-        for t in found.tables:
+        for t in found:
             rows = []
             for row in t.rows:
                 cells = [(fitz.Rect(c) if c else None) for c in row.cells]
@@ -478,6 +478,29 @@ class ExtrasMixin:
                for o in self.objects(page.number)]
         return out + [(_shown(page, w.rect), w.xref, "solid") for w in page.widgets() or []]
 
+    def _own_borders(self, drawn, page, top, bot):
+        """(top, bottom) of the rows of a table where every cell has a border of its own, with a
+        little room between them (as browsers draw them); None for the others."""
+        if len(top) < 2:
+            return None
+        lines = []
+        for d in drawn:
+            for i in d["items"]:
+                if i[0] not in ("l", "re", "qu"):
+                    continue
+                q = _shown(page, fitz.Rect(i[1], i[2]).normalize() if i[0] == "l" else i[1] if i[0] == "re" else i[1].rect)
+                if q.width > 5:
+                    lines += [(q.y0 + q.y1) / 2] if q.height < 2.5 else [q.y0, q.y1] if d.get("color") else []
+        first, last = [min(lines, key=lambda y: abs(y - top[0]), default=top[0])], []
+        for i in range(1, len(top)):
+            near = sorted(y for y in lines if abs(y - (top[i] + bot[i - 1]) / 2) < 5)
+            if not near or not 1.4 < near[-1] - near[0] < 7:
+                return None
+            last.append(near[0])
+            first.append(near[-1])
+        last.append(min(lines, key=lambda y: abs(y - bot[-1])))
+        return first, last
+
     def _reshape(self, page, t, r, op):
         """How the drawing of a table changes when a row is added under r, or r is taken away:
         (drawings, how each piece changes (lift.bend), height of the row, the rows as they will
@@ -497,6 +520,37 @@ class ExtrasMixin:
                  and not any(top[i] + tol < q.y0 and q.y1 < bot[i] - tol for _, _, q in mine for i in range(n)))
         k = n - 1 if still else r
         ys = lambda pts, f: [[fitz.Point(q.x, f(q.y)) for q in pts]]
+        apart = self._own_borders([d for _, d, _ in mine], page, top, bot)
+        if apart:
+            # every cell has its own border: what is drawn of a row is all between its two lines
+            top, bot = apart
+            like = 1 if op == "add" and r == 0 and n > 1 else r
+            gap = top[1] - bot[0]
+            h = bot[like] - top[like] + gap
+            at = bot[r] + gap if op == "add" else top[r]
+            its = lambda pts, i: min(q.y for q in pts) >= top[i] - gap / 2 and max(q.y for q in pts) <= bot[i] + gap / 2       # noqa: E731
+
+            def how(pts):
+                a, b = min(q.y for q in pts), max(q.y for q in pts)
+                if op == "delete" and its(pts, r):
+                    return []
+                line = at - gap / 2 if op == "add" else bot[r] + gap / 2
+                if op == "delete" and r == n - 1:
+                    line = top[r] - gap / 2
+                move = h if op == "add" else -h
+                if op == "add" and r == n - 1 and a < top[r] - gap / 2 and b > bot[r]:            # the frame around them all
+                    out = ys(pts, lambda y: y + h if y > top[r] else y)
+                else:
+                    out = ys(pts, lambda y: y + move if y > line else y)
+                if op == "add" and its(pts, like):
+                    out += ys(pts, lambda y: y + at - top[like])
+                return out
+            down = lambda row, dy: [fitz.Rect(c.x0, c.y0 + dy, c.x1, c.y1 + dy) for c in row]
+            if op == "add":
+                after = [list(x) for x in rows[:r + 1]] + [down(rows[like], at - top[like])] + [down(x, h) for x in rows[r + 1:]]
+            else:
+                after = [list(x) for x in rows[:r]] + [down(x, -h) for x in rows[r + 1:]]
+            return [i for i, _, _ in mine], how, h, after, True
         if op == "add":
             like = k - 1 if still else 1 if k == 0 and n > 1 else k
             a0, a1, cut = top[like], bot[like], bot[k]
@@ -646,6 +700,10 @@ class ExtrasMixin:
             old = page.get_contents()
             area = box + (-3, -3, 3, 3)
             bent = bool(mine) and LIFT.bend(page, mine, area, how)
+            if mine and not bent and LIFT.unfold(page):         # drawn from elsewhere in one piece
+                mine, how, high, after, whole = self._reshape(page, t, r, op)
+                old = page.get_contents()
+                bent = LIFT.bend(page, mine, area, how)
             if bent and op == "add":                    # first the room for it
                 self.doc.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{c} 0 R" for c in old) + "]")
             if bent:

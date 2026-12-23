@@ -488,10 +488,19 @@ def bend(page, mine, area, how):
             if len(chosen) < len(mine) or any(max(abs(u - v) for u, v in zip(box(paths[j][4]), shown[k])) > room[k] for j, k in chosen.items()):
                 continue
             out, last, less = [], 0, set()
+
+            def wide(pts):
+                """A clipping large enough for before and after: what it holds is moved later."""
+                new = (how(pts) or [pts])[0]
+                lo, hi = min(q.y for q in pts), max(q.y for q in pts)
+                le, ri = min(q.x for q in pts), max(q.x for q in pts)
+                side = lambda v, w, a, b: min(v, w) if v - a <= b - v else max(v, w)       # noqa: E731
+                return [fitz.Point(side(q.x, z.x, le, ri), side(q.y, z.y, lo, hi)) for q, z in zip(pts, new)]
             for j, (a, b, op, cut, ps, state) in enumerate(paths):
                 if j not in chosen and not (op == b"n" and cut and box(ps) in fitz.Rect(area)):
                     continue
-                new = [write(m, ops, q) for m, ops, pts in ps for q in (how(pts)[:1] or [pts] if cut else how(pts))]
+                new = [write(m, ops, q) for m, ops, pts in ps 
+                       for q in (how(pts) if not cut else how(pts)[:1] or [pts] if _holds_picture(data, b) else [wide(pts)])]
                 if not new:
                     less.add(chosen[j])
                 out += [data[last:a], state] + ([b" ".join(new), (b" " + cut if cut else b"") + b" " + op] if new else [])
@@ -502,6 +511,18 @@ def bend(page, mine, area, how):
             page.parent.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{c} 0 R" for c in old) + "]")
     except Exception:
         page.parent.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{c} 0 R" for c in old) + "]")
+    return False
+
+
+def _holds_picture(data, at):
+    """True if the clipping made just before this place cuts a picture or a shade."""
+    deep, data = 0, bytes(data[at:])
+    for t, _, _ in _tokens(data):
+        deep += (t == b"q") - (t == b"Q")
+        if deep < 0:
+            return False
+        if t in (b"Do", b"sh", b"BI"):
+            return True
     return False
 
 

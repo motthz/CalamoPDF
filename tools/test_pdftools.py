@@ -1590,7 +1590,7 @@ def t_drawn_highlight():
             ok("evidenziatore disegnato: via con le parole", not strips, strips)
         else:
             w = p.search_for("evidenziato")[0]
-            ok(f"evidenziatore disegnato: frase {how}", len(strips) == 1 and max(abs(u - v) for u, v in zip(strips[0], w)) < 2.5, (strips, w))
+            ok(f"evidenziatore disegnato: frase {how}", len(strips) == 1 and max(abs(strips[0][k] - w[k]) for k in (0, 2, 3)) < 2.5, (strips, w))
             ok(f"evidenziatore disegnato: sopra lo sfondo ({how})", p.get_pixmap(clip=(strips[0].x0 + 1, strips[0].y0 + 1, strips[0].x0 + 2, strips[0].y0 + 2)).pixel(0, 0)[2] < 60)
 
 
@@ -1631,11 +1631,59 @@ def t_row_of_a_table():
     b = next(b for b in s.blocks(0)["blocks"] if "Prezzo" in b["text"])
     s.edit_block(0, b["bbox"], b["text"].replace("Prezzo unitario", "Prezzo").replace("Quantità", "Pezzi"))
     a, c = line("Prezzo"), line("Pezzi")
-    ok("riga di tabella: a destra resta a destra", a and abs(a[2] - was["Prezzo unitario"][2]) < 1.5 and abs(a[1] - was["Prezzo unitario"][1]) < 3, (a, was))
+    ok("riga di tabella: a destra resta a destra", a and abs(a[2] - was["Prezzo unitario"][2]) < 1.5 and abs(a[3] - was["Prezzo unitario"][3]) < 3, (a, was))
     ok("riga di tabella: al centro resta al centro", c and abs((c[0] + c[2]) - (was["Quantità"][0] + was["Quantità"][2])) < 3, (c, was))
     ok("riga di tabella: le altre celle ferme", line("12") == was["12"] and line("1.250,00") == was["1.250,00"])
     s.undo()
     ok("riga di tabella: un solo passo da annullare", line("Prezzo unitario") == was["Prezzo unitario"] and line("Quantità") == was["Quantità"])
+
+
+def t_clipped_cells():
+    """Cells each with a clipping of its own (as Word writes them): a row added or taken away moves the right words."""
+    d = fitz.open()
+    p = d.new_page()
+    for r in range(4):
+        p.draw_line((60, 100 + 30 * r), (460, 100 + 30 * r))
+    for c in range(3):
+        p.draw_line((60 + 200 * c, 100), (60 + 200 * c, 190))
+    p.insert_text((70, 90), "Sopra", fontname="helv")
+    p.clean_contents()
+    more = "".join(f"\nq {62 + 200 * c} {714 - 30 * r} 196 26 re W* n BT /helv 11 Tf {70 + 200 * c} {723 - 30 * r} Td (R{r}C{c}) Tj ET Q" for r in range(3) for c in range(2))
+    x = p.get_contents()[0]
+    d.update_stream(x, d.xref_stream(x) + more.encode())
+    rows = [[f"R{r}C{c}" for c in range(2)] for r in range(3)]
+    for op, r, want in (("add", 0, rows[:1] + [["", ""]] + rows[1:]), ("add", 2, rows + [["", ""]]), ("delete", 0, rows[1:]), ("delete", 1, rows[:1] + rows[2:])):
+        s = Session()
+        s.open_bytes(d.tobytes(), "x.pdf")
+        got = s.table_row(0, 0, r, op)["cells"]
+        ok(f"celle ritagliate: {op} {r}", got == want, got)
+
+
+def t_cells_with_borders():
+    """Cells with a border each, as browsers draw them, are one table; a row added or taken away
+    leaves the others as they were. The colour behind some words is no cell."""
+    rows = [["Voce", "Quantità", "Prezzo"], ["Sedie da ufficio", "12", "1.250,00"], ["Tavolo", "1", "99,90"], ["Lampada", "3", "45,00"]]
+    d = fitz.open()
+    p = d.new_page()
+    p.insert_htmlbox((60, 60, 400, 400), "<table>" + "".join("<tr>" + "".join(f'<td style="border:1px solid black;padding:4px;{"background-color:#ddeeff" if k == 0 else ""}">{c}</td>' for c in r) + "</tr>"
+                     for k, r in enumerate(rows)) + "</table><p>Sotto la tabella</p>")
+    p.draw_rect(p.search_for("Tavolo")[0], color=None, fill=(1, 1, 0), overlay=False)
+    data = d.tobytes()
+
+    def frames(s):
+        """The thin lines across, by height."""
+        return sorted({round(i[1].y0) for q in s.doc[0].get_drawings() for i in q["items"] if i[0] == "re" and i[1].height < 2 and i[1].width > 20})
+    s = Session()
+    s.open_bytes(data, "x.pdf")
+    cells = lambda: [[" ".join((c or "").split()).replace("ﬁ", "fi").replace("ﬃ", "ffi") for c in r] for r in s.table_cells(0, 0)["cells"]]      # noqa: E731
+    ok("celle con il loro bordo: una tabella", len(s.tables(0)["tables"] if isinstance(s.tables(0), dict) else s.tables(0)) == 1 and cells() == rows, cells())
+    was = frames(s)
+    s.table_row(0, 0, 1, "add")
+    ok("celle con il loro bordo: riga aggiunta", cells() == rows[:2] + [["", "", ""]] + rows[2:] and len(frames(s)) == len(was) + 2, (cells(), was, frames(s)))
+    s.edit_table(0, 0, [{"r": 2, "c": 0, "text": "Armadio"}])
+    ok("celle con il loro bordo: riga scritta", cells()[2] == ["Armadio", "", ""], cells())
+    s.table_row(0, 0, 2, "delete")
+    ok("celle con il loro bordo: riga tolta, tutto come prima", cells() == rows and max(abs(u - v) for u, v in zip(frames(s), was)) <= 1 and len(frames(s)) == len(was), (cells(), was, frames(s)))
 
 
 def t_as_drawn():
@@ -1775,7 +1823,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

@@ -42,6 +42,8 @@
 - **Word ed Excel**: le parole che escono dal bordo di una tabella non vengono più perse, restano nella loro cella.
 - **Evidenziatore di Word**: nei PDF creati da Word il giallo segue le sue parole quando sposti, ingrandisci, modifichi o elimini il testo (prima restava dov'era).
 - **Righe di una tabella** modificate direttamente sulla pagina: ogni testo resta nella sua cella, a destra o al centro com'era (prima andava a capo sopra la riga sotto o usciva dal bordo).
+- **Tabelle con un bordo per ogni cella** (come quelle delle pagine web): sono riconosciute come una tabella sola, anche in Word ed Excel, e si possono aggiungere e togliere righe senza rovinarne l'aspetto; una parola evidenziata dentro una cella non viene più presa per un'altra colonna.
+- **Tabelle di Word con le celle ritagliate**: aggiungere una riga la metteva in fondo invece che dove chiesto, e toglierne una faceva sparire anche le scritte di quelle sotto. Ora la riga va al suo posto e le altre restano intere.
 - **Parole con le lettere distanziate** (T i t o l o): si leggono, cercano, sostituiscono ed esportano come parole intere.
 - Un menu aperto non viene più coperto dagli avvisi in basso nelle finestre piccole.
 - **File danneggiati**: un PDF tagliato a metà si apre con le pagine che si possono leggere, dice quali mancano, e si può modificare, salvare e unire (prima le modifiche fallivano).

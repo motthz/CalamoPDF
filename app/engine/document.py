@@ -7,6 +7,7 @@ import difflib
 import itertools
 import os
 import re
+import unicodedata
 
 import pymupdf as fitz
 import numpy as np
@@ -1081,7 +1082,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 return False
             tid = at[0]
             text = self._cell_text(spans, tables[tid]["rows"][at[1]][at[2]])
-            if " ".join(text.split()) != " ".join(a.split()):
+            if " ".join(unicodedata.normalize("NFKC", text).split()) != " ".join(unicodedata.normalize("NFKC", a).split()):
                 return False                            # there is more in the cell
             changes.append({"r": at[1], "c": at[2], "text": b})
         if not changes:

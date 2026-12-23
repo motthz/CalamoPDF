@@ -18,6 +18,7 @@ from openpyxl.utils import get_column_letter
 
 from . import fonts as F
 from . import looks as LK
+from . import marks as MK
 from .pages import table_page
 
 HAND_FONT = "Segoe Print"
@@ -27,7 +28,7 @@ def _tables(page):
     """The tables of a page, in displayed coordinates."""
     try:
         page, _tables.keep = table_page(page)       # the tables read their text from this page
-        return [t for t in page.find_tables().tables if t.row_count >= 2 and t.col_count >= 2]
+        return [t for t in MK.tables(page) if t.row_count >= 2 and t.col_count >= 2]
     except Exception:
         return []
 

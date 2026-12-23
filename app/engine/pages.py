@@ -414,7 +414,9 @@ def together(d, page=None, flags=None):
             usual = gaps[len(gaps) // 2]
             if usual > chars[0][0]["size"] * 0.7 or len(put) < 0.55 * sum(1 for x, y in zip(chars, chars[1:]) if x[1]["c"] != " " or y[1]["c"] != " ") / 2:
                 continue
-            extra = {id(chars[k][1]) for k in put if gap(k) < usual * 1.5 and chars[k - 1][1]["c"] != " " and chars[k + 1][1]["c"] != " "}
+            beside = lambda k: [chars[k + n][1] for n in (-1, 1) if chars[k + n][1]["c"] == " "]     # noqa: E731,B023
+            # (one next to a space that is written would make two)
+            extra = {id(chars[k][1]) for k in put if any(not c.get("synthetic") for c in beside(k)) or (gap(k) < usual * 1.5 and not beside(k))}
             for s in l["spans"]:
                 s["chars"] = [c for c in s["chars"] if id(c) not in extra]
             whole = []                                  # (each letter may come as a piece of its own)
