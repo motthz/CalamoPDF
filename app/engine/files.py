@@ -6,7 +6,7 @@ import re
 import pymupdf as fitz
 
 from .editing import parse_pages
-from .pages import carry_document, copy_pages, insert, mend, settle, sub_toc, take
+from .pages import carry_document, copy_pages, insert, mend, read_toc, settle, sub_toc, take, write_toc
 from .storage import gc, open_pdf
 
 
@@ -45,10 +45,10 @@ def merge(items, out_path, bookmarks=True):
         if bookmarks:
             toc.append([1, os.path.splitext(it.get("name") or "Documento")[0], start + 1])
             # the bookmarks of each file go under its own
-            toc += [[lvl, title, page + start] for lvl, title, page in sub_toc(doc.get_toc(simple=True), pages, level=1)]
+            toc += [[lvl, title, page + start if page >= 1 else -1, d] for lvl, title, page, d in sub_toc(read_toc(doc), pages, level=1)]
     if bookmarks:
         try:
-            out.set_toc(toc)
+            write_toc(out, toc)
         except Exception:
             out.set_toc([t for t in toc if t[0] == 1])
     out.save(out_path, garbage=gc(out, 3), deflate=True)

@@ -379,9 +379,9 @@ def mend(doc):
     except Exception:
         pass
     try:
-        toc = sub_toc(doc.get_toc(simple=False), good)
+        toc = sub_toc(read_toc(doc), good, all_=True)
         if toc:
-            out.set_toc(toc)
+            write_toc(out, toc)
         out.set_metadata({k: v for k, v in doc.metadata.items() if k in ("title", "author", "subject", "keywords") and v})
     except Exception:
         pass
@@ -524,18 +524,65 @@ def table_page(page):
 
 
 # ---------------------------------------------------------------------- pages as parts of a document
-def sub_toc(toc, pages, level=0):
+def goal(doc, link):
+    """Where a link or a bookmark of get_links / get_toc arrives on its page, in the file's own
+    coordinates (None: just the page). A destination with a name is given in those already."""
+    to, n = link.get("to"), link.get("page", -1)
+    if not isinstance(to, (tuple, list, fitz.Point)) or not isinstance(n, int) or not 0 <= n < len(doc):
+        return None
+    return fitz.Point(to) if link["kind"] == fitz.LINK_NAMED else fitz.Point(to) * ~ctm(doc[n])
+
+
+def read_toc(doc):
+    """doc.get_toc(simple=False), where a bookmark that goes to a named place says which place
+    it is: set_toc would write it with no destination at all."""
+    toc = doc.get_toc(simple=False)
+    for t in toc:
+        d = t[3]
+        if d.get("kind") == fitz.LINK_NAMED and t[2] >= 1:
+            at = goal(doc, {**d, "page": t[2] - 1})
+            d.pop("nameddest", None)
+            d.update(kind=fitz.LINK_GOTO, page=t[2] - 1)
+            d["to"] = at * ctm(doc[t[2] - 1]) if at else None
+        if t[2] < 1 and d.get("kind") == fitz.LINK_GOTO:
+            d["kind"] = fitz.LINK_NONE
+    return toc
+
+
+def write_toc(doc, toc):
+    """doc.set_toc() with the places as they are seen ("to", displayed; the top of the page if
+    missing): PyMuPDF gets them wrong on turned and cropped pages."""
+    rows = []
+    for lvl, title, page, *rest in toc:
+        d = dict(rest[0]) if rest and isinstance(rest[0], dict) else {"kind": fitz.LINK_GOTO if page >= 1 else fitz.LINK_NONE}
+        to = d.pop("to", None) if d.get("kind") in (fitz.LINK_GOTO, fitz.LINK_NONE) else None
+        rows.append(([lvl, title, page if page >= 1 else -1, d], to))
+    doc.set_toc([r for r, _ in rows])
+    for x, ((_, _, page, d), to) in zip(doc.get_outline_xrefs(), rows):
+        if page < 1 or d.get("kind") != fitz.LINK_GOTO:
+            continue
+        p = doc[page - 1]
+        at = fitz.Point(to) if to else fitz.Point(0, 0)
+        at = fitz.Point(min(max(at.x, 0), p.rect.x1), min(max(at.y, 0), p.rect.y1)) * ~ctm(p)
+        doc.xref_set_key(x, "A", "<</S/GoTo/D[%d 0 R/XYZ %g %g %g]>>" % (p.xref, at.x, at.y, d.get("zoom") or 0))
+
+
+def sub_toc(toc, pages, level=0, all_=False):
     """The bookmarks that lead to `pages` (0-based, in their new order; None for a page that
     comes from elsewhere), with their new page numbers; a bookmark whose parent went stays,
-    one level up. level: put them all under a bookmark of that level."""
+    one level up. level: put them all under a bookmark of that level. all_: the document stays
+    the same one, so the bookmarks that lead to no page (a web address, a heading) stay too."""
     where = {p: k for k, p in reversed(list(enumerate(pages))) if p is not None}
     out, kept = [], []                             # kept: old levels of the bookmarks above this one
     for lvl, title, page, *rest in toc:
         while kept and kept[-1] >= lvl:
             kept.pop()
-        if page - 1 in where:
+        if page - 1 in where or page < 1:
             kept.append(lvl)
-            out.append([level + len(kept), title, where[page - 1] + 1, *rest])
+            out.append([level + len(kept), title, where[page - 1] + 1 if page >= 1 else -1, *rest])
+    for k in range(len(out) - 1, -1, -1):          # a heading with nothing left under it
+        if out[k][2] < 1 and not all_ and not (k + 1 < len(out) and out[k + 1][0] > out[k][0]):
+            del out[k]
     return out
 
 
@@ -640,7 +687,7 @@ def select(doc, order):
             if v[0] in ("xref", "dict"):
                 names[k] = v
     keep.pop("Names", None)
-    labels, toc = _labels(doc), doc.get_toc(simple=False)
+    labels, toc = _labels(doc), read_toc(doc)
     groups = _groups(doc) if doc.is_form_pdf else {}
     doc.select(list(order))
     cat = doc.pdf_catalog()
@@ -654,7 +701,7 @@ def select(doc, order):
         _set_labels(doc, [labels[i] for i in order])
     if toc:
         try:
-            doc.set_toc(sub_toc(toc, order))
+            write_toc(doc, sub_toc(toc, order, all_=True))
         except Exception:
             pass
     _prune_fields(doc, groups)
@@ -688,11 +735,9 @@ def _relink(src, out, pages, at, same=False):
                 continue
             box = fr * ~ctm(new)
             rect = "[%g %g %g %g]" % tuple(box.normalize())
-            to, target = l.get("to"), out[where[t]]
-            y = "null"
-            if to is not None and not target.rotation:
-                y = "%g" % (fitz.Point(to) * ~target.transformation_matrix).y
-            new._addAnnot_FromString((f"<</Type/Annot/Subtype/Link/Rect{rect}/Border[0 0 0]/Dest[{target.xref} 0 R/XYZ null {y} null]>>",))
+            to, target = goal(src, l), out[where[t]]
+            spot = "null null" if to is None else "%g %g" % tuple(to) if target.rotation else "null %g" % to.y
+            new._addAnnot_FromString((f"<</Type/Annot/Subtype/Link/Rect{rect}/Border[0 0 0]/Dest[{target.xref} 0 R/XYZ {spot} null]>>",))
             there.append(fr)
         if new is not None:
             again(new)
@@ -721,9 +766,9 @@ def take(src, pages):
     out = fitz.open()
     copy_pages(src, pages, out, join=True)
     try:
-        toc = sub_toc(src.get_toc(simple=False), pages)
+        toc = sub_toc(read_toc(src), pages)
         if toc:
-            out.set_toc(toc)
+            write_toc(out, toc)
         out.set_metadata({k: v for k, v in (src.metadata or {}).items() if k in ("title", "author", "subject", "keywords") and v})
     except Exception:
         pass
@@ -732,13 +777,13 @@ def take(src, pages):
 
 def add_toc(doc, src, pages, at):
     """The bookmarks of pages just copied into doc at `at`, among those already there."""
-    new = [[l, t, p + at, *r] for l, t, p, *r in sub_toc(src.get_toc(simple=False), pages)]
+    new = [[l, t, p + at if p >= 1 else -1, *r] for l, t, p, *r in sub_toc(read_toc(src), pages)]
     if not new:
         return
-    toc = doc.get_toc(simple=False)
+    toc = read_toc(doc)
     k = next((i for i, t in enumerate(toc) if t[0] == 1 and t[2] - 1 >= at + len(pages)), len(toc))
     try:
-        doc.set_toc(toc[:k] + new + toc[k:])
+        write_toc(doc, toc[:k] + new + toc[k:])
     except Exception:
         pass
 

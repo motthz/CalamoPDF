@@ -632,11 +632,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             _, i, data, ink, hands, ver, ignored = snap
             dst.append(self._snapshot(i))
             one = fitz.open(stream=data, filetype="pdf")
-            toc = self.doc.get_toc(simple=False)     # deleting the page would drop its bookmarks
+            toc = PG.read_toc(self.doc)     # deleting the page would drop its bookmarks
             self.doc.delete_page(i)
             PG.insert(self.doc, one, start_at=i, links=False, annots=True)
             if toc:
-                self.doc.set_toc(toc)
+                PG.write_toc(self.doc, toc)
             for store, value in ((self.ink, ink), (self.hands, hands), (self.ignored, ignored)):
                 if value is None:
                     store.pop(i, None)

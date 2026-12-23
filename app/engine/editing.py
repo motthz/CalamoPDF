@@ -264,7 +264,7 @@ class EditingMixin:
             area = abs(page.rect)
             from .graphics import image_role
             for im in page.get_image_info(xrefs=True):
-                r = fitz.Rect(im["bbox"]) & page.rect
+                r = self._shown(page, fitz.Rect(im["bbox"])) & page.rect
                 if not im.get("xref") or r.is_empty or abs(r) > area * 0.6:
                     continue                    # the scan behind the page is not an object
                 if image_role(self.doc, im["xref"]) in ("Cover", "Ink"):
@@ -272,7 +272,7 @@ class EditingMixin:
                 if im.get("width", 9) <= 2 and im.get("height", 9) <= 2:
                     continue                    # what is left of a deleted picture
                 out.append({"id": im["xref"], "src": "image", "type": "Image", "label": "Immagine",
-                            "rect": list(self._shown(page, r)), "content": "", "color": None})
+                            "rect": list(r), "content": "", "color": None})
             return out
 
     def _image_uses(self, xref):
@@ -297,6 +297,10 @@ class EditingMixin:
     def _stamp(self, page, rect, png, tag, content=""):
         """A picture as a stamp annotation: it can then be moved, resized and deleted."""
         img = Image.open(io.BytesIO(png))
+        box = fitz.Rect(rect)
+        k = box.width * img.height / max(box.height * img.width, 1e-6)
+        if not 0.99 < k < 1.01:         # a stretched picture stays so: a stamp keeps the shape of its pixels
+            img = img.convert("RGBA").resize((max(round(img.width * k), 1), img.height) if k > 1 else (img.width, max(round(img.height / k), 1)), Image.LANCZOS)
         if page.rotation:               # the stamp is drawn in the page's own orientation
             img = img.rotate(page.rotation, expand=True)
         from .graphics import _fresh
@@ -305,10 +309,46 @@ class EditingMixin:
         a.update()
         return a
 
+    def _stamp_side(self, a):
+        """The shorter side, in pixels, of the picture of a stamp (0 = not known)."""
+        found = re.findall(r"(\d+) 0 R", " ".join(self.doc.xref_get_key(a.xref, "AP/N/Resources/XObject")))
+        sides = [min(int(self.doc.xref_get_key(int(x), k)[1]) for k in ("Width", "Height")) for x in found
+                 if self.doc.xref_get_key(int(x), "Subtype")[1] == "/Image"]
+        return max(sides, default=0)
+
+    def _stamp_alone(self, index, a, dpi):
+        """A stamp as it is seen, with nothing under or over it (drawn on an empty copy of the
+        page: Annot.get_pixmap changes the colours)."""
+        box, kind = fitz.Rect(a.rect), a.type[0]
+        with fitz.open() as one:
+            one.insert_pdf(self.doc, from_page=index, to_page=index, links=False, widgets=False)
+            page = one[0]
+            one.xref_set_key(page.xref, "Contents", "null")
+            all_ = [(x.xref, max(abs(u - v) for u, v in zip(x.rect, box)) if x.type[0] == kind else 1e9) for x in page.annots()]
+            near = min(d for _, d in all_)
+            keep = [x for x, d in all_ if d <= near + 0.01][-1]
+            one.xref_set_key(page.xref, "Annots", f"[{keep} 0 R]")
+            page = one.reload_page(page)
+            pix = page.get_pixmap(clip=box * page.rotation_matrix, dpi=dpi, alpha=True, annots=True)
+            return Image.open(io.BytesIO(pix.tobytes("png")))
+
     def _content_image_to_stamp(self, page, xref):
         """A picture of the page content becomes an object Calamo can move."""
-        rect = next((fitz.Rect(i["bbox"]) for i in page.get_image_info(xrefs=True) if i["xref"] == xref), None)
-        png = self._image_png(xref)
+        im = next(i for i in page.get_image_info(xrefs=True) if i["xref"] == xref)
+        rect, png = fitz.Rect(im["bbox"]), self._image_png(xref)
+        # its pixels as they are seen: the page may hold it turned or mirrored
+        t = fitz.Matrix(im["transform"]) * page.rotation_matrix
+        if max(abs(t.b), abs(t.c)) < 0.02 * max(abs(t.a), abs(t.d)) or max(abs(t.a), abs(t.d)) < 0.02 * max(abs(t.b), abs(t.c)):
+            img, side = Image.open(io.BytesIO(png)), abs(t.b) > abs(t.a)
+            if side:
+                img = img.transpose(Image.TRANSPOSE)
+            if (t.c if side else t.a) < 0:
+                img = img.transpose(Image.FLIP_LEFT_RIGHT)
+            if (t.b if side else t.d) < 0:
+                img = img.transpose(Image.FLIP_TOP_BOTTOM)
+            png = _png(img)
+        else:                           # on a slant: as it is drawn
+            png = page.get_pixmap(clip=rect * page.rotation_matrix, dpi=300, alpha=True, annots=False).tobytes("png")
         self._drop_image(page.number, xref, "Questa immagine è usata in più punti del documento: non la sposto per non cambiarli tutti.")
         return self._stamp(page, self._shown(page, rect), png, IMG_TAG)
 
@@ -560,20 +600,25 @@ class EditingMixin:
                                     ox + (x0 + xb) / zoom, oy + (y0 + yb) / zoom)
 
     # ================================================================== pictures
+    @staticmethod
+    def _on_page(page, x, y, w, h):
+        """A box of this size centred at (x, y), moved inside the page when it would stick out."""
+        x0 = max(min(x - w / 2, page.rect.x1 - w), page.rect.x0)
+        y0 = max(min(y - h / 2, page.rect.y1 - h), page.rect.y0)
+        return fitz.Rect(x0, y0, x0 + w, y0 + h)
+
     def insert_picture(self, index, png, x, y, width=None):
         """Insert a picture centred at (x, y), as an object that can be moved and resized."""
         with self.lock:
             page = self.doc[index]
             img = Image.open(io.BytesIO(png))
             img.load()
-            w = float(width or min(220, page.rect.width * 0.4))
+            w = min(float(width or min(220, page.rect.width * 0.4)), page.rect.width * 0.9)
             h = w * img.height / max(img.width, 1)
             if h > page.rect.height * 0.6:
                 h = page.rect.height * 0.6
                 w = h * img.width / max(img.height, 1)
-            rect = fitz.Rect(x - w / 2, y - h / 2, x + w / 2, y + h / 2)
-            rect = rect + (min(0, page.rect.x1 - rect.x1) + max(0, page.rect.x0 - rect.x0),
-                           min(0, page.rect.y1 - rect.y1) + max(0, page.rect.y0 - rect.y0)) * 2
+            rect = self._on_page(page, x, y, w, h)
             self._checkpoint(index)
             if img.mode not in ("RGB", "RGBA"):
                 img = img.convert("RGBA")
@@ -620,8 +665,9 @@ class EditingMixin:
             else:
                 a = self._annot_by_id(page, oid)
                 checkpoint = True
-            pix = page.get_pixmap(clip=a.rect * page.rotation_matrix, dpi=200, alpha=True, annots=True)
-            img = Image.open(io.BytesIO(pix.tobytes("png")))
+            # the picture alone: what is under it, or over it, is not part of it
+            inch = max(min(a.rect.width, a.rect.height), 1) / 72
+            img = self._stamp_alone(index, a, int(min(max(self._stamp_side(a) / inch, 200), 600, max(6000 / inch, 72))))
             W, H = img.size
             img = img.crop((int(W * l), int(H * t), int(W * (1 - r)), int(H * (1 - b))))
             box = fitz.Rect(obj["rect"])
@@ -681,9 +727,11 @@ class EditingMixin:
                 png = f.read()
             page = self.doc[index]
             img = Image.open(io.BytesIO(png))
-            w = float(width or 150)
+            w = min(float(width or 150), page.rect.width * 0.9)
             h = w * img.height / max(img.width, 1)
-            rect = fitz.Rect(x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+            if h > page.rect.height * 0.9:
+                w, h = w * page.rect.height * 0.9 / h, page.rect.height * 0.9
+            rect = self._on_page(page, x, y, w, h)
             self._checkpoint(index)
             a = self._stamp(page, rect, png, SIG_TAG, content=f"Firma: {name}")
             self._touch(index)

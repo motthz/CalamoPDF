@@ -779,9 +779,9 @@ class PdfToolsMixin:
     def _rebuild(self, new):
         """The document is replaced by `new` (same number of pages or not)."""
         try:
-            toc = self.doc.get_toc(simple=False)
+            toc = PG.read_toc(self.doc)
             if toc:
-                new.set_toc([t for t in toc if 1 <= t[2] <= len(new)])
+                PG.write_toc(new, [t for t in toc if t[2] <= len(new)])
         except Exception:
             pass
         try:
@@ -869,7 +869,16 @@ class PdfToolsMixin:
     # ================================================================== bookmarks
     def bookmarks(self):
         with self.lock:
-            return [{"level": t[0], "title": t[1], "page": max(0, t[2] - 1)} for t in self.doc.get_toc(simple=True)]
+            out = []
+            for lvl, title, page, d in PG.read_toc(self.doc):
+                # what the bookmark is besides its title comes back with it in set_bookmarks
+                more = {k: d[k] for k in ("color", "bold", "italic", "collapse", "zoom") if d.get(k)}
+                if page < 1:                    # out of this document: a web address, another file
+                    more["out"] = {k: list(v) if isinstance(v, fitz.Point) else v for k, v in d.items() if k in ("kind", "uri", "file", "page", "to", "zoom")}
+                elif d.get("to"):
+                    more["to"] = [round(v, 2) for v in d["to"]]
+                out.append({"level": lvl, "title": title, "page": page - 1 if page >= 1 else -1, **more})
+            return out
 
     def set_bookmarks(self, items):
         """items: [{level, title, page}] in order; levels are fixed so the tree is valid."""
@@ -879,11 +888,17 @@ class PdfToolsMixin:
             for it in items or []:
                 title = str(it.get("title", "")).strip() or "Senza titolo"
                 lvl = max(1, min(int(it.get("level") or 1), prev + 1))
-                page = max(0, min(int(it.get("page") or 0), n - 1))
-                toc.append([lvl, title, page + 1])
+                page = min(int(it.get("page") or 0), n - 1)
+                d = {k: it[k] for k in ("color", "bold", "italic", "collapse", "zoom", "to") if it.get(k)}
+                d["kind"] = fitz.LINK_GOTO if page >= 0 else fitz.LINK_NONE
+                if page < 0:
+                    d.update(it.get("out") or {})
+                    if isinstance(d.get("to"), (list, tuple)):
+                        d["to"] = fitz.Point(d["to"])
+                toc.append([lvl, title, page + 1 if page >= 0 else -1, d])
                 prev = lvl
             self._checkpoint()
-            self.doc.set_toc(toc)
+            PG.write_toc(self.doc, toc)
             self._touch()
             return {**self.info(), "bookmarks": self.bookmarks()}
 
@@ -947,11 +962,12 @@ class PdfToolsMixin:
                         cands[k] = c
             levels = sorted({c[3] for c in cands}, reverse=True)[:3]
             out = []
-            for i, _, text, size, bold in cands:
+            for i, box, text, size, bold in cands:
                 lvl = next((k + 1 for k, s in enumerate(levels) if size >= s - 0.05), 3)
                 if out and out[-1]["page"] == i and out[-1]["title"] == text:
                     continue
-                out.append({"level": lvl, "title": re.sub(r"\s+", " ", text), "page": i})
+                r = self._shown(self.doc[i], fitz.Rect(box))
+                out.append({"level": lvl, "title": re.sub(r"\s+", " ", text), "page": i, "to": [0, round(max(r.y0 - 12, 0), 2)]})
             low = min(o["level"] for o in out)
             prev = 0
             for o in out:
@@ -977,7 +993,8 @@ class PdfToolsMixin:
             r = fitz.Rect(rect)
             if r.width < 3 or r.height < 3:
                 raise RuntimeError("Trascina un riquadro sopra il testo da collegare.")
-            d = {"from": self._text_rect(page, r).normalize()}
+            # (PyMuPDF writes a link where it is seen only through this matrix, on a page both turned and cut)
+            d = {"from": (r * ~PG.ctm(page) * page.transformation_matrix).normalize()}
             if uri:
                 uri = uri.strip()
                 if "@" in uri and not re.match(r"^[a-z]+:", uri, re.I):
@@ -989,7 +1006,8 @@ class PdfToolsMixin:
                 tp = int(target_page)
                 if not (0 <= tp < len(self.doc)):
                     raise RuntimeError("Questa pagina non esiste.")
-                d.update(kind=fitz.LINK_GOTO, page=tp, to=fitz.Point(0, 0))
+                # its top as it is seen, also when it is turned
+                d.update(kind=fitz.LINK_GOTO, page=tp, to=fitz.Point(0, 0) * ~PG.ctm(self.doc[tp]) * self.doc[tp].transformation_matrix)
             else:
                 raise RuntimeError("Indica un indirizzo web o una pagina.")
             self._checkpoint()

@@ -262,8 +262,8 @@ function renderMarks() {
     L.innerHTML = `<div class="empty small">Nessun segnalibro.<br><b>Aggiungi</b> crea un segnalibro per la pagina che guardi; <b>Dai titoli</b> li crea dai titoli del documento.</div>`;
     return;
   }
-  L.innerHTML = MARKS.map((m, k) => `<div class="mark${k === markSel ? " on" : ""}" data-k="${k}" style="--lvl:${m.level - 1}" title="Pagina ${m.page + 1} · doppio clic per rinominare">
-      <span class="mark-t">${esc(m.title)}</span><small>${m.page + 1}</small>
+  L.innerHTML = MARKS.map((m, k) => `<div class="mark${k === markSel ? " on" : ""}" data-k="${k}" style="--lvl:${m.level - 1}" title="${m.page >= 0 ? `Pagina ${m.page + 1}` : esc((m.out || {}).uri || (m.out || {}).file || "Non porta a nessuna pagina")} · doppio clic per rinominare">
+      <span class="mark-t">${esc(m.title)}</span><small>${m.page >= 0 ? m.page + 1 : (m.out || {}).uri || (m.out || {}).file ? "↗" : ""}</small>
       <span class="mark-acts"><button data-a="name" title="Rinomina"><svg><use href="#i-edit"/></svg></button>
         <button data-a="out" title="Sposta a sinistra (livello superiore)">‹</button><button data-a="in" title="Sposta a destra (dentro il precedente)">›</button>
         <button data-a="up" title="Su">↑</button><button data-a="down" title="Giù">↓</button><button data-a="del" title="Elimina">×</button>
@@ -275,7 +275,10 @@ function renderMarks() {
       if (!a) {
         markSel = k;
         $$(".mark", L).forEach(x => x.classList.toggle("on", x === el));
-        return goToPage(MARKS[k].page);
+        const t = MARKS[k];
+        if (t.page >= 0) goToPage(t.page, t.to && t.to[1] > 40 ? t.to[1] : 0);
+        else if ((t.out || {}).uri) followLink(null, { kind: "uri", uri: t.out.uri });
+        return;
       }
       if (a.dataset.a === "name") return el.ondblclick();
       const m = MARKS.slice();
