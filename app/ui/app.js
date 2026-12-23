@@ -1406,7 +1406,7 @@ function renderSuspects(sus) {
     <div class="kind-hint-actions"><button class="btn sm" data-a="show">Mostra</button><button class="btn sm primary" data-a="sep">Separa</button><button class="btn sm ghost" data-a="keep">Vanno bene così</button></div>`;
   box.hidden = false;
   const page = S.current;
-  $('[data-a="show"]', box).onclick = () => { const P = S.pages[page]; ids.forEach(id => { const el = $(`.ink[data-id="${id}"]`, P.overlay); if (el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); } }); const l = (P.data.ink || []).find(x => x.id === ids[0]); if (l) goToPage(page, l.bbox[1]); };
+  $('[data-a="show"]', box).onclick = () => { const P = S.pages[page]; ids.forEach(id => { const el = $(`.ink[data-id="${id}"]`, P.overlay); if (el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); } }); const l = ((P.data && P.data.ink) || S.inkCache[page] || []).find(x => x.id === ids[0]); if (l) goToPage(page, l.bbox[1]); };
   $('[data-a="sep"]', box).onclick = () => guarded(async () => { const r = await call("separate_lines", page, ids, kind); applyInkResult(page, r); toast(kind === "print" ? "Righe spostate nello stampato: non insegnano più lettere alla scrittura a mano" : "Righe spostate in una scrittura a mano", "ok"); });
   $('[data-a="keep"]', box).onclick = () => guarded(async () => { const r = await call("keep_lines", page, ids); applyHand(r, page); });
 }

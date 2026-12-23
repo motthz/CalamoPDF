@@ -12,6 +12,7 @@ from . import lift as LIFT
 from . import looks as LK
 from . import pages as PG
 from . import writers as WR
+from . import zones as ZN
 
 ZOOM = 2.0
 
@@ -220,13 +221,17 @@ def page_items(session, index, with_background=False):
         trects = [fitz.Rect(t.bbox) for t in dtables]
         written = LK.page_lines(page)
         for t, tr in zip(dtables, trects):
-            cells = LK.cells_of(written, [row.cells for row in t.rows])
+            cells = LK.cells_of(LK.with_signs(written, dots), [row.cells for row in t.rows])
             for c in (c for r in cells for c in r if c and not c["text"]):
                 c["text"] = next((sign for r, sign in dots if sign in "☐○" and fitz.Rect(c["bbox"]).contains(r)), "")     # a box to tick
             items.append({"kind": "table", "bbox": list(tr), "cells": cells, "line": LK.table_line(page, tr), "rows": [[c["text"] if c else "" for c in r] for r in cells]})
+        gaps = [] if scan else LK.blanks(page, written, trects)
         if not scan:
             for r, t, color in LK.rules_apart(page, written, trects):
+                if any(r.x0 < g[0].x1 and g[0].x0 < r.x1 and g[0].y0 < r.y0 <= g[0].y1 + 1 for g in gaps):
+                    continue
                 items.append({"kind": "rule", "bbox": list(r), "width": t, "color": color})
+        boxes = [] if scan else ZN.panels(page, trects)
         looks = {tuple(round(v, 1) for v in l["bbox"]): l["chars"] for l in written}
         blocks, turn = [], fitz.Matrix(page.rotation)            # (which way a line goes on the page as it is seen)
         for b in s._text_blocks(page, LK.FLAGS, comments=True):
@@ -256,6 +261,18 @@ def page_items(session, index, with_background=False):
                 for l in part:
                     r |= l["bbox"]
                 blocks.append((r, dict(b, lines=part)))
+        for r, span in gaps:
+            line = {"bbox": tuple(r), "spans": [span], "dir": (1.0, 0.0), "chars": None}
+            for n, (q, b) in enumerate(blocks):
+                at = [k for k, l in enumerate(b["lines"]) if abs(l["bbox"][3] - r.y1) < r.height * 0.4]
+                if at and at[-1] - at[0] == len(at) - 1 and all(l["dir"][0] > 0.99 for l in b["lines"]) and min(max(r.x0 - b["lines"][k]["bbox"][2], b["lines"][k]["bbox"][0] - r.x1) for k in at) < 14:
+                    if any(r.x0 < b["lines"][k]["bbox"][2] - 3 and r.x1 > b["lines"][k]["bbox"][0] + 3 for k in at):
+                        break                       # (between two words of one line)
+                    row = sorted([b["lines"][k] for k in at] + [line], key=lambda l: l["bbox"][0])
+                    blocks[n] = (q | r, dict(b, lines=b["lines"][:at[0]] + row + b["lines"][at[-1] + 1:]))
+                    break
+            else:
+                blocks.append((r, {"type": 0, "bbox": tuple(r), "lines": [line]}))
         # pictures of the page content (not the scan itself, not what Calamo put there)
         pictures = []
         area = abs(R)
@@ -274,6 +291,10 @@ def page_items(session, index, with_background=False):
                 continue
         # drawings made of lines (a logo, a chart, a stamp) that hold no text: they become pictures too
         drawings = []
+        fades = [r for r in PG.shades(page) if r.width > 12 and r.height > 12 and abs(r) < area * 0.5 and sum(abs(r & b) for b, _ in blocks) < abs(r) * 0.2]
+        pictures += [(r, _shot(page, r)) for r in fades]
+        if not scan:
+            pictures += [(r, _shot(page, r)) for r in LK.gauges(page, [b for b, _ in blocks] + trects)]
         said = [_shown(page, sp["bbox"]) for _, b in blocks for l in b["lines"] for sp in l["spans"] if sp["text"].strip()]
         if not scan:
             for g in s.graphics(index):
@@ -291,7 +312,7 @@ def page_items(session, index, with_background=False):
                     drawings[k] |= drawings.pop(j)
                     k = 0
         if not scan:
-            pictures, drawings, blocks = _as_seen(page, pictures, drawings, blocks, [it["bbox"] for it in items if it["kind"] == "table"])
+            pictures, drawings, blocks = _as_seen(page, pictures, drawings, blocks, [it["bbox"] for it in items if it["kind"] == "table"], fades)
             seen = drawings + [r for r, _ in pictures]           # (the grid of a chart is in its picture)
             items = [it for it in items if it["kind"] != "rule" or not any(
                 r.contains(fitz.Point((it["bbox"][0] + it["bbox"][2]) / 2, (it["bbox"][1] + it["bbox"][3]) / 2)) for r in seen)]
@@ -352,18 +373,21 @@ def page_items(session, index, with_background=False):
                              or it["kind"] == "read" and LK.tall([(l["bbox"], l["text"]) for l in it["lines"]]))
     items = [p for it in items for p in ([it] if it["kind"] != "read" else
              [{"kind": "ink", "bbox": list(l["bbox"]), "line": l, "row": (id(it), n)} for n, row in enumerate(LK.whole_rows(it["lines"])) for l in row])]
-    return items, {"scan": scan, "background": background, "size": (R.width, R.height)}
+    return items, {"scan": scan, "background": background, "size": (R.width, R.height), "panels": boxes}
 
 
-def _as_seen(page, pictures, drawings, blocks, tables):
+def _shot(page, r):
+    return page.get_pixmap(clip=r * page.derotation_matrix if page.rotation else r, dpi=200, alpha=False, annots=False).tobytes("png")
+
+
+def _as_seen(page, pictures, drawings, blocks, tables, fades=()):
     """The pictures and the drawings of a digital page that say something only with what is on or
     around them become a picture of that part of the page, and their words are in it: a chart with
     its numbers, a picture under a drawing (the shadow of a shape of PowerPoint, else a black spot).
     -> (pictures, drawings, blocks)."""
-    def shot(r):
-        return page.get_pixmap(clip=r * page.derotation_matrix if page.rotation else r, dpi=200, alpha=False, annots=False).tobytes("png")
+    shot = lambda r: _shot(page, r)                                             # noqa: E731
     lines = [(fitz.Rect(l["bbox"]), "".join(sp["text"] for sp in l["spans"]).strip()) for _, b in blocks for l in b["lines"]]
-    whole, taken = [], []
+    whole, taken = [], list(fades)                  # (a badge on a shade is in its picture)
     for r in drawings:
         box, found = fitz.Rect(r), []
         for q, text in lines:

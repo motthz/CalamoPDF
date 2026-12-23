@@ -1,0 +1,182 @@
+"""The parts of a page that stand side by side, and the boxes drawn around some text, for exporting
+it to Word: there each becomes a table without lines, that keeps every part in its place (the side
+column of a curriculum, a chart with a table beside it, the cards of a catalogue, a framed notice)."""
+import pymupdf as fitz
+
+from . import looks as LK
+from . import pages as PG
+
+
+def panels(page, tables):
+    """The coloured or framed boxes of a page: [{"bbox", "fill": colour or None, "line": (thickness, colour)
+    or None}], in displayed coordinates, the largest first. tables: their boxes, that are not panels."""
+    from .document import _shown
+    out, area = [], abs(page.rect)
+    for d in PG.drawings(page):
+        r = _shown(page, d["rect"]) & page.rect
+        if r.is_empty or r.width < 60 or r.height < 14 or r.height < 24 and r.width < 150 or abs(r) > area * 0.6:
+            continue
+        if any(abs(r & t) > abs(r) * 0.5 or abs(r & t) > 0 and not (r + (-1, -1, 1, 1)).contains(t) for t in tables):
+            continue
+        fill, line = _box(d)
+        if fill is None and line is None:
+            continue
+        same = next((p for p in out if max(abs(a - b) for a, b in zip(p["bbox"], r)) < 3), None)
+        if same:
+            same["fill"], same["line"] = fill or same["fill"], line or same["line"]
+        else:
+            out.append({"bbox": r, "fill": fill, "line": line})
+    return sorted((p for p in out if p["line"] or p["fill"] and min(p["fill"]) < 0.985), key=lambda p: -abs(p["bbox"]))
+
+
+def _box(d):
+    """(colour inside, (thickness, colour) of the border) of a drawing that is a box, with round corners or not."""
+    r, pts = fitz.Rect(d["rect"]), []
+    for it in d["items"]:
+        q = fitz.Rect(it[1]).quad if it[0] == "re" else fitz.Quad(it[1]) if it[0] == "qu" else None
+        pts += [q.ul, q.ur, q.lr, q.ll] if q else [fitz.Point(p) for p in it[1:]]
+    wide = d.get("width") or 0
+    r = r + (wide / 2, wide / 2, -wide / 2, -wide / 2) if d.get("color") and any(abs(p.x - d["rect"].x0) > 0.2 for p in pts) and wide > 1 else r
+    far = [min(abs(p.x - r.x0), abs(p.x - r.x1), abs(p.y - r.y0), abs(p.y - r.y1)) for p in pts]
+    if len(pts) < 4 or max(far) > 3.5:
+        return None, None
+    # every side is there, not only a corner or two lines
+    if not all(sum(abs(v(p) - e) < 3.5 for p in pts) > 1 for v, e in ((lambda p: p.x, r.x0), (lambda p: p.x, r.x1), (lambda p: p.y, r.y0), (lambda p: p.y, r.y1))):
+        return None, None
+    a = min(d.get("fill_opacity") or 1, 1)
+    fill = d.get("fill") and tuple(1 - (1 - v) * a for v in d["fill"])
+    ends = [(it[1].quad.ul, it[1].quad.ul) if it[0] == "re" else (it[1].ul, it[1].ul) if it[0] == "qu" else (it[1], it[-1]) for it in d["items"]]
+    if fill and not d.get("color") and max(far) > 0.3 and any(abs(a[1] - b[0]) > 0.1 for a, b in zip(ends, ends[1:])):      # a border drawn as the space between two boxes
+        return None, (max(far), fill)
+    return fill, ((wide, d["color"]) if d.get("color") and wide else None)
+
+
+def _bands(items):
+    """Items divided by the white lines across: [[item]], from the top."""
+    out, low = [], None
+    for it in sorted(items, key=lambda it: it["bbox"][1]):
+        b = it["bbox"]
+        if low is None or b[1] >= low - 1:
+            out.append([it])
+        else:
+            out[-1].append(it)
+        low = b[3] if low is None else max(low, b[3])
+    return out
+
+
+def _columns(items):
+    """Items divided by the white strips down: [[item]], from the left."""
+    out, reach = [], None
+    for it in sorted(items, key=lambda it: it["bbox"][0]):
+        b = it["bbox"]
+        if reach is None or b[0] > reach + 6:
+            out.append([it])
+        else:
+            out[-1].append(it)
+        reach = b[2] if reach is None else max(reach, b[2])
+    return out
+
+
+def _lines(items):
+    return [l for it in items for l in it["block"]["lines"]] if all(it["kind"] == "text" for it in items) else None
+
+
+def _goes_on(cols):
+    """Are these the columns of an article, a text that goes on from the foot of one to the top of the
+    next? In Word it is one text, easier to change than one cut in cells."""
+    if len(cols) < 2:
+        return False
+    wide, sizes = [], set()
+    for c in cols:
+        tall = [it for it in c if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"]))]
+        if not tall:
+            return False
+        wide.append(max(it["bbox"][2] - it["bbox"][0] for it in tall))
+        sizes.add(round(max(tall, key=lambda it: len(it["block"]["lines"]))["block"]["lines"][-1]["spans"][0]["size"]))
+    return len(sizes) == 1 and min(wide) > 0.75 * max(wide)
+
+
+def _apart(cols):
+    """Do these columns need a table to stay side by side? Not a label and its value, the words of
+    a row, the columns of an article (that goes on from one to the next), some pictures in a row."""
+    if len(cols) < 2 or all(it["kind"] == "image" for c in cols for it in c):
+        return False
+    said = [_lines(c) for c in cols]
+    if any(any(l["dir"][0] < 0.99 for l in s) for s in said if s):
+        return False
+    if any(s and all(LK.MARK.fullmatch("".join(sp["text"] for sp in l["spans"]).strip() + " ") for l in s) for s in said):
+        return False                                # the signs of a list
+    if None in said:
+        return any(it["kind"] != "rule" for c, s in zip(cols, said) if s is None for it in c)
+    most = max(said, key=len)
+    foot = lambda l: l["bbox"][3]                                               # noqa: E731
+    odd = [sum(all(abs(foot(l) - foot(m)) > 2.5 for m in most) for l in s) for s in said if s is not most]
+    return any(odd) and sum(map(len, said)) > len(said)
+
+
+def _whole(items):
+    r = fitz.Rect(items[0]["bbox"])
+    for it in items:
+        r |= it["bbox"]
+    return r
+
+
+def _order(items):
+    return LK.reading_order(items, lambda it: it["bbox"], lambda it: it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"])))
+
+
+def arrange(items, boxes):
+    """The items of a page (layout.page_items) with the ones that stand side by side, or in a box, put
+    together: {"kind": "zone", "bbox", "cells": [{"bbox", "items", "fill", "line"}]}."""
+    items, boxes = list(items), list(boxes)
+    made = False
+    while boxes:
+        p = boxes.pop(0)
+        r = p["bbox"]
+        inside = [it for it in items if it["kind"] != "zone" and abs(fitz.Rect(it["bbox"]) & r) >= abs(fitz.Rect(it["bbox"])) * 0.8
+                  and (r + (-2, -2, 2, 2)).contains(fitz.Point((it["bbox"][0] + it["bbox"][2]) / 2, (it["bbox"][1] + it["bbox"][3]) / 2))]
+        if not any(it["kind"] in ("text", "table") for it in inside) or any(it["kind"] == "image" and abs(fitz.Rect(it["bbox"])) > abs(r) * 0.85 for it in inside):
+            continue
+        inner = [q for q in boxes if (r + (-2, -2, 2, 2)).contains(q["bbox"])]
+        boxes = [q for q in boxes if not any(q is i for i in inner)]
+        items = [it for it in items if not any(it is i for i in inside)]
+        for it in inside:
+            if it["kind"] == "text" and p["fill"]:
+                it["block"] = dict(it["block"], lines=[dict(l, chars=[(c, q, s, (k[0], k[1], None if k[2] and _near(k[2], p["fill"]) else k[2])) for c, q, s, k in l["chars"]]) if l.get("chars") else l
+                                                       for l in it["block"]["lines"]])
+        items.append({"kind": "zone", "bbox": list(r), "cells": [dict(p, items=arrange(_order(inside), inner))]})
+        made = True
+    bands, k = _bands(items), 0
+    while k < len(bands):
+        go = next((n for n in range(len(bands), k, -1) if _goes_on(_columns([it for b in bands[k:n] for it in b]))), None)
+        if go:
+            k = go
+            continue
+        cols = _columns(bands[k])
+        if not _apart(cols):
+            k += 1
+            continue
+        part, n = list(bands[k]), k + 1
+        edge = min(it["bbox"][0] for c in cols[1:] for it in c)
+        while n < len(bands) and min(it["bbox"][0] for it in bands[n]) >= edge - 2 and bands[n][0]["bbox"][1] - max(it["bbox"][3] for it in part) < 60 \
+                and len(_columns(part + bands[n])) == len(cols):           # the longer column goes on below the other
+            part += bands[n]
+            n += 1
+        cells = []
+        for it in part:                             # a few short words one under the other are lines ended by hand
+            if it["kind"] == "text" and len(it["block"]["lines"]) < 5 and max(len(t) for _, t in LK.said(it["block"]["lines"])) < 26:
+                it["block"] = dict(it["block"], loose=True)
+        for c in _columns(part):
+            r = _whole(c)
+            if len(c) == 1 and c[0]["kind"] == "zone" and len(c[0]["cells"]) == 1 and r.height > _whole(part).height * 0.8:
+                cells.append(c[0]["cells"][0])
+            else:
+                cells.append({"bbox": r, "fill": None, "line": None, "items": arrange(_order(c), []) if len(c) > 1 else c})
+        items = [it for it in items if not any(it is i for i in part)] + [{"kind": "zone", "bbox": list(_whole(part)), "cells": cells}]
+        made = True
+        k = n
+    return _order(items) if made else items
+
+
+def _near(a, b):
+    return max(abs(x - y) for x, y in zip(a, b)) < 0.03

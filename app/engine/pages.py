@@ -424,6 +424,25 @@ def drawings(page):
     return out[:len(one[0].get_drawings())]
 
 
+def shades(page):
+    """Where the page has a colour that fades into another one (no drawing of get_drawings, no
+    picture): the boxes, as displayed."""
+    log = [kind for kind, _ in page.get_bboxlog()]
+    if "fill-shade" not in log:
+        return []
+    out, open_, at = [], None, -1
+    for d in page.get_drawings(extended=True) + [{"seqno": len(log), "type": "f"}]:
+        if d["type"] == "clip":
+            open_ = d if not open_ or d.get("level", 0) >= open_.get("level", 0) else open_
+        elif d.get("seqno") is not None:
+            if open_ and "fill-shade" in log[at + 1:d["seqno"]]:
+                r = fitz.Rect(open_["scissor"]) * page.rotation_matrix & page.rect
+                if not r.is_empty and r not in out:
+                    out.append(r)
+            open_, at = None, d["seqno"]
+    return out
+
+
 def bars(page):
     """The upright lines drawn on a page, as displayed: [(x, top, bottom)]."""
     out = []

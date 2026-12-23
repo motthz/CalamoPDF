@@ -44,6 +44,21 @@ def _drawn(page):
     return rules, areas
 
 
+def gauges(page, taken):
+    """The little bars that say how much of something there is (the skills of a curriculum): a strip
+    with another colour on a part of it, and no words on it (taken: where they are)."""
+    strips, out = [], []
+    for d in page.get_drawings():
+        r = _shown(page, d["rect"])
+        if d.get("fill") and 2 < r.height < 16 and r.width > r.height * 2 and _solid(d):
+            strips.append((r, d["fill"]))
+    for k, (r, color) in enumerate(strips):
+        if r.width >= 40 and any(o != color and q.width < r.width - 1 and abs(q.x0 - r.x0) < 1 and abs(q.y0 - r.y0) < 1.5 and abs(q.y1 - r.y1) < 1.5 for q, o in strips[k + 1:]) \
+                and not any(r.intersects(t) for t in taken):
+            out.append(r)
+    return out
+
+
 def _behind(seen, r, colors):
     """Which of these colours is behind a character (box r)? None for the white of the paper."""
     x0, y0 = max(int(r.x0 * 1.5), 0), max(int(r.y0 * 1.5), 0)
@@ -95,10 +110,12 @@ def page_lines(page):
     coordinates; look = (underlined, struck, colour behind or None)."""
     rules, areas = _drawn(page)
     out, seen = [], None
-    if areas:                                       # what is really seen: an area may be cut or covered
+    text = PG.together(page.get_text("rawdict", flags=FLAGS))["blocks"]
+    pale = lambda s: min(s["color"] >> 16, s["color"] >> 8 & 255, s["color"] & 255) > 200      # noqa: E731
+    if areas or any(pale(s) for b in text for l in b.get("lines", []) for s in l["spans"]):      # what is really seen: an area may be cut or covered
         pix = page.get_pixmap(dpi=108, alpha=False, colorspace=fitz.csRGB)
         seen = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, 3)
-    for b in PG.together(page.get_text("rawdict", flags=FLAGS))["blocks"]:
+    for b in text:
         for l in b.get("lines", []):
             box = _shown(page, l["bbox"])
             chars = [(c["c"], _shown(page, c["bbox"]), s, (fitz.Point(c["origin"]) * page.rotation_matrix).y)
@@ -110,12 +127,18 @@ def page_lines(page):
             near = [(r, t) for r, t, _ in rules if r.y1 > box.y0 and r.y0 < box.y1 + size and t < max(1.6, size * 0.13)
                     and r.x0 > box.x0 - size * 0.6 and r.x1 < box.x1 + size * 0.6]
             behind = [(r, c) for r, c in areas if r.intersects(box)]
-            done = []
+            done, dark = [], None
+            if any(pale(s) for _, _, s, _ in chars):
+                # white words on a photograph: the colour of the photograph there, or they would not be seen on the paper
+                part = seen[max(int(box.y0 * 1.5), 0):int(box.y1 * 1.5) + 1, max(int(box.x0 * 1.5), 0):int(box.x1 * 1.5) + 1].reshape(-1, 3)
+                dark = tuple(float(round(v / 255, 2)) for v in np.median(part, 0)) if len(part) else None
+                dark = dark if dark and max(dark) < 0.8 or dark and min(dark) < 0.5 else None
             for c, r, s, base in chars:
                 x, k = (r.x0 + r.x1) / 2, s["size"]
                 on = [(q.y0 + q.y1) / 2 - base for q, _ in near if q.x0 - 0.5 <= x <= q.x1 + 0.5]
                 under = [color for q, color in behind if q.x0 <= x <= q.x1 and q.y0 <= base - k * 0.3 <= q.y1]
                 shade = _behind(seen, r, under) if under else None
+                shade = dark if shade is None and dark and pale(s) else shade
                 done.append((c, r, s, (any(-0.02 * k < y < 0.33 * k for y in on), any(-0.45 * k < y < -0.12 * k for y in on), shade)))
             out.append({"bbox": box, "chars": done})
     return out
@@ -148,6 +171,28 @@ def script(pieces):
             elif base + main * 0.05 < sp["origin"][1] < base + main * 0.4:
                 kind = "sub"
         out.append((kind, main if kind else sp["size"]))
+    return out
+
+
+def blanks(page, lines, taken):
+    """The lines drawn after a word of a form, to write on ("Data ______"), as signs of underlining:
+    [(box, span)]. taken: the boxes of the tables."""
+    out = []
+    for r, t, color in _drawn(page)[0]:
+        if r.width < 14 or t > 1.6 or any(r.x0 < q.x1 + 3 and r.x1 > q.x0 - 3 and r.y0 < q.y1 + 3 and r.y1 > q.y0 - 3 for q in taken):
+            continue
+        row = [l for l in lines if l["bbox"].y0 + l["bbox"].height * 0.6 < r.y0 < l["bbox"].y1 + 2 and l["chars"][0][0].strip()]
+        words = [[c[1] for c in l["chars"] if not c[0].isspace()] for l in row]
+        if any(q.x0 < r.x1 - 1 and q.x1 > r.x0 + 1 for some in words for q in some):
+            continue                                # (under a word)
+        near = [(min(max(r.x0 - q.x1, q.x0 - r.x1) for q in some), l) for some, l in zip(words, row) if some]
+        if not near or min(near, key=lambda n: n[0])[0] > 12:
+            continue
+        l = min(near, key=lambda n: n[0])[1]
+        s = l["chars"][0][2]
+        n = int(r.width / (s["size"] * 0.556))
+        if n > 1:
+            out.append((fitz.Rect(r.x0, l["bbox"].y0, r.x1, l["bbox"].y1), {k: v for k, v in dict(s, text="_" * n, font="Arial", flags=0).items() if k != "chars"}))
     return out
 
 
@@ -353,7 +398,15 @@ def drawn_bullets(page):
     out = []
     for d in page.get_drawings():
         r = _shown(page, d["rect"])
-        if 1.5 < r.width < 8 and abs(r.width - r.height) < 0.6 and all(i[0] in ("c", "re", "l") for i in d["items"]):
+        square = abs(r.width - r.height) < 1 and d["items"] and d["items"][0][0] in ("re", "l")
+        if d["type"] != "s" and 5.5 < r.width < 15 and square and d.get("fill"):
+            if min(d["fill"]) < 0.9:
+                out.insert(0, (r, "■"))             # (before its border: the first is the one that counts)
+            elif d.get("color"):
+                out.append((r, "☐"))
+        elif d["type"] == "s" and 5.5 < r.width < 8 and square:
+            out.append((r, "☐"))
+        elif 1.5 < r.width < 8 and abs(r.width - r.height) < 0.6 and all(i[0] in ("c", "re", "l") for i in d["items"]):
             out.append((r, "•" if d["items"][0][0] == "c" and d.get("fill") else "◦" if d["items"][0][0] == "c" else "▪"))
         elif d["type"] == "s" and 7 < r.width < 15 and abs(r.width - r.height) < 1 and d["items"]:
             out.append((r, "○" if all(i[0] == "c" for i in d["items"]) else "☐"))
@@ -371,6 +424,24 @@ def with_bullets(lines, dots):
             out.append(dict(l, spans=[dict(l["spans"][0], text=dot[1])], bbox=(dot[0].x0, q[1], dot[0].x1, q[3]), chars=None))
         out.append(l)
     return out
+
+
+def with_signs(lines, dots):
+    """The lines of page_lines with the boxes to tick drawn before their words as letters (in a table)."""
+    dots = [(r, sign) for r, sign in dots if sign in "☐○■"]
+    out = []
+    for l in lines if dots else ():
+        chars = []
+        for c in l["chars"]:
+            q, last = c[1], chars[-1][1].x1 if chars else l["bbox"].x0 - 40
+            dot = None if c[0].isspace() else next((d for d in dots if q.y0 < (d[0].y0 + d[0].y1) / 2 < q.y1 and 0 <= q.x0 - d[0].x1 + 1 < q.height
+                                                    and d[0].x1 > last), None)
+            if dot:
+                r = fitz.Rect(dot[0].x0, q.y0, dot[0].x1, q.y1)
+                chars += [(dot[1], r, *c[2:]), (" ", fitz.Rect(r.x1, q.y0, q.x0, q.y1), *c[2:])]
+            chars.append(c)
+        out.append(dict(l, chars=chars, bbox=l["bbox"] | chars[0][1]))
+    return out if dots else lines
 
 
 def said(lines):

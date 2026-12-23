@@ -84,7 +84,7 @@ def _set(lines, W=None, left=0.0, right=None):
         return "justify" if len(lines) > 2 and same(x1[:-1]) else "left"
     if len(lines) > 2 and same(x0[1:]) and same(x1[:-1]):
         return "justify"                            # the first line set in
-    if len(lines) == 2 and same(x1) and 4 < x0[0] - x0[1] < 60 and x0[1] - left < 3:
+    if len(lines) == 2 and same(x1) and 4 < x0[0] - x0[1] < 60 and x0[1] - left < 3 and x1[0] - x0[1] > 12 * (lines[0][3] - lines[0][1]):
         return "justify"
     if same([a + b for a, b in zip(x0, x1)], 5):
         return "center"
@@ -115,7 +115,7 @@ def _paragraphs(b, upright):
             room = wide - (p[2] - p[0]) if middle else right - p[2]
             if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= p[2] - 2:       # the same row of the page
                 out[-1].append(("\t" if alone or q[0] - p[2] > h * 0.9 else " ", l))
-            elif own or LK.odd(prev, l) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
+            elif own or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
                 out[-1].append((" ", l))
@@ -214,6 +214,8 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         mode = _set(boxes, W, left, left + usable) if upright else "left"
         if mode == "left" and whole in ("center", "right"):
             mode = whole
+        elif mode == "center" and (whole == "right" or _mark.match(_line_text(lines[0][1]))):       # (the items of a list are never centred)
+            mode = "right" if whole == "right" else "left"
         first_in = _set_in(boxes) if upright and mode in ("left", "justify") and not any(j == "\t" for j, _ in lines) else 0
         if mode == "left" and len(boxes) > 1 and any(all(abs(q[2] - e) < 0.7 for q in boxes[:-1]) for e in edges):
             mode = "justify"                        # two lines say little alone: as the other paragraphs of the page
@@ -232,7 +234,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             text_x = lines[1][1]["bbox"][0]
             pf.left_indent = Pt(max(text_x - left, 6))
             pf.first_line_indent = Pt(min(x0 - text_x, 0))
-        elif sign:                                  # its sign and its text on one line
+        elif sign and not (len(boxes) > 1 and abs(boxes[1][0] - x0) < 2):         # its sign and its text on one line
             k, text_x = sign
             pf.left_indent = Pt(max(text_x - left, 6))
             pf.first_line_indent = Pt(min(x0 - text_x, 0))
@@ -259,7 +261,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             size = max(sp["size"] for sp in lines[0][1]["spans"])
             if size * 1.02 < step < size * 2 and all(len(q) == 1 for q in parts):
                 pf.line_spacing = Pt(step)
-        rows = sum(1 for k, (j, _) in enumerate(lines) if not k or j != "\t")
+        rows = sum(1 for k, (j, l) in enumerate(lines) if not k or j != "\t" and not (upright and abs(l["bbox"][3] - lines[k - 1][1]["bbox"][3]) < 3))
         tall_ += rows * (pf.line_spacing.pt if isinstance(pf.line_spacing, Pt) or hasattr(pf.line_spacing, "pt") else 1.2 * max(sp["size"] for _, l in lines for sp in l["spans"]))
         for li, (join, l) in enumerate(lines):
             if join == "\t" and not hang and l["bbox"][0] - left > 1:            # side by side: where it was
@@ -426,6 +428,87 @@ def _write_table(word, cells, box, left, line=None):
                 elif j:
                     _join(para, pieces)
                 _write_runs(para, pieces)
+
+
+def _picture(run, png, width):
+    """A picture in the text (python-docx leaves out how far the words stay from it, and LibreOffice sets it aside)."""
+    shape = run.add_picture(io.BytesIO(png), width=Pt(width))
+    for side in "TBLR":
+        shape._inline.set("dist" + side, "0")
+
+
+def _write_zone(word, zone, W, left, usable):
+    """The parts of a page that stand side by side, or in a box: a table with a row, without lines
+    but those of the boxes."""
+    x, cols = zone["bbox"][0], []                   # [(width, cell or None for the space between two)]
+    cells = zone["cells"]
+    for c, then in zip(cells, cells[1:] + [None]):
+        a, b = c["bbox"].x0, c["bbox"].x1
+        boxed = [bool(q and (q["fill"] or q["line"])) for q in (c, then)]
+        if a - x > 1:
+            cols.append((a - x, None))
+        end = b if boxed[0] else max(b, left + usable) if not then else then["bbox"].x0 - (0 if boxed[1] else 4)
+        cols.append((end - a, c))
+        x = end
+    tbl = word.add_table(1, len(cols))
+    tbl.autofit = False
+    pr = tbl._tbl.tblPr
+    ind, mar = OxmlElement("w:tblInd"), OxmlElement("w:tblCellMar")
+    for e, v in ((ind, zone["bbox"][0] - left),):
+        e.set(qn("w:w"), str(round(v * 20)))
+        e.set(qn("w:type"), "dxa")
+    for side in ("left", "right"):
+        e = OxmlElement("w:" + side)
+        e.set(qn("w:w"), "0")
+        e.set(qn("w:type"), "dxa")
+        mar.append(e)
+    look = pr.find(qn("w:tblLook"))
+    for e in (ind, pr.find(qn("w:tblLayout")), mar):                 # (their order is fixed)
+        if e is not None:
+            pr.append(e) if look is None else look.addprevious(e)
+    for k, (wide, c) in enumerate(cols):
+        tbl.columns[k].width = tbl.cell(0, k).width = Pt(max(wide, 1))
+        cell = tbl.cell(0, k)
+        first = cell.paragraphs[0]
+        if c is None:
+            first.paragraph_format.line_spacing = Pt(1)
+            continue
+        box, said = c["bbox"], [it["bbox"] for it in c["items"]]
+        x0, x1 = min(q[0] for q in said), max(q[2] for q in said)
+        inner = max(min(x0 - box.x0, 60), 0)
+        part = cell._tc.get_or_add_tcPr()
+        if c["line"]:
+            bdr = OxmlElement("w:tcBorders")
+            for side in ("top", "left", "bottom", "right"):
+                e = OxmlElement("w:" + side)
+                for n, v in (("val", "single"), ("sz", str(min(max(round(c["line"][0] * 8), 2), 48))), ("space", "0"), ("color", _hex(c["line"][1]))):
+                    e.set(qn("w:" + n), v)
+                bdr.append(e)
+            part.append(bdr)
+        if c["fill"]:
+            _shade(part, c["fill"])
+        after = max(min(box.x1 - x1, inner) - 2, 0) if c["fill"] or c["line"] else 0
+        if inner > 0.5:
+            mar = OxmlElement("w:tcMar")
+            for side, v in (("left", inner), ("right", after)):
+                e = OxmlElement("w:" + side)
+                e.set(qn("w:w"), str(round(v * 20)))
+                e.set(qn("w:type"), "dxa")
+                mar.append(e)
+            part.append(mar)
+        if c["fill"] or c["line"]:
+            tbl.rows[0].height = Pt(max(min(box.height, W * 1.2), tbl.rows[0].height.pt if tbl.rows[0].height else 0))        # at least
+        first._p.getparent().remove(first._p)
+        room = max(wide - inner - after, 10)
+        top = zone["bbox"][1]
+        if len(cols) > 1 and not (c["fill"] or c["line"]) and box.y0 - top > 2 and abs(box.y0 + box.y1 - top - zone["bbox"][3]) < 3:
+            cell.vertical_alignment, top = WD_ALIGN_VERTICAL.CENTER, box.y0          # in the middle of the row
+        _write_items(cell, c["items"], 2 * (box.x0 + inner) + room, box.x0 + inner, room, top, inside=True)
+        for p in cell._tc.iterchildren(qn("w:p")):  # (what python-docx puts after a table in a cell)
+            if p.getprevious() is not None and p.getprevious().tag == qn("w:tbl") and not p.findall(qn("w:r")):
+                next(q for q in cell.paragraphs if q._p is p).paragraph_format.line_spacing = Pt(1)
+        if not len(cell._tc) or cell._tc[-1].tag != qn("w:p"):
+            cell.add_paragraph().paragraph_format.line_spacing = Pt(1)
 
 
 def _side_by_side(items):
@@ -761,6 +844,132 @@ def _number_from(sec, start, pi):
         next(e for e in sec._sectPr if e.tag == qn("w:pgMar")).addnext(num)
 
 
+def _write_items(word, items, W, left, usable, top, inside=False):
+    """The things of a page one after the other, in a document or in a cell (inside) of a table:
+    left and usable are the side and the width of the text, top is where it begins."""
+    items = _one_row(_side_by_side(items))
+    columns = [(q[0], q[2]) for q in (it["bbox"] for it in items if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"])))
+               if q[0] - left > 20 and q[2] - q[0] < usable * 0.6]
+    edges = [q[0][2] for q in (_ends(it["block"]["lines"]) for it in items if it["kind"] == "text") if len(q) > 2 and _set(q) == "justify"]
+    last_bottom, late = top, 0.0               # late: how much lower than on the page Word is by now
+    row_para, row_bottom = None, None
+    beside = None                               # the pictures just written
+    before = None                               # the text just written, if the last thing is text
+    text_below, text_to = None, 0               # where the text just written ends, if the last thing is text
+    for it in items:
+        kind, bb = it["kind"], it["bbox"]
+        space = max(bb[1] - last_bottom, 0)
+        late, space = max(late - space, 0), max(space - late, 0)            # (a little less where it is wide: the page must not spill over)
+        gap = Pt(max(0, min(space, 40), space - 12 - bb[1] * 0.06))
+        if kind == "text":
+            # in a column what is set in is so from the side of the column, that becomes the margin
+            k = 0 if inside else len(word.element.body) - 1      # (the last thing of the body is the section)
+            goes_on = before is not None and not inside and _goes_on(before, it)
+            tall_ = _write_text(word, it["block"], bb, gap, W, max((a for a, b in columns if a - 3 <= bb[0] < b), default=left), usable, edges)
+            late = max(late + tall_ - bb[3] + bb[1], 0) if not goes_on else 0.0
+            if goes_on:
+                _put_together(word, k)
+            before, beside = it, None
+            last_bottom, row_para = bb[3], None
+            text_below, text_to = bb[3], bb[2]
+            continue
+        elif kind == "ink":
+            l = it["line"]
+            printed = l.get("kind") == "print"
+            # lines side by side on one row of the page stay on one row, separated by a tab
+            if row_para is not None and bb[0] >= row_bottom[2] - 2 and (
+                    min(bb[3], row_bottom[3]) - max(bb[1], row_bottom[1])) >= 0.5 * min(bb[3] - bb[1], row_bottom[3] - row_bottom[1]):
+                para = row_para
+                para.add_run("\t")
+            else:
+                para = word.add_paragraph()
+                if gap is not None:
+                    para.paragraph_format.space_before = gap
+                indent = bb[0] - left
+                if indent > 6:
+                    para.paragraph_format.left_indent = Pt(min(indent, usable * 0.6))
+                para.paragraph_format.line_spacing = Pt(max(bb[3] - bb[1], _font_size(l) * 1.1))       # (fonts of handwriting are very tall)
+            run = para.add_run(l["text"])
+            run.font.name = "Calibri" if printed else HAND_FONT
+            run.font.size = Pt(_font_size(l))
+            run.font.color.rgb = RGBColor(0x1A, 0x1B, 0x20) if printed else RGBColor(0x1F, 0x2A, 0x5A)
+            row_para, row_bottom = para, list(bb)
+            last_bottom = max(last_bottom or 0, bb[3])
+        elif kind == "rule":
+            if text_below is not None and bb[1] - text_below < 14 and word.paragraphs:
+                para = word.paragraphs[-1]
+                if text_to <= bb[2] + 2 and bb[2] < left + usable * 0.9 and not para.alignment:       # as long as the text, not as the page
+                    para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0))
+                _rule(para, it["width"], it["color"])
+            else:
+                para = word.add_paragraph()
+                para.add_run(" ").font.size = Pt(1)
+                if gap is not None:
+                    para.paragraph_format.space_before = gap
+                if bb[2] - bb[0] < usable * 0.9:
+                    para.paragraph_format.left_indent = Pt(max(bb[0] - left, 0))
+                    para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0))
+                _rule(para, it["width"], it["color"])
+            last_bottom, row_para = max(last_bottom or 0, bb[3]), None
+        elif kind == "zone":
+            if text_below is not None and gap is not None:
+                word.paragraphs[-1].paragraph_format.space_after = gap
+            elif gap is not None or not inside:
+                _space(word, gap or Pt(1))
+            _write_zone(word, it, W, left, usable)
+            last_bottom, row_para = bb[3], None
+        elif kind == "table" and it.get("cells"):
+            if text_below is not None and gap is not None:
+                word.paragraphs[-1].paragraph_format.space_after = gap
+            elif gap is not None:               # two tables with nothing between would become one
+                _space(word, gap)
+            _write_table(word, it["cells"], bb, left, it.get("line"))
+            last_bottom, row_para = bb[3], None
+        elif kind == "table":
+            if gap is not None:
+                _space(word, gap)
+            rows = it["rows"]
+            cols = max(len(r) for r in rows)
+            tbl = word.add_table(rows=len(rows), cols=cols)
+            tbl.style = "Table Grid"
+            for ri, row in enumerate(rows):
+                for ci, val in enumerate(row):
+                    cell = tbl.cell(ri, ci)
+                    cell.text = (val or "").replace("\n", " ")
+                    if ri == 0 and len(rows) > 1:
+                        for p in cell.paragraphs:
+                            for run in p.runs:
+                                run.bold = True
+            last_bottom, row_para = bb[3], None
+        elif kind == "image":
+            try:
+                w = min(bb[2] - bb[0], usable)
+                if beside and min(beside[3], bb[3]) - max(beside[1], bb[1]) > (bb[3] - bb[1]) * 0.7 and bb[0] >= beside[2] - 1 and bb[2] - beside[0] < usable:
+                    para = word.paragraphs[-1]          # one beside the other
+                    para.add_run(" " * max(round((bb[0] - beside[2]) / 6), 1)).font.size = Pt(11)
+                    _picture(para.add_run(), it["png"], w)
+                    beside = [beside[0], beside[1], bb[2], beside[3]]
+                    last_bottom = max(last_bottom, bb[3])
+                    continue
+                _picture(word.add_paragraph().add_run(), it["png"], w)
+                beside = bb
+                word.paragraphs[-1].paragraph_format.space_before = gap
+                pf, room = word.paragraphs[-1].paragraph_format, left + usable - bb[2]       # where it was across the page
+                if bb[0] - left < 6:
+                    pf.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                elif abs(bb[0] - left - room) < 12:
+                    pf.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                elif room < 6:
+                    pf.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                else:
+                    pf.left_indent = Pt(max(min(bb[0] - left, usable - w), 0))
+            except Exception:
+                pass
+            last_bottom, row_para, late = max(last_bottom, bb[3]), None, late + 4
+        text_below = before = None
+        beside = beside if kind == "image" else None
+
+
 def _tuck(word):
     """The end of a section goes in the paragraph before it, not in an empty one of its own."""
     ends = [p for p in word.element.body.iterchildren(qn("w:p")) if p.pPr is not None and p.pPr.find(qn("w:sectPr")) is not None]
@@ -780,6 +989,7 @@ def to_docx(session, path, progress=None):
     become text, its ruled tables Word tables, its drawings pictures: never the page as
     one picture (unless there is nothing to read on it, like a photo)."""
     from .layout import page_items
+    from .zones import arrange
     session = LK.as_read(session)
     doc = session.doc
     word = Document()
@@ -833,116 +1043,8 @@ def to_docx(session, path, progress=None):
             for part, page in ((which, began if v["all"] else began + 1), ("first_page_" + which, began)):
                 if pi == page and (part == which or v["all"] and sec.different_first_page_header_footer):
                     _write_running(getattr(sec, part), copy.deepcopy(_one_row(_side_by_side(away.get(side, [])))), v, pi, W, left, W - left - right)
-        items = _one_row(_side_by_side(items))
-        usable = W - left - right
-        columns = [(q[0], q[2]) for q in (it["bbox"] for it in items if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"])))
-                   if q[0] - left > 20 and q[2] - q[0] < usable * 0.6]
-        edges = [q[0][2] for q in (_ends(it["block"]["lines"]) for it in items if it["kind"] == "text") if len(q) > 2 and _set(q) == "justify"]
-        last_bottom, late = high, 0.0               # late: how much lower than on the page Word is by now
-        row_para, row_bottom = None, None
         written = len(word.element.body)
-        beside = None                               # the pictures just written
-        before = None                               # the text just written, if the last thing is text
-        text_below, text_to = None, 0               # where the text just written ends, if the last thing is text
-        for it in items:
-            kind, bb = it["kind"], it["bbox"]
-            space = max(bb[1] - last_bottom, 0)
-            late, space = max(late - space, 0), max(space - late, 0)            # (a little less where it is wide: the page must not spill over)
-            gap = Pt(max(0, min(space, 40), space - 12 - bb[1] * 0.06))
-            if kind == "text":
-                # in a column what is set in is so from the side of the column, that becomes the margin
-                k = len(word.element.body) - 1      # (the last thing of the body is the section)
-                goes_on = before is not None and _goes_on(before, it)
-                tall_ = _write_text(word, it["block"], bb, gap, W, max((a for a, b in columns if a - 3 <= bb[0] < b), default=left), usable, edges)
-                late = max(late + tall_ - bb[3] + bb[1], 0) if not goes_on else 0.0
-                if goes_on:
-                    _put_together(word, k)
-                before, beside = it, None
-                last_bottom, row_para = bb[3], None
-                text_below, text_to = bb[3], bb[2]
-                continue
-            elif kind == "ink":
-                l = it["line"]
-                printed = l.get("kind") == "print"
-                # lines side by side on one row of the page stay on one row, separated by a tab
-                if row_para is not None and bb[0] >= row_bottom[2] - 2 and (
-                        min(bb[3], row_bottom[3]) - max(bb[1], row_bottom[1])) >= 0.5 * min(bb[3] - bb[1], row_bottom[3] - row_bottom[1]):
-                    para = row_para
-                    para.add_run("\t")
-                else:
-                    para = word.add_paragraph()
-                    if gap is not None:
-                        para.paragraph_format.space_before = gap
-                    indent = bb[0] - left
-                    if indent > 6:
-                        para.paragraph_format.left_indent = Pt(min(indent, usable * 0.6))
-                    para.paragraph_format.line_spacing = Pt(max(bb[3] - bb[1], _font_size(l) * 1.1))       # (fonts of handwriting are very tall)
-                run = para.add_run(l["text"])
-                run.font.name = "Calibri" if printed else HAND_FONT
-                run.font.size = Pt(_font_size(l))
-                run.font.color.rgb = RGBColor(0x1A, 0x1B, 0x20) if printed else RGBColor(0x1F, 0x2A, 0x5A)
-                row_para, row_bottom = para, list(bb)
-                last_bottom = max(last_bottom or 0, bb[3])
-            elif kind == "rule":
-                if text_below is not None and bb[1] - text_below < 14 and word.paragraphs:
-                    para = word.paragraphs[-1]
-                    if text_to <= bb[2] + 2 and bb[2] < left + usable * 0.9 and not para.alignment:       # as long as the text, not as the page
-                        para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0))
-                    _rule(para, it["width"], it["color"])
-                else:
-                    para = word.add_paragraph()
-                    para.add_run(" ").font.size = Pt(1)
-                    if gap is not None:
-                        para.paragraph_format.space_before = gap
-                    if bb[2] - bb[0] < usable * 0.9:
-                        para.paragraph_format.left_indent = Pt(max(bb[0] - left, 0))
-                        para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0))
-                    _rule(para, it["width"], it["color"])
-                last_bottom, row_para = max(last_bottom or 0, bb[3]), None
-            elif kind == "table" and it.get("cells"):
-                if text_below is not None and gap is not None:
-                    word.paragraphs[-1].paragraph_format.space_after = gap
-                elif gap is not None:               # two tables with nothing between would become one
-                    _space(word, gap)
-                _write_table(word, it["cells"], bb, left, it.get("line"))
-                last_bottom, row_para = bb[3], None
-            elif kind == "table":
-                if gap is not None:
-                    _space(word, gap)
-                rows = it["rows"]
-                cols = max(len(r) for r in rows)
-                tbl = word.add_table(rows=len(rows), cols=cols)
-                tbl.style = "Table Grid"
-                for ri, row in enumerate(rows):
-                    for ci, val in enumerate(row):
-                        cell = tbl.cell(ri, ci)
-                        cell.text = (val or "").replace("\n", " ")
-                        if ri == 0 and len(rows) > 1:
-                            for p in cell.paragraphs:
-                                for run in p.runs:
-                                    run.bold = True
-                last_bottom, row_para = bb[3], None
-            elif kind == "image":
-                try:
-                    w = min(bb[2] - bb[0], usable)
-                    if beside and min(beside[3], bb[3]) - max(beside[1], bb[1]) > (bb[3] - bb[1]) * 0.7 and bb[0] >= beside[2] - 1 and bb[2] - beside[0] < usable:
-                        para = word.paragraphs[-1]          # one beside the other
-                        para.add_run(" " * max(round((bb[0] - beside[2]) / 6), 1)).font.size = Pt(11)
-                        para.add_run().add_picture(io.BytesIO(it["png"]), width=Pt(w))
-                        beside = [beside[0], beside[1], bb[2], beside[3]]
-                        last_bottom = max(last_bottom, bb[3])
-                        continue
-                    word.add_picture(io.BytesIO(it["png"]), width=Pt(w))
-                    beside = bb
-                    word.paragraphs[-1].paragraph_format.space_before = gap
-                    side = ((bb[0] + bb[2]) / 2 - left) / max(usable, 1)           # where it was across the page
-                    word.paragraphs[-1].alignment = (WD_ALIGN_PARAGRAPH.LEFT if side < 0.35 else
-                                                     WD_ALIGN_PARAGRAPH.RIGHT if side > 0.65 else WD_ALIGN_PARAGRAPH.CENTER)
-                except Exception:
-                    pass
-                last_bottom, row_para, late = max(last_bottom, bb[3]), None, late + 4
-            text_below = before = None
-            beside = beside if kind == "image" else None
+        _write_items(word, arrange(items, info["panels"]) if not info["scan"] else items, W, left, W - left - right, high)
         if start:                                   # (a break in a paragraph of its own would leave an empty page after a full one)
             if len(word.element.body) == written:
                 _space(word, Pt(1))
