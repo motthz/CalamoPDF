@@ -177,6 +177,7 @@ const HUB = [
     ["Commenti", "Tutti i commenti del documento", "i-note", 1, () => showPanel("comments"), "note"],
     ["Confronta due versioni", "Le differenze tra due PDF", "i-compare", 1, () => cmd("compare"), "differenze"],
     ["Traduci", "Una copia tradotta con la stessa impaginazione", "i-translate", 1, () => focusCard("trLang"), "lingua inglese"],
+    ["Vai alla pagina", "Scrivi il suo numero (Ctrl+G)", "i-doc", 1, () => cmd("goPage"), "numero salta"],
     ["Copia il testo", "Sceglilo con il mouse, poi Ctrl+C", "i-files", 1, () => setTool("view"), "seleziona appunti"],
     ["Leggi la scrittura a mano", "Riconosce e corregge il testo a mano", "i-read", 1, () => cmd("analyze"), "calligrafia ocr"],
     ["Leggi ad alta voce", "Con le voci di Windows", "i-speak", 1, () => cmd("speak"), "audio"],
@@ -814,6 +815,13 @@ Object.assign(COMMANDS, {
   exportTxt: () => exportOther("txt", "testo"),
   exportImages: () => { $("#exportMenu").hidden = true; openFilesModal("convert"); setTimeout(() => $("#imgPages").focus(), 50); },
   toolsHub: openHub,
+  goPage: async () => {
+    const n = S.pages.length;
+    const v = await modal("Vai alla pagina", `Scrivi un numero da 1 a ${n}.`, [["Annulla", false, "ghost"], ["Vai", true, "primary"]], String(S.current + 1));
+    if (!v) return;
+    if (!/^\d+$/.test(v) || +v < 1 || +v > n) return toast(`La pagina “${v}” non c'è: scrivi un numero da 1 a ${n}.`, "warn");
+    goToPage(+v - 1);
+  },
   settings: () => showPanel("settings"),
   markAdd: async () => {
     if (S.sideView !== "marks") showSide("marks");
@@ -1009,7 +1017,7 @@ document.addEventListener("keydown", e => {
   if (a && a !== document.body && a.closest && !a.closest(".popover, .editor") && a.getClientRects().length === 0) a.blur();
   if (!e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
-  const global = { o: "open", s: e.shiftKey ? "saveAs" : "save", p: "print", k: "toolsHub", f: "find" }[k];
+  const global = { o: "open", s: e.shiftKey ? "saveAs" : "save", p: "print", k: "toolsHub", f: "find", g: "goPage" }[k];
   if (!global) return;
   e.preventDefault(); e.stopImmediatePropagation();
   if (topModal()) return;

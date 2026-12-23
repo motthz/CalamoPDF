@@ -539,6 +539,9 @@ body.no-doc #stPage, body.no-doc .st-sep { display: none; }
 .st-bar { width: 90px; height: 3px; background: var(--line); border-radius: 3px; overflow: hidden; }
 .st-bar i { display: block; height: 100%; width: 0; background: var(--text-2); transition: width .25s; }
 .st-cancel { border: 1px solid var(--line-2); background: transparent; color: var(--text-2); border-radius: 5px; font-size: 11px; padding: 1px 7px; cursor: pointer; }
+.st-page { padding: 1px 6px; margin-left: -6px; border-radius: 5px; color: inherit; font-size: inherit; white-space: nowrap; }
+.st-page:not(:disabled):hover { color: var(--text); background: var(--hover); }
+.st-page:disabled { opacity: 1; }
 .st-cancel:hover { color: var(--text); border-color: var(--text-3); }
 .model-bar { width: 100%; }
 .wchip.dragging { opacity: .5; }
