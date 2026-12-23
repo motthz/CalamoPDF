@@ -550,7 +550,7 @@ def form(page, todo, mine, flags, to=None, area=None, pictures=()):
         gone = _marked(page, glyphs, [q for l in todo for q in l["parts"]], _shown, flags) if todo else [False] * len(glyphs)
         rest = [g[:2] for g, z in zip(glyphs, gone) if not z]
         stay = [d for k, d in enumerate(drawn) if k not in mine]
-        shots = [p for p in _pictures(page) if not any(_same_pictures([p], [q]) for q in pictures)]
+        shots = [p for p in placed(page) if not any(_same_pictures([p], [q]) for q in pictures)]
         for a, b, now in calls:
             _content(page, data[:a] + data[b:])
             letters, lines = _glyphs(page), [_look(p) for p in PG.drawings(page)]
@@ -559,7 +559,7 @@ def form(page, todo, mine, flags, to=None, area=None, pictures=()):
                 g, d = _run(glyphs, letters, lambda x, y: x[:2] == y[:2]), _run(drawn, lines, lambda x, y: _alike([x], [y]))
                 fits = (g and d and d[1] - d[0] >= max(len(mine) * 0.8, 1) and set(range(*d)) <= set(mine)
                         and all(fitz.Point(x[1]) * page.rotation_matrix in area for x in glyphs[g[0]:g[1]]))
-            if fits and _same_pictures(_pictures(page), shots):
+            if fits and _same_pictures(placed(page), shots):
                 if to is not None:
                     _content(page, data[:a] + _cm(now, page, to) + data[a:b] + b" Q" + data[b:])
                 return True
@@ -569,9 +569,65 @@ def form(page, todo, mine, flags, to=None, area=None, pictures=()):
     return False
 
 
-def _pictures(page):
-    page._image_info = None                          # (PyMuPDF remembers the ones of before)
-    return [(i["xref"], fitz.Rect(i["bbox"])) for i in page.get_image_info(xrefs=True)]
+def bare(page, ours):
+    """Take off a copy of a page the forms that have nothing of ours (what ours() gives stays the same)."""
+    want, k = ours(), 0
+    while True:
+        data, old = page.read_contents(), page.get_contents()
+        forms = {b"/" + x[1].encode() for x in page.get_xobjects() if not x[2]}
+        calls = [(a, b) for op, a, b, _ in _ops(data) if op == b"Do" and data[a:b].split()[0] in forms]
+        if k >= min(len(calls), 40):
+            return
+        a, b = calls[k]
+        _content(page, data[:a] + data[b:])
+        if not _same_pictures(ours(), want):
+            page.parent.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{c} 0 R" for c in old) + "]")
+            k += 1
+
+
+def _calls(page):
+    """The pictures of the page in the order they are drawn, as numbers in the file."""
+    images = {(im[9], b"/" + im[7].encode()): (im[0], im[2:4]) for im in page.get_images(full=True)}
+    forms = {(x[2], b"/" + x[1].encode()): x[0] for x in page.get_xobjects()}
+
+    def walk(home, data, deep=0):
+        for op, a, b, _ in _ops(data):
+            if op == b"Do":
+                name = home, data[a:b].split()[0]
+                if name in images:
+                    yield images[name]
+                elif name in forms and deep < 12:
+                    yield from walk(forms[name], page.parent.xref_stream(forms[name]) or b"", deep + 1)
+    return walk(0, page.read_contents())
+
+
+def images(page):
+    """page.get_image_info(xrefs=True), where two pictures that look the same have each its own
+    number (PyMuPDF knows them by their content, and gives the same to all)."""
+    page._image_info = None                          # (it remembers the ones of before)
+    out = page.get_image_info(xrefs=True)
+    sizes = {}
+    for im in page.get_images(full=True):
+        sizes.setdefault(im[2:4], set()).add(im[0])
+    twins = {k for k, v in sizes.items() if len(v) > 1}
+    if not twins:
+        return out
+    try:
+        drawn = list(_calls(page))
+    except Exception:
+        return out
+    for size in twins:
+        mine, there = [x for x, k in drawn if k == size], [i for i in out if i["xref"] and (i["width"], i["height"]) == size]
+        if len(mine) == len(there):
+            for i, x in zip(there, mine):
+                i["xref"] = x
+    page._image_info = None                          # (these are ours)
+    return out
+
+
+def placed(page, xref=0):
+    """[(number, box)] of the pictures, without the dots left where one was deleted."""
+    return [(i["xref"], fitz.Rect(i["bbox"])) for i in images(page) if i["xref"] == xref or i["width"] > 1 or i["height"] > 1]
 
 
 def _same_pictures(a, b):
@@ -586,8 +642,8 @@ def picture(page, xref, box, to=None):
     names = {b"/" + im[7].encode() for im in page.get_images(full=True) if im[0] == xref}
     seen = PG.ctm(page)
     data, old = page.read_contents(), page.get_contents()
-    before = _pictures(page)
-    calls, clip, stack, points, cuts, plain = [], fitz.Rect(page.rect), [], [], False, True
+    before = placed(page, xref)
+    calls, clip, stack, points, cuts, plain = [], page.rect + (-1e5, -1e5, 1e5, 1e5), [], [], False, True       # (the page may cut it already)
     for op, a, b, now in _ops(data):
         part = data[a:b].split()
         if op in (b"m", b"l", b"c", b"v", b"y", b"re"):
@@ -628,7 +684,7 @@ def picture(page, xref, box, to=None):
                 return False
             want = before[:k] + [(xref, goes * ~page.rotation_matrix)] + before[k + 1:]
             _content(page, data[:a] + _cm(now, page, to) + data[a:b] + b" Q" + data[b:])
-        if _same_pictures(_pictures(page), want):
+        if _same_pictures(placed(page, xref), want):
             return True
     except Exception:
         pass

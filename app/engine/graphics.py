@@ -316,7 +316,7 @@ class GraphicsMixin:
         the page, not what Calamo put there to rebuild paper or writing)."""
         area = abs(page.rect)
         out = []
-        for im in page.get_image_info(xrefs=True):
+        for im in LIFT.images(page):
             x = im.get("xref")
             r = fitz.Rect(im["bbox"])
             if not x or r.is_empty or abs(r & fitz.Rect(page.mediabox)) > area * 0.5:
@@ -450,8 +450,8 @@ class GraphicsMixin:
         """Drag an element found by graphics(): item = {kind, bbox, xref?} (displayed
         coordinates), dx/dy on screen."""
         with self.lock:
-            R = self.doc[index].rect
             box = fitz.Rect(item["bbox"])
+            R = self.doc[index].rect | box
             dx = max(min(float(dx), R.x1 - box.x1), R.x0 - box.x0)
             dy = max(min(float(dy), R.y1 - box.y1), R.y0 - box.y0)
             if abs(dx) < 0.5 and abs(dy) < 0.5:
@@ -467,7 +467,7 @@ class GraphicsMixin:
             page = self.doc[index]
             box = fitz.Rect(item["bbox"])
             target = fitz.Rect(rect)
-            R = page.rect
+            R = page.rect | box                         # (an edge that was beyond the page may stay there)
             target = fitz.Rect(max(target.x0, R.x0), max(target.y0, R.y0), min(target.x1, R.x1), min(target.y1, R.y1))
             if target.width < min(2, box.width) - 0.01 or target.height < min(2, box.height) - 0.01:        # (a line has no height)
                 raise RuntimeError("Troppo piccolo.")
@@ -584,17 +584,26 @@ class GraphicsMixin:
         PG.insert(one, self.doc, from_page=page.number, to_page=page.number, annots=False, links=False, widgets=False)
         p = one[0]
         parts = [q for l in lines for q in l["parts"]]
+        own = fitz.Rect(box) * page.derotation_matrix + (-2, -2, 2, 2)
         if not LIFT.drawings(p, [k for k in range(len(drawn)) if k not in mine]):
-            return None
+            if mine or lines or not pictures:
+                return None
+            LIFT.bare(p, lambda: [(x, r) for x, r in LIFT.placed(p) if _inside(r, own)])      # some are laid there in one piece
+            if not LIFT.drawings(p, range(len(PG.drawings(p)))):
+                return None
         if not parts or not LIFT.only(p, parts, self.TEXT_FLAGS):
             if parts:
                 return None
             p.add_redact_annot(p.rect * p.derotation_matrix, fill=False)
             p.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
-        for im in p.get_images():
-            r = [fitz.Rect(q) for q in p.get_image_rects(im[0])]
-            if not pictures or not all(_inside(q, fitz.Rect(box) * page.derotation_matrix + (-2, -2, 2, 2)) for q in r):
-                p.delete_image(im[0])
+        shown = [(i["xref"], fitz.Rect(i["bbox"])) for i in LIFT.images(p) if i["xref"]]      # (get_image_rects mixes equal pictures)
+        for x in {x for x, _ in shown}:
+            there = [r for y, r in shown if y == x]
+            ours = [r for r in there if pictures and _inside(r, own)]
+            if not ours:
+                p.delete_image(x)
+            elif len(ours) < len(there) and not all(LIFT.picture(p, x, r * p.rotation_matrix) for r in there if r not in ours):
+                return None
         e = max([float(drawn[k].get("width") or 0) for k in mine] + [1]) / 2
         clip = fitz.Rect(box.x0 - e, box.y0 - e, box.x1 + e, box.y1 + e) & page.rect
         p = PG.straighten(p)
@@ -727,7 +736,7 @@ class GraphicsMixin:
         here = fitz.Rect(r) * page.rotation_matrix
         if LIFT.picture(page, xref, here, f.matrix) or LIFT.form(page, [], [], self.TEXT_FLAGS, f.matrix, pictures=[(xref, r)]):
             return
-        many = self._image_uses(xref) > 1
+        many = self._image_uses(xref, page.number) > 1
         if many or not image_role(self.doc, xref):          # cut out by a shape: laid as it is seen
             lay = self._lay_drawing(page, [], PG.drawings(page), [], [xref], here, f)
             if lay and (LIFT.picture(page, xref, here) if many else page.delete_image(xref) is None):

@@ -104,8 +104,10 @@ class ExtrasMixin:
                 elif m["kind"] == "ink":
                     self.move_ink(index, m["id"], dx, dy, checkpoint=False)
                 else:
-                    r = fitz.Rect(m["rect"])
-                    self.move_object(index, m["src"], m["id"], [r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy],
+                    r, oid = fitz.Rect(m["rect"]), m["id"]
+                    if m["src"] == "image":             # the moves before may have changed its number
+                        oid = min((o for o in self.objects(index) if o["src"] == "image"), key=lambda o: sum(abs(u - v) for u, v in zip(o["rect"], r)))["id"]
+                    self.move_object(index, m["src"], oid, [r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy],
                                      checkpoint=False)
             return self.blocks(index)
 
@@ -713,7 +715,7 @@ class ExtrasMixin:
             r = _shown(page, d["rect"])
             if r.y0 >= box.y1 + 1 and r.y0 < stop and r.x0 < x1 and r.x1 > x0:
                 stop, what = r.y0, "un disegno"
-        for img in page.get_image_info(xrefs=True):
+        for img in LIFT.images(page):
             r = _shown(page, img["bbox"])
             # the paper laid over a row taken away is not a picture
             if r.y0 >= box.y1 - 1 and r.y0 < stop and r.x0 < x1 and r.x1 > x0 and abs(r) < abs(page.rect) * 0.6 \

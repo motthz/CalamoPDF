@@ -8,6 +8,7 @@ import numpy as np
 import pymupdf as fitz
 from PIL import Image
 
+from . import lift as LIFT
 from . import looks as LK
 from . import writers as WR
 
@@ -232,7 +233,7 @@ def page_items(session, index, with_background=False):
         # pictures of the page content (not the scan itself, not what Calamo put there)
         pictures = []
         area = abs(R)
-        for im in page.get_image_info(xrefs=True):
+        for im in LIFT.images(page):
             x = im.get("xref")
             r = _shown(page, fitz.Rect(im["bbox"])) & R
             if not x or r.is_empty or r.width < 8 or r.height < 8:
