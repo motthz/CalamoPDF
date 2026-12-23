@@ -2,6 +2,7 @@ import atexit
 import errno
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -52,13 +53,30 @@ def save_json(name, data):
     os.replace(tmp, path(name))
 
 
+def file_error(e):
+    """MuPDF tells in its own words that a file cannot be written: the same error as Python says it."""
+    text = str(e)
+    if isinstance(e, OSError) or not e.__class__.__name__.startswith("Fz"):
+        return e
+    code = next((c for c, look in ((errno.ENOENT, "no such file"), (errno.ENOSPC, "no space left"), (errno.EACCES, "permission denied"))
+                 if look in text.lower()), None)
+    if code is None:
+        return e
+    name = re.search(r"file '(.+)': ", text)
+    return OSError(code, os.strerror(code), name.group(1) if name else None)
+
+
 def friendly(e):
     """What to tell the user about an error: ours are already sentences in Italian, those of
     Python and of the libraries are not."""
     if type(e) is RuntimeError and str(e):
         return str(e)
-    name = os.path.basename(str(getattr(e, "filename", None) or ""))
+    e = file_error(e)
+    whole = str(getattr(e, "filename", None) or "")
+    name, folder = os.path.basename(whole).removesuffix(".calamo-tmp"), os.path.dirname(whole)
     if isinstance(e, FileNotFoundError):
+        if folder and not os.path.isdir(folder):
+            return f"La cartella “{folder}” non c'è più: è stata spostata o eliminata, o il disco è stato scollegato."
         return f"Il file “{name}” non c'è più: è stato spostato o eliminato." if name else "Il file non c'è più."
     if isinstance(e, PermissionError):
         return f"Non posso usare “{name or 'il file'}”: è aperto in un altro programma o protetto. Chiudilo e riprova."

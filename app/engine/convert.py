@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 
 import pymupdf as fitz
-from .storage import gc, work_folder
+from .storage import file_error, gc, work_folder
 
 IMAGE_EXT = {"jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff", "webp"}
 OFFICE_EXT = {"doc", "docx", "rtf", "odt", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp"}
@@ -1052,7 +1052,9 @@ def to_pdf(path, out_path):
     except (RuntimeError, FileNotFoundError, PermissionError) as e:
         if type(e) is RuntimeError or not isinstance(e, RuntimeError):
             raise
-    except Exception:
+    except Exception as e:
+        if isinstance(file_error(e), OSError) and not isinstance(e, OSError):         # it cannot be written, not read
+            raise
         traceback.print_exc()
     raise RuntimeError(f"“{os.path.basename(path)}” è danneggiato o non è un vero file .{_ext(path)}: non riesco a leggerlo.")
 
