@@ -123,7 +123,7 @@ def _rows(font, line, size, wide):
 
 
 # what begins a line of its own under a name: the town with its code, the tax number, how to call
-_OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|Codice fiscale|Tel[.:]|PEC[ :]|E-?mail[ :])")
+_OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|Codice fiscale|Tel[.:]|PEC[ :]|[Ee]-?mail[ :])")
 LIST_MARK = re.compile(r"\s*(\d{1,3}[.)]|[A-Za-z][.)]|[•·▪◦‣●○■\uf0a7\uf0b7–-])\s")
 
 
@@ -1029,6 +1029,19 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             q, say = b["bbox"], ["".join(s["text"] for s in l["spans"]).strip() for l in b["lines"]]
             if len(say) > 4 or any(cut_word(x, y) for x, y in zip(say, say[1:])):
                 continue
+            # who a letter is for, on the right, or what is written in the middle of its top: far from as wide as what is under it
+            around = [t["bbox"] for t in texts if t is not b and len(t["lines"]) > 1 and t["bbox"][2] - t["bbox"][0] > 25 * b["lines"][0]["spans"][0]["size"] and t["bbox"][0] < q[0] + 2 and t["bbox"][2] > q[2] - 2] if b["lines"][0]["spans"] else []
+            room = max((o[2] - q[0] for o in around), default=0)
+            mids = [(l["bbox"][0] + l["bbox"][2]) / 2 for l in b["lines"]]
+            if max(mids) - min(mids) < 1.5 and max(l["bbox"][0] for l in b["lines"]) > q[0] + 2:
+                room = max((2 * min(mids[0] - o[0], o[2] - mids[0]) for o in around), default=0)
+            elif q[0] < page.rect.width * 0.45:
+                room = 0
+            under = not any(t is not b and t["bbox"][2] < q[0] and t["bbox"][1] < q[3] - 2 and t["bbox"][3] > q[1] + 2 for t in texts) and all(m["bbox"][1] > (l["bbox"][1] + l["bbox"][3]) / 2 for l, m in zip(b["lines"], b["lines"][1:]))
+            if room and under and all(l["bbox"][2] - l["bbox"][0] + (len(y.split()[0]) + 1) * (l["bbox"][2] - l["bbox"][0]) / max(len(x), 1) < room * 0.72 for l, x, y in zip(b["lines"], say, say[1:]) if x and y):
+                for l in b["lines"][1:]:
+                    l["item"] = True
+                continue
             if not any(o is not b and len(o["lines"]) > 1 and abs(o["bbox"][0] - q[0]) < 2 and o["bbox"][2] - o["bbox"][0] > 2.2 * (q[2] - q[0])
                        and abs(o["lines"][0]["spans"][0]["size"] - b["lines"][0]["spans"][0]["size"]) < 1.5 for o in texts if o["lines"][0]["spans"] and b["lines"][0]["spans"]):
                 continue
@@ -1143,6 +1156,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         # a line that Calamo wrote again can have a font that is only like the others
         if F.family_key(sa["font"]) != F.family_key(sb["font"]) and (len(la) + len(lb) < 3 or not first["text"][:1].islower()):
             return False
+        if _OF_ADDRESS.match(first["text"]) and abs(last["bbox"].x0 - first["bbox"].x0) > 2:
+            return False                            # (the letterhead of a school: its address and, under it, its e-mail)
         # the same distance from line to line
         y = lambda l: l["spans"][0]["origin"][1]
         gap = y(first) - y(last)
@@ -1505,6 +1520,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if any(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in near):
             return "right"
         W = page.rect.width
+        # at the end of a row, against the margin where other lines of the page end: the date of a letter
+        ends = [r for r in texts if r.x1 > q.x1 - 1.2 and r != q]
+        if q.x0 > W * 0.5 and ends and max(r.x1 for r in ends) < q.x1 + 1.2 and any(r.x1 < q.x0 - q.height * 3 and min(r.y1, q.y1) - max(r.y0, q.y0) > q.height * 0.6 for r in texts):
+            return "right"
         return "center" if abs(q.x0 + q.x1 - W) < 2 and q.x0 > W * 0.12 and not any(by(r.x0, q.x0) and r != q for r in texts) else None
 
     def edit_block(self, index, block_ref, new_text, style=None, checkpoint=True, room=None, was=None):

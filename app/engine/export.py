@@ -992,8 +992,9 @@ def _write_items(word, items, W, left, usable, top, inside=False):
     """The things of a page one after the other, in a document or in a cell (inside) of a table:
     left and usable are the side and the width of the text, top is where it begins."""
     items = _one_row(_side_by_side(items))
-    columns = [(q[0], q[2]) for q in (it["bbox"] for it in items if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"])))
-               if q[0] - left > 20 and q[2] - q[0] < usable * 0.6]
+    tall = [it["bbox"] for it in items if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"]))]
+    columns = [(q[0], q[2]) for q in tall if q[0] - left > 20 and q[2] - q[0] < usable * 0.6
+               and any(p[2] < q[0] + 3 and p[2] - p[0] > (q[2] - q[0]) * 0.6 for p in tall)]        # (else who a letter is for, or who signs it)
     edges = [q[0][2] for q in (_ends(it["block"]["lines"]) for it in items if it["kind"] == "text") if len(q) > 2 and _set(q) == "justify"]
     last_bottom, late = top, 0.0               # late: how much lower than on the page Word is by now
     row_para, row_bottom = None, None
@@ -1042,7 +1043,11 @@ def _write_items(word, items, W, left, usable, top, inside=False):
             row_para, row_bottom = para, list(bb)
             last_bottom = max(last_bottom or 0, bb[3])
         elif kind == "rule":
-            if text_below is not None and bb[1] - text_below < 14 and it["width"] < 3 and word.paragraphs and not (
+            for x0, x1 in columns:                  # one in the second column of an article, that is written under the first
+                if x0 - 3 < bb[0] and bb[2] < x1 + 3:
+                    bb, text_to = [bb[0] - x0 + left, bb[1], bb[2] - x0 + left, bb[3]], text_to - x0 + left if text_to > x0 else text_to
+                    break
+            if text_below is not None and bb[1] - text_below < 14 and it["width"] < 3 and not (text_to > bb[2] + 12 and bb[2] - bb[0] < usable * 0.6) and word.paragraphs and not (
                     word.paragraphs[-1].paragraph_format.left_indent and word.paragraphs[-1].paragraph_format.left_indent.pt > bb[0] - left + 25):
                 para = word.paragraphs[-1]
                 if bb[2] > left + usable + 1 and not para.alignment:
@@ -1307,6 +1312,10 @@ def _cell(v):
         return None, "General"
     written = ILLEGAL_CHARACTERS_RE.sub("", str(v)).strip()
     s = written.replace("\n", " ")
+    other = re.fullmatch(r"(-?)([£$])\s?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)", s)          # £1,234.50
+    if other and len(re.sub(r"\D", "", s)) < 16:
+        dec, amount = len(other.group(3).partition(".")[2]), (other.group(1) + other.group(3)).replace(",", "")
+        return float(amount) if dec else int(amount), f'"{other.group(2)}"#,##0' + ("." + "0" * dec if dec else "")
     euro, percent = "€" in s, s.endswith("%")
     t = re.sub(r"\s*€\s*|\s*%$", "", s)
     if re.fullmatch(r"-?\d{1,3}( \d{3})+(,\d+)?", t) and (euro or "," in t):

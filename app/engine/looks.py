@@ -82,19 +82,25 @@ def _solid(d):
     return area > abs(fitz.Rect(d["rect"])) * 0.7
 
 
+def _joined(rules):
+    """A line drawn cell by cell is one."""
+    out = []
+    for r, t, color in sorted(rules, key=lambda q: (round(q[0].y0), q[0].x0)):
+        last = out[-1] if out else None
+        if last and last[2] == color and abs(last[0].y0 - r.y0) < 0.7 and abs(last[1] - t) < 0.5 and -1 < r.x0 - last[0].x1 < 1.5:
+            last[0].x1 = max(last[0].x1, r.x1)
+        else:
+            out.append([fitz.Rect(r), t, color])
+    return out
+
+
 def rules_apart(page, lines, taken):
     """The lines drawn across the page that divide its parts (not those under a word, nor those
     of a table: taken = the boxes of the tables): [(box, thickness, colour)]."""
     out = []
     # (a line is an empty rectangle: intersects() is always false)
     meet = lambda r, q, by: r.x0 < q[2] + by and r.x1 > q[0] - by and r.y0 < q[3] + by and r.y1 > q[1] - by
-    joined = []                                     # a line drawn cell by cell is one
-    for r, t, color in sorted(_drawn(page)[0], key=lambda q: (round(q[0].y0), q[0].x0)):
-        last = joined[-1] if joined else None
-        if last and last[2] == color and abs(last[0].y0 - r.y0) < 0.7 and abs(last[1] - t) < 0.5 and -1 < r.x0 - last[0].x1 < 1.5:
-            last[0].x1 = max(last[0].x1, r.x1)
-        else:
-            joined.append([fitz.Rect(r), t, color])
+    joined = _joined(_drawn(page)[0])
     thick = [[r, r.height, c] for r, c in _drawn(page)[1] if 3 <= r.height < 9 and r.width > max(60, r.height * 14) and not any(r.intersects(g) for g in gauges(page, []))]
     for r, t, color in joined + thick:
         if r.width < 60 or any(meet(r, q, 3) for q in taken):
@@ -110,7 +116,7 @@ def page_lines(page):
     """The lines of the page: {"bbox", "chars": [(character, box, span, look)]}, displayed
     coordinates; look = (underlined, struck, colour behind or None)."""
     rules, areas = _drawn(page)
-    out, seen = [], None
+    rules, out, seen = _joined(rules), [], None
     text = PG.as_seen(PG.together(page.get_text("rawdict", flags=FLAGS)), page)["blocks"]
     pale = lambda s: min(s["color"] >> 16, s["color"] >> 8 & 255, s["color"] & 255) > 200      # noqa: E731
     if areas or any(pale(s) for b in text for l in b.get("lines", []) for s in l["spans"]):      # what is really seen: an area may be cut or covered
