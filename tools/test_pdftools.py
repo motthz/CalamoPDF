@@ -86,6 +86,9 @@ def t_forms():
     r = s.fill_fields(vals)
     f = {x["name"]: x for x in r["fields"]}
     ok("compila testo", f["Nome"]["value"] == "Mario")
+    r = s.fill_fields([{"page": 0, "id": f["Nome"]["id"], "value": ""}])
+    ok("svuota un campo", next(x for x in r["fields"] if x["name"] == "Nome")["value"] == "" and "Mario" not in s.doc[0].get_text())
+    s.fill_fields([{"page": 0, "id": f["Nome"]["id"], "value": "Mario"}])
     ok("compila casella", next(x for x in r["fields"] if x["kind"] == "checkbox")["value"] is True)
     r = s.add_field(0, "combo", [300, 400, 450, 420], "Provincia", ["MI", "RM", "TO"])
     pv = next(x for x in r["fields"] if x["name"] == "Provincia")
@@ -1719,6 +1722,60 @@ def t_read_in_columns():
     ok("solo testo: colonne una dopo l'altra", signs(open(P("colonne.txt"), encoding="utf-8").read()) == want + want[:6])
 
 
+def t_paper_form():
+    """The names of the blanks, and the little boxes that take a letter each."""
+    d = fitz.open()
+    p = d.new_page()
+    p.insert_text((60, 60), "Nome: ____________________ Cognome: ____________________", fontsize=11)
+    p.insert_text((60, 100), "Telefono", fontsize=11)
+    p.draw_rect((200, 87, 430, 105), width=0.8)
+    p.insert_text((60, 140), "Codice fiscale", fontsize=11)
+    for k in range(16):
+        p.draw_rect((150 + 14 * k, 128, 164 + 14 * k, 144), width=0.6)
+    p.insert_text((60, 170), "I dati sono trattati secondo la legge 196 e le norme europee, senza eccezioni.", fontsize=11)
+    p.insert_text((60, 194), "Provincia", fontsize=11)
+    p.draw_rect((200, 181, 430, 199), width=0.8)
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    f = {x["name"]: x for x in s.detect_fields()["fields"]}
+    ok("modulo di carta: nomi dei campi", set(f) == {"Nome", "Cognome", "Telefono", "Codice fiscale", "Provincia"}, list(f))
+    cf = f.get("Codice fiscale") or {}
+    ok("modulo di carta: caselle da una lettera", cf.get("kind") == "text" and cf.get("most") == 16, cf)
+    r = s.fill_fields([{"page": 0, "id": cf.get("id"), "value": "RSSMRA80A01H501UXYZ"}])
+    ok("campo con un massimo di lettere", next(x for x in r["fields"] if x["id"] == cf["id"])["value"] == "RSSMRA80A01H501U")
+
+
+def t_field_in_two_places():
+    """A field shown on two pages: what is written in one is in the other too, and goes away from both."""
+    d = fitz.open()
+    for kind, name in ((fitz.PDF_WIDGET_TYPE_TEXT, "nome"), (fitz.PDF_WIDGET_TYPE_CHECKBOX, "si")):
+        for _ in range(2):
+            p = d.new_page(width=300, height=100)
+            w = fitz.Widget()
+            w.field_type, w.field_name, w.rect = kind, name + str(len(d)), fitz.Rect(10, 10, 30 if name == "si" else 200, 30)
+            p.add_widget(w)
+    ids = [p.annot_xrefs()[0][0] for p in d]
+    tops = []
+    for name, kind, a, b in (("nome", "Tx", *ids[:2]), ("si", "Btn", *ids[2:])):
+        top = d.get_new_xref()
+        d.update_object(top, f"<</FT/{kind}/T({name})/DA(/Helv 0 Tf 0 g)/Kids[{a} 0 R {b} 0 R]>>")
+        tops.append(f"{top} 0 R")
+        for x in (a, b):
+            d.xref_set_key(x, "Parent", f"{top} 0 R")
+            for k in ("T", "V", "FT", "DA"):
+                d.xref_set_key(x, k, "null")
+    d.xref_set_key(d.pdf_catalog(), "AcroForm/Fields", f"[{' '.join(tops)}]")
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    f = s.fields()
+    blank = [s.doc[i].get_pixmap().samples for i in range(4)]
+    for text, tick in (("Mario", True), ("", False)):
+        r = s.fill_fields([{"page": 1, "id": f[1]["id"], "value": text}, {"page": 2, "id": f[2]["id"], "value": tick}])
+        ok(f"campo in due posti: {text or 'vuoto'}", [x["value"] for x in r["fields"]] == [text, text, tick, tick], [x["value"] for x in r["fields"]])
+        ok(f"campo in due posti: {text or 'vuoto'}, si vede", s.doc[0].get_text().strip() == s.doc[1].get_text().strip() == text
+           and [s.doc[i].get_pixmap().samples != blank[i] for i in (2, 3)] == [tick, tick])
+
+
 def t_long_header():
     """A header longer than the page is wide stays on the page, all of it."""
     d = fitz.open()
@@ -1977,7 +2034,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo di carta", t_paper_form), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

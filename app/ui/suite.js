@@ -348,6 +348,7 @@ function drawFill(P, frag, s) {
       el.onclick = () => { if (!f.signed) signInto(f.name); };
     } else {
       el = document.createElement(f.multiline ? "textarea" : "input");
+      if (f.most) el.maxLength = f.most;
       el.value = f.value == null ? "" : f.value;
       el.spellcheck = false;
       el.style.fontSize = Math.max(9, Math.min(h * 0.62, 15 * s)) + "px";

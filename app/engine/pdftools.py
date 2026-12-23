@@ -74,6 +74,11 @@ def update_field(w):
     did not show what is chosen, a tick was a "3" in the readers that follow the file to the letter."""
     doc, x = w.parent.parent, w.xref
     if w.field_type in (fitz.PDF_WIDGET_TYPE_TEXT, fitz.PDF_WIDGET_TYPE_COMBOBOX, fitz.PDF_WIDGET_TYPE_LISTBOX):
+        if w.field_value == "":                    # emptied: PyMuPDF would leave the text that was there
+            up = doc.xref_get_key(x, "Parent")
+            for y in [x] + ([int(up[1].split()[0])] if up[0] == "xref" else []):
+                if doc.xref_get_key(y, "V")[0] != "null":
+                    doc.xref_set_key(y, "V", "()")
         w.update()
         look = next(iter(_refs(doc, x, "AP/N")), None)
         m = re.search(rb"/F\d+ ([\d.]+) Tf\n[^\n]* Tm\n", doc.xref_stream(look) or b"") if look else None
@@ -208,7 +213,8 @@ class PdfToolsMixin:
                 "kind": kind, "kindLabel": FIELD_LABEL.get(kind, "Campo"), "value": value,
                 "options": list(w.choice_values or []), "rect": list(self._shown(page, w.rect)),
                 "readonly": bool((w.field_flags or 0) & 1), "required": bool((w.field_flags or 0) & 2),
-                "multiline": kind == "text" and bool((w.field_flags or 0) & 4096), "signed": signed}
+                "multiline": kind == "text" and bool((w.field_flags or 0) & 4096), "signed": signed,
+                "most": (w.text_maxlen or 0) if kind == "text" else 0}
 
     def fields(self, index=None):
         """The form fields of a page, or of the whole document."""
@@ -253,11 +259,30 @@ class PdfToolsMixin:
                 elif kind == "signature":
                     continue
                 else:
-                    w.field_value = "" if val is None else str(val)
+                    val = "" if val is None else str(val)
+                    most = w.text_maxlen if kind == "text" else 0      # no more letters than the field takes
+                    w.field_value = val[:most] if most else val
                 update_field(w)
                 touched.add(int(v["page"]))
+                if kind in ("text", "combo", "list", "checkbox"):
+                    for i2, x in self._copies(w.xref):
+                        p2 = self.doc[i2]             # (a field lives as long as its page)
+                        o = self._widget(p2, x)
+                        if kind != "checkbox" or o.on_state() == w.on_state():
+                            o.field_value = w.field_value if kind != "checkbox" else bool(val)
+                            update_field(o)
+                            touched.add(i2)
             self._touch(*touched)
             return {**self.info(), "fields": self.fields()}
+
+    def _copies(self, xref):
+        """The other places where the same field is shown: [(page, xref)]."""
+        up = self.doc.xref_get_key(xref, "Parent")
+        kids = self.doc.xref_get_key(int(up[1].split()[0]), "Kids")[1] if up[0] == "xref" else ""
+        if self.doc.xref_get_key(xref, "T")[0] != "null":
+            return []                                # the parent is only a group of fields
+        others = {int(k) for k in re.findall(r"(\d+) 0 R", kids)} - {xref}
+        return [(i, a[0]) for i, p in enumerate(self.doc) for a in p.annot_xrefs() if a[0] in others] if others else []
 
     def _field_names(self):
         return {w.field_name for p in self.doc for w in (p.widgets() or []) if w.field_name}
@@ -271,7 +296,7 @@ class PdfToolsMixin:
         taken.add(name)
         return name
 
-    def _make_widget(self, page, kind, rect_unrot, name, options=None, multiline=False, value=None):
+    def _make_widget(self, page, kind, rect_unrot, name, options=None, multiline=False, value=None, cells=0):
         w = fitz.Widget()
         w.field_type = FIELD_TYPES[kind]
         w.rect = fitz.Rect(rect_unrot)
@@ -292,6 +317,9 @@ class PdfToolsMixin:
             w.field_value = value or ""
             if multiline:
                 w.field_flags |= 4096
+            if cells:                                # a letter in each box
+                w.text_maxlen = cells
+                w.field_flags |= 1 << 24
         elif kind == "signature":
             w.fill_color = None
         page.add_widget(w)                       # (w itself does not know its number in the file)
@@ -369,7 +397,9 @@ class PdfToolsMixin:
             for i, items in found.items():
                 page = self.doc[i]
                 for kind, rect, label in items:
-                    self._make_widget(page, kind, rect, self._unique_name(label or FIELD_LABEL[kind], taken))
+                    kind, _, cells = kind.partition(" ")
+                    kind = "text" if cells else kind
+                    self._make_widget(page, kind, rect, self._unique_name(label or FIELD_LABEL[kind], taken), cells=int(cells or 0))
                 if items:
                     self._touch(i)
             return {**self.info(), "fields": self.fields(), "added": total}
@@ -378,20 +408,30 @@ class PdfToolsMixin:
         """[(kind, rect in page coordinates, label)] for one page."""
         cands = []
         taken = [fitz.Rect(w.rect) for w in (page.widgets() or [])]
-        words = page.get_text("words")
         raw = page.get_text("rawdict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
         text_boxes = []
+        words = []                                      # without the blanks, often written against them
+        for b in raw.get("blocks", []):
+            for line in b.get("lines", []):
+                chars = [c for s in line["spans"] for c in s["chars"]]
+                whole = "".join(c["c"] for c in chars)
+                blank = re.sub(r"_+|\.{4,}|\u2026{2,}|\s", lambda m: " " * len(m.group()), whole)
+                for m in re.finditer(r"\S+", blank):
+                    r = fitz.Rect(chars[m.start()]["bbox"])
+                    for c in chars[m.start():m.end()]:
+                        r |= fitz.Rect(c["bbox"])
+                    words.append((*r, m.group()))
 
-        def label_left(r):
+        def label_left(r, far=45):
             """The words just before r on its line: the name of the field."""
             row = [w for w in words if w[2] <= r.x0 + 2 and min(w[3], r.y1) - max(w[1], r.y0) > 0.4 * (w[3] - w[1])
-                   and r.x0 - w[2] < 160 and "__" not in w[4] and ".." not in w[4]]
+                   and r.x0 - w[2] < 160]
             row.sort(key=lambda w: w[0])
             # the words close together just before the blank
             out = []
             x = r.x0
             for w in reversed(row):
-                if x - w[2] > (45 if not out else 12):
+                if x - w[2] > (far if not out else 12):
                     break
                 out.insert(0, w[4])
                 x = w[0]
@@ -416,6 +456,14 @@ class PdfToolsMixin:
                 return ""
             y = above[0][3]
             return " ".join(w[4] for w in sorted([w for w in above if abs(w[3] - y) < 3], key=lambda w: w[0])).strip(" :")[:40]
+
+        def label(r):
+            """Beside it, above it where it begins, or on its row further to the left."""
+            close = any(abs(w[0] - r.x0) < 12 and w[3] <= r.y0 + 2 and r.y0 - w[3] < 10
+                        and not any(abs(v[3] - w[3]) < 3 and -1 < w[0] - v[2] < 12 for v in words)
+                        # (nor the name of a blank on its own row)
+                        and not any(c.y0 < w[3] - 2 < c.y1 and -2 < c.x0 - w[2] < 45 for _, c, _ in cands) for w in words)
+            return label_left(r) or (label_above(r) if close else "") or label_left(r, 160) or label_above(r)
 
         for b in raw.get("blocks", []):
             if b.get("type") != 0:
@@ -482,13 +530,28 @@ class PdfToolsMixin:
                         filled_dark = d.get("fill") and sum(d["fill"][:3]) < 2.4
                         if not filled_dark:
                             boxes.append(r)
+        # little boxes in a row, one for each letter (a tax code): a single field
+        boxes.sort(key=lambda r: (round(r.y0 / 3), r.x0))
+        k = 0
+        while k < len(boxes):
+            j = k + 1
+            while j < len(boxes) and abs(boxes[j].x0 - boxes[j - 1].x1) < 2.5 and abs(boxes[j].y0 - boxes[k].y0) < 1.5 \
+                    and abs(boxes[j].width - boxes[k].width) < 1.5 and abs(boxes[j].height - boxes[k].height) < 1.5:
+                j += 1
+            if j - k >= 4 and 6 <= boxes[k].width <= 30 and 6 <= boxes[k].height <= 34:
+                r = fitz.Rect(boxes[k].tl, boxes[j - 1].br)
+                if not any(_overlaps(t, r, 0.2) for t in text_boxes):
+                    cands.append((f"comb {j - k}", r, label(r)))
+                del boxes[k:j]
+            else:
+                k = j
         for r in boxes:
             if 6 <= r.width <= 20 and 6 <= r.height <= 20 and abs(r.width - r.height) < 3:
                 cands.append(("checkbox", fitz.Rect(r), label_right(r)))
             elif r.width >= 60 and 12 <= r.height <= 60:
                 inner = fitz.Rect(r.x0 + 2, r.y0 + 2, r.x1 - 2, r.y1 - 2)
                 if not any(_overlaps(t, inner, 0.2) for t in text_boxes):
-                    cands.append(("text", inner, label_left(r) or label_above(r)))
+                    cands.append(("text", inner, label(r)))
         for x0, x1, y in hlines:
             # a line of a table (with vertical lines at its ends) is not a line to write on
             if any(abs(vx - x0) < 2.5 or abs(vx - x1) < 2.5 for vx, vy0, vy1 in vlines if vy0 - 2 <= y <= vy1 + 2):
@@ -497,7 +560,7 @@ class PdfToolsMixin:
             # a line under some text is an underline: the place is taken
             if any(_overlaps(t, box, 0.25) for t in text_boxes):
                 continue
-            cands.append(("text", box, label_left(box) or label_above(box)))
+            cands.append(("text", box, label(box)))
 
         out = []
         for kind, r, label in cands:
