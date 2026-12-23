@@ -2073,8 +2073,28 @@ window.app = {
   requestClose: () => requestClose(),
   openPath: path => openPath(path),
   toast: (msg, kind) => toast(msg, kind),
-  // files dropped on the window: every PDF in its own tab
-  async openPaths(paths) { for (const p of paths) await openPath(p); },
+  // files dropped on the window: every PDF in its own tab, or in the list of the window that is
+  // open; the others can be converted. Not under a question or a work that is about this document
+  async dropped(paths, kinds) {
+    const win = topModal(), into = win && window.app.dropInto(win);
+    if (!$("#busy").hidden || S.pres || (win && !into)) return toast("Finisci prima quello che è aperto, poi trascina di nuovo i file.", "warn");
+    const ext = p => p.split(".").pop().toLowerCase();
+    const pdfs = paths.filter(p => ext(p) === "pdf"), others = paths.filter(p => kinds.includes(ext(p)));
+    if (into && into !== "convert") { if (pdfs.length) await guarded(async () => into(readable(await call("describe_pdfs", pdfs)))); }
+    else if (pdfs.length) { if (win) win.hidden = true; for (const p of pdfs) await openPath(p); }
+    if (others.length) {
+      if (into === "convert") return convertDropped(others);
+      toast(others.length === 1 ? `“${others[0].split(/[\\/]/).pop()}” non è un PDF.` : `${others.length} file non sono PDF.`, "", { label: "Converti in PDF", run: () => convertDropped(others) });
+    }
+    const no = paths.length - pdfs.length - others.length;
+    if (no) toast(no === 1 ? "Calamo non sa aprire uno dei file trascinati." : `Calamo non sa aprire ${no} dei file trascinati.`, "warn");
+  },
+  // where the files dropped on an open window go: a function of the PDFs, "convert", or nothing
+  dropInto(win) {
+    if (win.id === "batchModal") return addBatch;
+    if (win.id !== "filesModal") return null;
+    return !$("#mergeBox").hidden ? addMerge : !$("#splitBox").hidden ? ([f]) => f && setSplit(f) : "convert";
+  },
   updateProgress(f) {
     const v = S.update ? S.update.version : "";
     status(`Scaricamento aggiornamento ${v}… ${Math.round(f * 100)}%`);

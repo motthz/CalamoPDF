@@ -578,15 +578,17 @@ function mergeTotal() {
 }
 // the PDFs chosen by the user; one that cannot be read does not stop the others
 async function pickPdfs() {
-  const list = await call("pick_pdfs", true);
+  return readable(await call("pick_pdfs", true));
+}
+function readable(list) {
   list.filter(f => f.error).forEach(f => toast(f.error, "warn"));
   return list.filter(f => !f.error);
 }
-$("#mergeAdd").onclick = () => guarded(async () => {
-  const list = await pickPdfs();
+$("#mergeAdd").onclick = () => guarded(async () => addMerge(await pickPdfs()));
+function addMerge(list) {
   list.forEach(f => { if (f.locked) toast(`“${f.name}” è protetto da password: aprilo e salvane una copia senza password.`, "warn"); else FM.items.push({ path: f.path, name: f.name, pages: f.pages }); });
   renderMerge();
-});
+}
 $("#mergeAddCurrent").onclick = () => {
   if (!S.doc) return;
   FM.items.push({ path: "@current", name: S.doc.name, pages: S.doc.pages.length, current: true });
@@ -609,11 +611,13 @@ function renderSplitSrc() {
 }
 $("#splitPick").onclick = () => guarded(async () => {
   const [f] = await call("pick_pdfs", false);
-  if (!f) return;
+  if (f) setSplit(f);
+});
+function setSplit(f) {
   if (f.locked) return toast(`“${f.name}” è protetto da password: aprilo e salvane una copia senza password.`, "warn");
   FM.split = { path: f.path, name: f.name };
   renderSplitSrc();
-});
+}
 $$("#splitModes input:not([type=radio])").forEach(i => {
   i.onfocus = () => { i.closest("label").querySelector("input[type=radio]").checked = true; };
   i.onkeydown = e => e.stopPropagation();

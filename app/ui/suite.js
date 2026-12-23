@@ -951,11 +951,11 @@ function batchOpts() {
 $("#batchAction").onchange = batchOpts;
 $$(".batch-form input").forEach(i => i.addEventListener("keydown", e => e.stopPropagation()));
 $("#batchClose").onclick = () => { $("#batchModal").hidden = true; };
-$("#batchAdd").onclick = () => guarded(async () => {
-  const list = await pickPdfs();
+$("#batchAdd").onclick = () => guarded(async () => addBatch(await pickPdfs()));
+function addBatch(list) {
   list.forEach(f => { if (!BT.items.some(x => x.path === f.path)) BT.items.push(f); });
   renderBatch();
-});
+}
 $("#batchGo").onclick = () => guarded(async () => {
   const a = $("#batchAction").value;
   if (a === "protect" && !$("#batchNewPw").value) return toast("Scrivi la nuova password.", "warn");

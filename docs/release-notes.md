@@ -62,6 +62,7 @@
 - **Da un indirizzo internet**: se è quello di un PDF, di un'immagine, di un testo o di un documento Office, si apre il documento (prima usciva una pagina di caratteri senza senso).
 - **Senza connessione**: aggiornamenti e download del lettore dicono in italiano che manca Internet; un download interrotto a metà non passa più per buono.
 - **Firma digitale**: un certificato scaduto viene detto prima di firmare; indirizzi email sbagliati e marca temporale irraggiungibile hanno un messaggio chiaro.
+- **Trascinare i file**: sulla finestra Unisci, Dividi o Più file finiscono nel suo elenco; Word, immagini e testi si convertono con un clic; sotto una domanda o durante un lavoro non cambia più il documento aperto.
 - **Tasto destro dove si scrive**: *Taglia, Copia, Incolla, Seleziona tutto* nei campi e nel testo della pagina che si sta modificando (prima nei campi non succedeva nulla, e nel testo si apriva il menu della pagina).
 - **Ctrl + rotellina** sulle miniature e sui pannelli non ingrandisce più tutta la finestra.
 - **Note su più righe**: scrivendo o correggendo un commento gli a capo restano (*Maiusc+Invio*); prima correggere una nota di più righe le incollava in una sola.

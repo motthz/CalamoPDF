@@ -514,8 +514,15 @@ class Api:
         paths = self._pick("Documenti PDF", ["pdf"], multiple=multiple)
         if not paths:
             return []
-        if not multiple:
-            return [FILES.describe(paths)]
+        return self._describe(paths) if multiple else [FILES.describe(paths)]
+
+    @safe
+    def describe_pdfs(self, paths):
+        """The same for files dropped on the window."""
+        return self._describe(paths)
+
+    @staticmethod
+    def _describe(paths):
         out = []
         for p in paths:         # a file that cannot be read does not stop the others
             try:
@@ -568,8 +575,14 @@ class Api:
     def convert_files(self):
         """Word, Excel, PowerPoint, images, web pages... to PDF: opened in a new tab."""
         paths = self._pick("Documenti e immagini", CONVERT.ALL_EXT, multiple=True)
-        if not paths:
-            return None
+        return self._convert(paths) if paths else None
+
+    @safe
+    def convert_paths(self, paths):
+        """The same for files dropped on the window."""
+        return self._convert(paths)
+
+    def _convert(self, paths):
         out = os.path.join(work_folder("conv"), "conv.pdf")
         res = CONVERT.files_to_pdf(paths, out)
         with open(out, "rb") as f:
@@ -1350,12 +1363,8 @@ def on_drop(api):
         try:
             paths = [f.get("pywebviewFullPath") for f in e.get("dataTransfer", {}).get("files", [])]
             paths = [p for p in paths if p]
-            pdfs = [p for p in paths if p.lower().endswith(".pdf")]
-            if pdfs:
-                api._js(f"app.openPaths({json.dumps(pdfs)})")
-            if len(pdfs) < len(paths):
-                api._js("app.toast(%s, 'warn')" % json.dumps(
-                    "Qui si aprono i PDF: per Word, immagini e altri file usa Strumenti → Converti in PDF."))
+            if paths:
+                api._js(f"app.dropped({json.dumps(paths)}, {json.dumps(CONVERT.ALL_EXT)})")
         except Exception:
             traceback.print_exc()
     return handler

@@ -496,8 +496,10 @@ segSwitch($("#filesMode"), "m", m => {
   $("#imgGo").disabled = !S.doc;
 });
 const HOW = { office: "con Microsoft Office", libreoffice: "con LibreOffice", builtin: "con la conversione di Calamo (solo testo e tabelle)" };
-$("#convFiles").onclick = () => guarded(async () => {
-  const r = await call("convert_files");
+$("#convFiles").onclick = () => convertInto("convert_files");
+const convertDropped = paths => convertInto("convert_paths", paths);
+const convertInto = (...what) => guarded(async () => {
+  const r = await call(...what);
   if (!r) return;
   $("#filesModal").hidden = true;
   loadDoc(r.info);
