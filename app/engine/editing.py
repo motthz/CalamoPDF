@@ -945,7 +945,7 @@ class EditingMixin:
                 PG.bake(page, shown)
             except Exception:
                 PG.drop(page, shown)                # nothing readable may be left
-        return self.doc.reload_page(page) if shown or gone else page
+        return PG.again(page) if shown or gone else page
 
     def redact(self, areas, metadata=False):
         """Black out areas for good: the text under them is removed (not just covered),

@@ -505,6 +505,8 @@ class PdfToolsMixin:
             w = self._widget(page, xref)
             self._checkpoint()
             page.delete_widget(w)
+            del w, page
+            PG.let_go()                           # (what is left of it would hold the page as it was)
             self._touch(int(index))
             return {**self.info(), "fields": self.fields()}
 
@@ -992,7 +994,7 @@ class PdfToolsMixin:
                 raise RuntimeError("Indica un indirizzo web o una pagina.")
             self._checkpoint()
             page.insert_link(d)
-            self.doc.reload_page(page)             # the page keeps its list of links until reloaded
+            PG.again(page)             # the page keeps its list of links until reloaded
             self._touch(int(index))
             return {**self.info(), "links": self.links(index)}
 
@@ -1004,7 +1006,7 @@ class PdfToolsMixin:
                 raise RuntimeError("Collegamento non trovato.")
             self._checkpoint()
             page.delete_link(link)
-            self.doc.reload_page(page)
+            PG.again(page)
             self._touch(int(index))
             return {**self.info(), "links": self.links(index)}
 
@@ -1290,7 +1292,7 @@ class PdfToolsMixin:
             aside = doc.xref_get_key(page.xref, "Annots")
             if aside[0] in ("xref", "array"):
                 doc.xref_set_key(page.xref, "Annots", "null")
-                page = doc.reload_page(page)
+                page = PG.again(page)
             d = page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE | fitz.TEXT_MEDIABOX_CLIP)
             todo = []
             for b in d["blocks"]:
@@ -1355,7 +1357,7 @@ class PdfToolsMixin:
         doc = page.parent
         if annots[0] in ("xref", "array"):
             doc.xref_set_key(page.xref, "Annots", annots[1])
-            page = doc.reload_page(page)
+            page = PG.again(page)
         if cut:
             page = _set_box(page, "CropBox", cut)
         if rot:

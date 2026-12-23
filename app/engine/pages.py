@@ -1,8 +1,25 @@
 """The geometry of a page: the part of it that is seen, and pages put straight for the functions
 of PyMuPDF that go wrong on pages turned or with their edges cut."""
+import gc
 import re
 
 import pymupdf as fitz
+
+
+def again(page):
+    """The page read again from the document. PyMuPDF refuses if something not yet thrown away
+    (a deleted field) still holds it."""
+    doc, n = page.parent, page.number
+    try:
+        return doc.reload_page(page)
+    except AssertionError:
+        gc.collect()
+        return doc.load_page(n)
+
+
+def let_go():
+    """Throw away what nobody uses any more, with the pages it holds."""
+    gc.collect()
 
 
 def shown_box(page, r=None):
@@ -16,7 +33,7 @@ def set_box(page, key, r):
     """Write a box of the page (in the file's own coordinates). Returns the page read again."""
     doc = page.parent
     doc.xref_set_key(page.xref, key, "[%s]" % " ".join(f"{v:.3f}".rstrip("0").rstrip(".") for v in r) if r is not None else "null")
-    return doc.reload_page(page)
+    return again(page)
 
 
 def straighten(page):
@@ -148,7 +165,7 @@ def resize(doc, i, w, h):
             continue
         if f"{here} 0 R" in text and to.search(text) and not doc.xref_is_stream(x):
             doc.update_object(x, to.sub(moved, text))
-    doc.reload_page(page)
+    again(page)
 
 
 def insert(out, src, from_page=-1, to_page=-1, **kw):
@@ -547,7 +564,7 @@ def _roman(s):
     return t if back == s.lower() else 0           # ("ill" is not a number)
 
 
-def _prune_fields(doc):
+def _prune_fields(doc, groups=None):
     """Forget the form fields whose page is gone: a missing one, if required, would keep the
     form from being sent."""
     cat = doc.pdf_catalog()
@@ -555,7 +572,7 @@ def _prune_fields(doc):
     if kind not in ("xref", "dict"):
         return
     af, pre = (int(val.split()[0]), "") if kind == "xref" else (cat, "AcroForm/")
-    alive = set()
+    alive, below = set(), {}
     for page in doc:
         for x, t, *_ in page.annot_xrefs():
             if t != fitz.PDF_ANNOT_WIDGET:
@@ -563,7 +580,16 @@ def _prune_fields(doc):
             while x and x not in alive:
                 alive.add(x)
                 k, v = doc.xref_get_key(x, "Parent")
-                x = int(v.split()[0]) if k == "xref" else 0
+                up = int(v.split()[0]) if k == "xref" else 0
+                if up:
+                    below.setdefault(up, []).append(x)
+                x = up
+    for up, kids in below.items():                    # (select() leaves the groups empty)
+        now = re.findall(r"(\d+) 0 R", doc.xref_get_key(up, "Kids")[1])
+        was = now or (groups or {}).get(up, [])
+        kids = [k for k in map(int, was) if k in kids] + [k for k in kids if str(k) not in was]
+        if [str(k) for k in kids] != now:
+            doc.xref_set_key(up, "Kids", "[%s]" % " ".join(f"{k} 0 R" for k in kids))
     kind, val = doc.xref_get_key(af, pre + "Fields")
     if kind == "xref":
         af, pre = int(val.split()[0]), None
@@ -577,6 +603,18 @@ def _prune_fields(doc):
         doc.update_object(af, arr)
     else:
         doc.xref_set_key(af, pre + "Fields", arr)
+
+
+def _groups(doc):
+    """The fields made of others, or of several buttons: {xref: [xref of each, as text]}."""
+    out, todo = {}, [a[0] for p in doc for a in p.annot_xrefs() if a[1] == fitz.PDF_ANNOT_WIDGET]
+    while todo:
+        k, v = doc.xref_get_key(todo.pop(), "Parent")
+        up = int(v.split()[0]) if k == "xref" else 0
+        if up and up not in out:
+            out[up] = re.findall(r"(\d+) 0 R", doc.xref_get_key(up, "Kids")[1])
+            todo.append(up)
+    return out
 
 
 def select(doc, order):
@@ -594,6 +632,7 @@ def select(doc, order):
                 names[k] = v
     keep.pop("Names", None)
     labels, toc = _labels(doc), doc.get_toc(simple=False)
+    groups = _groups(doc) if doc.is_form_pdf else {}
     doc.select(list(order))
     cat = doc.pdf_catalog()
     for k, (kind, val) in keep.items():
@@ -609,7 +648,7 @@ def select(doc, order):
             doc.set_toc(sub_toc(toc, order))
         except Exception:
             pass
-    _prune_fields(doc)
+    _prune_fields(doc, groups)
 
 
 def _raw(kind, val):
@@ -647,7 +686,7 @@ def _relink(src, out, pages, at, same=False):
             new._addAnnot_FromString((f"<</Type/Annot/Subtype/Link/Rect{rect}/Border[0 0 0]/Dest[{target.xref} 0 R/XYZ null {y} null]>>",))
             there.append(fr)
         if new is not None:
-            out.reload_page(new)
+            again(new)
 
 
 def copy_pages(src, pages, out, at=None, join=False, same=False):
