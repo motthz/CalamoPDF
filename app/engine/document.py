@@ -1145,7 +1145,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             edges = [abs(l["ink"].x1 - brect.x1) < 1.2 and l["ink"].x0 - brect.x0 < first["size"] * 4 for l in lines]
             stretched = False
             if len(lines) == 2 and edges[0]:                # one full line only: its spaces tell
-                gaps = [sp["xs"][k + 1][2] - sp["xs"][k][2] - text_width(self._font_for(page, sp, " ", {}), " ", sp["size"])
+                gaps = [sp["xs"][k + 1][2] - sp["xs"][k][1]
                         for sp in lines[0]["spans"] if sp.get("xs") and not sp.get("track") for k in range(1, len(sp["text"].rstrip()) - 1) if sp["text"][k] == " "]
                 stretched = bool(gaps) and abs(float(np.median(gaps))) > first["size"] * 0.03 and max(gaps) - min(gaps) < first["size"] * 0.05
             edges = edges if not style.get("align") and (sum(edges) > 1 or stretched) and sum(edges) * 2 >= len(lines) - 1 else []
