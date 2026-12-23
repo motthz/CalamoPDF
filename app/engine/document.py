@@ -103,6 +103,25 @@ def _append_words(tw, pos, text, font, size, spaces=False):
     return x
 
 
+def _rows(font, line, size, wide):
+    """A line of text in the rows it takes in this width: between words, and inside one longer than the row."""
+    if text_width(font, line, size) <= wide:
+        return [line]
+    out, cur = [], ""
+    for part in re.findall(r"\s*\S+", line):
+        if cur and text_width(font, cur + part, size) > wide:
+            out.append(cur)
+            cur, part = "", part.lstrip()
+        if not cur and text_width(font, part, size) > wide:
+            part = part.lstrip()
+        for c in part if text_width(font, cur + part, size) > wide else [part]:
+            if cur and text_width(font, cur + c, size) > wide:
+                out.append(cur)
+                cur = ""
+            cur += c
+    return out + [cur]
+
+
 LIST_MARK = re.compile(r"\s*(\d{1,3}[.)]|[A-Za-z][.)]|[•·▪◦‣●○■\uf0a7\uf0b7–-])\s")
 
 
@@ -1335,6 +1354,24 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 was = next((o for o in trace.origin[at:] if o is not None), len(old))
                 return max((q for q in parts if q[0] <= was), key=lambda q: q[0])
 
+            # one line near the edge of the page (a page number, a date) that grows: under it there is
+            # no room, so it begins further left, and higher when even so it does not fit
+            up = 0.0
+            if single and (style.get("align") or common or parts[0][2]) == "left":
+                def fits(x):
+                    pos, rows, wide = 0, 0, 0
+                    while pos < len(new_text):
+                        end, nxt = self._take_line(page, new_text, styles, pos, max(page.rect.x1 - 36 - x, brect.x1 - x + 1.5, 30), style)
+                        wide = max(wide, self._measure(page, self._runs(new_text[pos:end].rstrip(" "), styles[pos:end]), style))
+                        pos, rows = nxt, rows + 1
+                    low = first["origin"][1] + (rows - 1) * lh + first["size"] * size_ratio * 0.25 - max(page.rect.y1 - 3, brect.y1 + 1)
+                    return x + wide > max(page.rect.x1 - 4, brect.x1 + 1.5), max(low, 0.0)      # (too wide, too low by)
+                x = parts[0][1][0]
+                if any(fits(x)):
+                    tries = {t: fits(t) for t in [x] + [x - k for k in range(12, int(x - 18), 12)] + [min(x, 18)]}
+                    x = min(tries, key=lambda t: (tries[t][0], round(tries[t][1]), -t))      # as little as needed
+                    parts[0][1][0], up = x, max(min(tries[x][1], first["origin"][1] - first["size"] * size_ratio), 0)
+
             def begin(at, nth):
                 """x and edge of the nth line of the paragraph that begins at this character."""
                 part = part_of(at)
@@ -1394,7 +1431,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 if any(edges[max(j - 1, 0):j + 1] or edges[-2:]) and nxt < len(new_text) and new_text[nxt - 1] != "\n":
                     gaps = sum(t.count(" ") for t, _ in runs)
                     wider = max((brect.x1 - x - w) / gaps, 0) if gaps and brect.x1 - x - w < brect.width * 0.35 else 0.0
-                writers.append((x, y, runs, wider, pos))
+                writers.append((x, y - up, runs, wider, pos))
                 pos = nxt
                 j += 1
                 if pos >= len(new_text):
@@ -1489,7 +1526,16 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             font, _ = F.system_font(family, bool(style.get("bold")), bool(style.get("italic")))
             size = float(style.get("size") or 12)
             tw = fitz.TextWriter(page.rect, color=_rgb(style.get("color") or "#111111"))
-            for k, line in enumerate(text.replace("\r", "").split("\n")):
+            # it goes to a new line before the edge of the page, as in the box it was written in
+            rows = text.replace("\r", "").split("\n")
+            wide = page.rect.x1 - 10 - x
+            longest = max((text_width(font, w, size) for r in rows for w in r.split()), default=0)
+            if longest > wide:                                    # a word that does not fit there: further left
+                wide = min(longest + 1, max(page.rect.x1 - 20, 20))
+                x = max(page.rect.x1 - 10 - wide, page.rect.x0 + min(x, 10))
+            rows = [q for r in rows for q in _rows(font, r, size, wide)]
+            y = max(min(y, page.rect.y1 - 6 - size * 1.25 * len(rows)), min(y, 6))
+            for k, line in enumerate(rows):
                 _append_words(tw, (x, y + size * 0.8 + size * 1.25 * k), line, font, size)
             _write_upright(page, tw)
             self._touch(index)
@@ -2315,6 +2361,12 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             page = self.doc[index]
             lib = self._lib(index, sid)
             xh = float(height) * 0.45 if height else lib.typical_xh()
+            # near the edge of the page: further in, where the longest word and the lines fit
+            size = {w: (lib.render(w, xh, seed=0) or {}).get("width_pt", 0) for w in set(text.split())}
+            x = max(min(x, page.rect.x1 - 26 - max(size.values(), default=0)), min(x, 10))
+            rows = len(self._wrap(lib, text, xh, page.rect.x1 - 24 - x))
+            low = page.rect.y1 - xh * 2.7 - (rows - 1) * self._line_pitch(index, lib, xh)
+            y = max(min(y, low), min(y, 6))
             base = y + xh * 1.6                    # (x, y) is the top-left of the new line
             self._checkpoint(index)
             for t, res, b in self._place_lines(index, page, lib, text, x, base, xh,
