@@ -81,7 +81,7 @@ def _set(lines, W=None, left=0.0, right=None):
             return "center"
         return "right" if right and right - x1[0] < 2 and x0[0] > (W or right) * 0.45 else "left"
     if same(x0):
-        return "justify" if len(lines) > 2 and same(x1[:-1]) else "left"
+        return "justify" if len(lines) > 2 and same(x1[:-1]) or len(lines) == 2 and same(x1, 0.4) and x1[0] - x0[0] > 20 * (lines[0][3] - lines[0][1]) else "left"
     if len(lines) > 2 and same(x0[1:]) and same(x1[:-1]):
         return "justify"                            # the first line set in
     if len(lines) == 2 and same(x1) and 4 < x0[0] - x0[1] < 60 and x0[1] - left < 3 and x1[0] - x0[1] > 12 * (lines[0][3] - lines[0][1]):
@@ -100,9 +100,8 @@ def _paragraphs(b, upright):
     wide = right - min(l["bbox"][0] for l in b["lines"])
     middle = upright and len(b["lines"]) > 1 and _set([l["bbox"] for l in b["lines"]]) in ("center", "right")
     own = upright and LK.by_hand(LK.said(b["lines"]))
-    if middle and len(b["lines"]) < 9 and not own:  # centred lines: one that ends early says that all are ended by hand
-        q = [(l["bbox"], _line_text(l).split() or [""]) for l in b["lines"]]
-        own = any(z[2] - z[0] > 0 and (z[2] - z[0]) * (len(t[0]) + 1) / max(len(" ".join(t)), 1) < wide - (a[2] - a[0]) - (a[3] - a[1]) * 0.5 for (a, _), (z, t) in zip(q, q[1:]))
+    if middle and len(b["lines"]) < 9 and not own and _set([l["bbox"] for l in b["lines"]]) == "center":
+        own = LK.ended_by_hand([(l["bbox"], _line_text(l)) for l in b["lines"]])
     prev, alone = None, False
     for l in b["lines"]:
         text = _line_text(l)
@@ -118,7 +117,7 @@ def _paragraphs(b, upright):
             room = wide - (p[2] - p[0]) if middle else right - p[2]
             if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= p[2] - 2:       # the same row of the page
                 out[-1].append(("\t" if alone or q[0] - p[2] > h * 0.9 else " ", l))
-            elif own or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
+            elif own or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
                 out[-1].append((" ", l))
@@ -246,7 +245,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         elif upright and mode in ("left", "justify") and len(boxes) > 1 and _mark.match(_line_text(lines[0][1])) and boxes[1][0] - x0 > 4:
             pf.left_indent = Pt(boxes[1][0] - left)          # the lines of an item under its text
             pf.first_line_indent = Pt(x0 - boxes[1][0])
-        elif mode in ("left", "justify") and indent > 6 and (len(lines) == 1 or len(parts) > 1 or x1 - x0 > usable * 0.6):
+        elif mode in ("left", "justify") and indent > 6 and (len(lines) == 1 or len(parts) > 1 or x1 - x0 > usable * 0.6 or lines[1][0] == "\t"):
             pf.left_indent = Pt(min(indent, max(usable * 0.6, usable - (x1 - x0) * 1.08)))        # (not a column: its text takes the whole line)
         elif mode == "left" and len(lines) < 4 and indent > usable * 0.4 and x1 - x0 < usable * 0.4:      # a few words on the right
             pf.left_indent = Pt(min(indent, usable - (x1 - x0) * 1.08))
@@ -468,9 +467,20 @@ def _narrow(cells):
     return min(max(min(room, default=5.4), 1), 5.4)
 
 
+def _tallest(part):
+    """How tall something can be on the pages of this document (or of the one of this cell), in points."""
+    sec = part.part.document.sections[-1]
+    return (sec.page_height - sec.top_margin - sec.bottom_margin) / 12700 - 16
+
+
 def _picture(run, png, width):
     """A picture in the text (python-docx leaves out how far the words stay from it, and LibreOffice sets it aside)."""
     shape = run.add_picture(io.BytesIO(png), width=Pt(width))
+    room = _tallest(run) / shape.height.pt
+    if room < 1:                                    # (one as tall as the sheet: a little lower, not a page further on)
+        shape.height = int(shape.height * room)
+        if room < 0.88:
+            shape.width = int(shape.width * room)
     for side in "TBLR":
         shape._inline.set("dist" + side, "0")
 
@@ -541,7 +551,7 @@ def _write_zone(word, zone, W, left, usable):
                 mar.append(e)
             part.append(mar)
         if c["fill"] or c["line"]:
-            tbl.rows[0].height = Pt(max(min(box.height, W * 1.2), tbl.rows[0].height.pt if tbl.rows[0].height else 0))        # at least
+            tbl.rows[0].height = Pt(max(min(box.height, W * 1.2, _tallest(word)), tbl.rows[0].height.pt if tbl.rows[0].height else 0))        # at least
         first._p.getparent().remove(first._p)
         room = max(wide - inner - after, 10)
         top = zone["bbox"][1]

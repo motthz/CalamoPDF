@@ -1110,7 +1110,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         y = lambda l: l["spans"][0]["origin"][1]
         gap = y(first) - y(last)
         step = (y(last) - y(la[0])) / (len(la) - 1) if len(la) > 1 else (y(lb[-1]) - y(first)) / (len(lb) - 1) if len(lb) > 1 else 0
-        if abs(gap - step) > size * 0.08 if step > 0 else not size < gap < size * 1.7:
+        if abs(gap - step) > size * 0.08 if step > 0 else not size < gap < size * (
+                2.4 if last["bbox"].width > size * 30 and abs(last["bbox"].x0 - first["bbox"].x0) < 1.5 and first["text"][:1].islower() else 1.7):
             return False
         A, B, wide = last["bbox"], first["bbox"], max(ra.width, rb.width)
         if not first["text"][:1].islower():
@@ -1136,12 +1137,16 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _paragraph(lines, block_rect):
         """Join visual lines into paragraph text. Returns (text, styles, starts)
         where styles[i] is the span of char i and starts[j] the char offset of line j."""
-        from .looks import by_hand
+        from .looks import by_hand, ended_by_hand, raised_number
         chars, styles, starts = [], [], []
         # an address: its lines are near to the same length, but they do not go on
         own = len(lines) > 2 and not any(l["flows"] for l in lines) and by_hand([(l["bbox"], l["text"]) for l in lines])
         if len(lines) == 2 and not lines[0]["flows"] and max(len(l["text"].strip()) for l in lines) < 31:       # two short things, not a title that goes on
             own = by_hand([(l["bbox"], l["text"]) for l in lines]) and not re.search(r"(?:^|\s)(?:[a-zà-ÿ]{1,3}|[a-z]{2,3}l[aeo]|degli|dagli|negli|sugli|agli)\s*$", lines[0]["text"])
+        middle = [l["bbox"].x0 + l["bbox"].x1 for l in lines]
+        if 1 < len(lines) < 9 and not own and not any(l["flows"] for l in lines) and max(middle) - min(middle) < 5 \
+                and max(l["bbox"].x0 for l in lines) - min(l["bbox"].x0 for l in lines) > 4:
+            own = ended_by_hand([(l["bbox"], l["text"]) for l in lines])
         heavy = lambda q: all(s["flags"] & 16 or "bold" in s["font"].lower() for s in q["spans"] if s["text"].strip())      # noqa: E731
         for j, l in enumerate(lines):
             starts.append(len(chars))
@@ -1159,7 +1164,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if not l["flows"] and heavy(l) and not heavy(lines[j + 1]) and lines[j + 1]["text"].strip()[:1].isupper() and not txt.endswith((":", ",")):
                 full = False
             q, r = l["bbox"], lines[j + 1]["bbox"]
-            if lines[j + 1].get("item") or not l["flows"] and r.x0 - q.x1 > high * 1.5 and abs(l["spans"][-1]["origin"][1] - lines[j + 1]["spans"][0]["origin"][1]) < high * 0.35:
+            if lines[j + 1].get("item") or raised_number(lines[j + 1]["spans"]) or not l["flows"] and r.x0 - q.x1 > high * 1.5 and abs(l["spans"][-1]["origin"][1] - lines[j + 1]["spans"][0]["origin"][1]) < high * 0.35:
                 full = False                        # after a drawn dot, or on the other side of a blank to fill in
             elif LIST_MARK.match(lines[0]["text"]):
                 if LIST_MARK.match(lines[j + 1]["text"]):

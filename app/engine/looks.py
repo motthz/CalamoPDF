@@ -161,12 +161,15 @@ def runs(chars):
 def script(pieces):
     """For each (text, span, look) of a line: ("super" | "sub" | "", the size it would have in the line)."""
     main = max((sp["size"] for t, sp, _ in pieces if t.strip()), default=0)
-    base = next((sp["origin"][1] for t, sp, _ in pieces if t.strip() and sp["size"] == main), None)
+    full = [(n, sp["origin"][1]) for n, (t, sp, _) in enumerate(pieces) if t.strip() and sp["size"] == main]
     out = []
-    for _, sp, _ in pieces:
+    for n, (_, sp, _) in enumerate(pieces):
         kind = ""
+        # (against the letters beside it: those over the line of a fraction are higher than the rest)
+        base = max((q for q in full if q[0] < n), default=min(full, default=None))
+        base = base and base[1]
         if sp["size"] < main * 0.9 and base is not None and len(pieces) > 1:
-            if sp["flags"] & 1 or sp["origin"][1] < base - main * 0.12:
+            if sp["flags"] & 1 and sp["origin"][1] < base + main * 0.02 or sp["origin"][1] < base - main * 0.12:
                 kind = "super"
             elif base + main * 0.05 < sp["origin"][1] < base + main * 0.4:
                 kind = "sub"
@@ -500,6 +503,73 @@ def stretched(lines, box, one):
 
 def _same_row(p, q):
     return min(p[3], q[3]) - max(p[1], q[1]) >= min(p[3] - p[1], q[3] - q[1]) * 0.5
+
+
+def raised_number(spans):
+    """Does this line begin with a small raised number, as a note at the foot of a page?"""
+    some = [s for s in spans if s["text"].strip()]
+    return len(some) > 1 and re.fullmatch(r"\s*(\d{1,3}|[*†‡]{1,3})\s*", some[0]["text"]) is not None and some[0]["size"] < some[1]["size"] * 0.9 \
+        and some[0]["origin"][1] < some[1]["origin"][1] - some[1]["size"] * 0.12
+
+
+def ended_by_hand(rows):
+    """Do these centred lines, [(box, text)], end where who wrote them wanted? One of them says so for all:
+    the first word of the next line would have fit in it."""
+    wide = max(q[2] - q[0] for q, _ in rows)
+    for (p, _), (q, t) in zip(rows, rows[1:]):
+        word = (t.split() or [""])[0]
+        if word and p[2] - p[0] + (q[2] - q[0]) * (len(word) + 1) / len(t.strip()) <= wide + 0.5:
+            return True
+    return False
+
+
+def fractions(page, lines, taken=()):
+    """The formulas with a fraction: a short line with something centred above and below, on the row
+    of what comes before or after it. The boxes of the whole formulas. taken: the boxes of the tables."""
+    out = []
+    for r, t, _ in _drawn(page)[0]:
+        if not 5 < r.width < 220 or t > 1.6 or any((q + (-3, -3, 3, 3)).contains(r) for q in taken):
+            continue
+        mid = (r.x0 + r.x1) / 2
+        ink = [(l, [c[1] for c in l["chars"] if not c[0].isspace()]) for l in lines if l["bbox"].y1 > r.y0 - 40 and l["bbox"].y0 < r.y0 + 40]
+        within = lambda some: [q for q in some if q.x0 > r.x0 - 3 and q.x1 < r.x1 + 3]                 # noqa: E731,B023
+        over = [q for _, some in ink for q in within(some) if q.y1 < r.y0 + q.height * 0.35 and q.y1 > r.y0 - q.height]
+        under = [q for _, some in ink for q in within(some) if q.y0 > r.y0 - q.height * 0.35 and q.y0 < r.y0 + q.height]
+        # (not under a word, whose line is that of the words beside it)
+        high = max((q.y1 for q in over), default=0)
+        beside = [l for l, some in ink if any(q.y0 < r.y0 < q.y1 and high < q.y1 - q.height * 0.2 and (0 <= r.x0 - q.x1 + 1 < 12 or 0 <= q.x0 - r.x1 + 1 < 12) for q in some)]
+        if not over or not under or not beside or any(abs((min(q.x0 for q in s) + max(q.x1 for q in s)) / 2 - mid) > 4 for s in (over, under)):
+            continue
+        box = fitz.Rect(r)
+        for l, some in ink:
+            if any(l is o for o in beside) or any(q is o for q in some for o in over + under):
+                box |= l["bbox"]
+        out.append(box + (-1, -1, 1, 1))
+    k = 0
+    while k < len(out):                             # (two in the same formula)
+        j = next((j for j in range(k + 1, len(out)) if out[k].intersects(out[j])), None)
+        if j is None:
+            k += 1
+        else:
+            out[k] |= out.pop(j)
+            k = 0
+    return out
+
+
+def is_diagram(page, box):
+    """Is this drawing with words in it a scheme, that says something only as it is seen? One with
+    arrows or slanted lines (not a box, a table, a chart with its axes)."""
+    for d in page.get_drawings():
+        r = _shown(page, d["rect"])
+        if not (box + (-2, -2, 2, 2)).contains(r) or len(d["items"]) > 6:
+            continue
+        lines = [i for i in d["items"] if i[0] == "l"]
+        slanted = [i for i in lines if abs(i[1].x - i[2].x) > 1.2 and abs(i[1].y - i[2].y) > 1.2]
+        if d["type"] == "s" and len(lines) == len(d["items"]) < 3 and any(abs(i[1] - i[2]) > 25 for i in slanted):
+            return True
+        if d.get("fill") and len(lines) == len(d["items"]) in (3, 4) and slanted and 3 < max(r.width, r.height) < 14:
+            return True
+    return False
 
 
 def even(span):

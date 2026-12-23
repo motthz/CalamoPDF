@@ -106,9 +106,10 @@ def _with_names(bands):
 def _columns(items):
     """Items divided by the white strips down: [[item]], from the left."""
     out, reach = [], None
+    big = lambda it: it["kind"] == "zone" or it["kind"] == "image" and it["bbox"][3] - it["bbox"][1] > 200         # noqa: E731
     for it in sorted(items, key=lambda it: it["bbox"][0]):
         b = it["bbox"]
-        if reach is None or b[0] > reach + 6:
+        if reach is None or b[0] > reach + 6 or b[0] > reach - 1.5 and (big(it) or any(big(o) and o["bbox"][2] > reach - 1 for o in out[-1])):    # (coloured parts touch)
             out.append([it])
         else:
             out[-1].append(it)
@@ -123,13 +124,17 @@ def _lines(items):
 def _goes_on(cols):
     """Are these the columns of an article, a text that goes on from the foot of one to the top of the
     next? In Word it is one text, easier to change than one cut in cells."""
-    if len(cols) < 2 or any(sum(it["kind"] == "rule" for it in c) > 1 for c in cols):         # (a little table)
+    if len(cols) < 2:
         return False
     wide, sizes = [], set()
+    top = min(it["bbox"][1] for c in cols for it in c)
+    high = max(it["bbox"][3] for c in cols for it in c) - top
     for c in cols:
         tall = [it for it in c if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"]))]
         if not tall:
             return False
+        if min(it["bbox"][1] for it in tall) > top + high * 0.4 and any(sum(it["kind"] == "rule" for it in o) > 1 for o in cols):
+            return False                            # (a chart and a little table, with some text under them)
         wide.append(max(it["bbox"][2] - it["bbox"][0] for it in tall))
         sizes.add(round(max(tall, key=lambda it: len(it["block"]["lines"]))["block"]["lines"][-1]["spans"][0]["size"]))
     return len(sizes) == 1 and min(wide) > 0.75 * max(wide)

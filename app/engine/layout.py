@@ -261,6 +261,15 @@ def page_items(session, index, with_background=False):
                 for l in part:
                     r |= l["bbox"]
                 blocks.append((r, dict(b, lines=part)))
+        for r, sign in dots:                        # the circles to tick in a row, one after the other
+            high = r.height
+            row = [l for _, b in blocks for l in b["lines"] if l["bbox"][1] < (r.y0 + r.y1) / 2 < l["bbox"][3] and l["dir"][0] > 0.99]
+            if sign in "☐○" and row and not any(t.intersects(r) for t in trects) and not any(l["bbox"][0] < r.x1 and l["bbox"][2] > r.x0 for l in row) \
+                    and sum(q != r and abs(q.y0 - r.y0) < 1 for q, _ in dots) and min(max(r.x0 - l["bbox"][2], l["bbox"][0] - r.x1) for l in row) > high * 0.7:
+                like = next((sp for sp in row[0]["spans"] if sp["text"].strip()), row[0]["spans"][0])
+                box = (r.x0, row[0]["bbox"][1], r.x1, row[0]["bbox"][3])
+                blocks.append((fitz.Rect(box), {"type": 0, "bbox": box, "lines": [{"bbox": box, "dir": (1.0, 0.0), "chars": None, "spans": [
+                    dict({k: v for k, v in like.items() if k != "chars"}, text=sign, font="Arial", flags=0)]}]}))
         for r, span in gaps:
             line = {"bbox": tuple(r), "spans": [span], "dir": (1.0, 0.0), "chars": None}
             for n, (q, b) in enumerate(blocks):
@@ -297,6 +306,8 @@ def page_items(session, index, with_background=False):
         # drawings made of lines (a logo, a chart, a stamp) that hold no text: they become pictures too
         drawings = []
         fades = [r for r in PG.shades(page) if r.width > 12 and r.height > 12 and abs(r) < area * 0.5 and sum(abs(r & b) for b, _ in blocks) < abs(r) * 0.2]
+        if not scan:
+            fades += LK.fractions(page, written, trects) + _schemes(s, page, index, [fitz.Rect(l["bbox"]) for _, b in blocks for l in b["lines"]], trects)
         pictures += [(r, _shot(page, r)) for r in fades]
         if not scan:
             pictures += [(r, _shot(page, r)) for r in LK.gauges(page, [b for b, _ in blocks] + trects)]
@@ -389,6 +400,26 @@ def page_items(session, index, with_background=False):
     items = [p for it in items for p in ([it] if it["kind"] != "read" else
              [{"kind": "ink", "bbox": list(l["bbox"]), "line": l, "row": (id(it), n)} for n, row in enumerate(LK.whole_rows(it["lines"])) for l in row])]
     return items, {"scan": scan, "background": background, "size": (R.width, R.height), "panels": boxes}
+
+
+def _schemes(s, page, index, lines, tables):
+    """The drawings with words in them (a flow of steps with arrows, a figure with its letters), with the
+    short words around them: boxes."""
+    out = []
+    for g in s.graphics(index):
+        r = fitz.Rect(g["bbox"]) & page.rect
+        if g["kind"] != "vector" or r.width < 40 or r.height < 30 or abs(r) > abs(page.rect) * 0.8 or any(r.intersects(t) for t in tables):
+            continue
+        inside = [q for q in lines if abs(q & r) > abs(q) * 0.4]
+        if not inside or sum(map(abs, inside)) > abs(r) * 0.35 or any(q.width > r.width * 0.75 and q.width > 200 for q in inside) or not LK.is_diagram(page, r):
+            continue
+        box = r + (-1, -1, 1, 1)
+        for q in lines:
+            near = r + (-q.height * 1.2, -q.height * 1.2, q.height * 1.2, q.height * 1.2)
+            if near.contains(q) and q.width < r.width * 0.2:
+                box |= q
+        out.append(box)
+    return out
 
 
 def _shot(page, r):
