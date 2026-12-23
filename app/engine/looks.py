@@ -576,7 +576,7 @@ def page_text(page):
     """The text of a page in the order it is read, a row of the page on a line: what is far
     apart on the row (the cells of a table, the sign of a list and its item) after a tab."""
     blocks, turn = [], fitz.Matrix(page.rotation)
-    for b in PG.together(page.get_text("dict", flags=FLAGS), page, FLAGS)["blocks"]:      # (get_text(sort=True) is 16 times slower)
+    for b in PG.close_cells(page, PG.together(page.get_text("dict", flags=FLAGS), page, FLAGS)["blocks"], FLAGS):      # (get_text(sort=True) is 16 times slower)
         lines = []
         for l in b.get("lines", []):
             text = plain("".join(s["text"] for s in l["spans"])).strip()
@@ -590,12 +590,18 @@ def page_text(page):
                 box |= r
             blocks.append((box, part))
     blocks = reading_order(blocks, lambda b: b[0], lambda b: tall([l[:2] for l in b[1]]))
-    out, last = [], None
+    out, last, bars = [], None, None
+    def parted(a, b):
+        """True if a line of a table is drawn between two texts of a row."""
+        nonlocal bars
+        bars = PG.bars(page) if bars is None else bars
+        mid = (max(a.y0, b.y0) + min(a.y1, b.y1)) / 2
+        return any(a.x1 - 1 < x < b.x0 + 1 and y0 < mid < y1 for x, y0, y1 in bars)
     for _, lines in blocks:
         for r, text, straight in lines:
             if last is not None and straight and r.x0 >= last.x1 - 2 and \
                     min(r.y1, last.y1) - max(r.y0, last.y0) >= 0.5 * min(r.height, last.height):
-                far = r.x0 - last.x1 > r.height * 0.7 or not any(c.isalnum() for c in out[-1])
+                far = r.x0 - last.x1 > r.height * 0.7 or not any(c.isalnum() for c in out[-1]) or (r.x0 - last.x1 > 1 and parted(last, r))
                 out[-1] += ("\t" if far else " ") + text
             else:
                 out.append(text)

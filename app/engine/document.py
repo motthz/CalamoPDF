@@ -937,7 +937,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         """The blocks of the page (get_text "dict"). MuPDF now and then cuts a paragraph in two
         in the middle of a sentence, and takes every line of a centred one for a paragraph:
         the parts are put together again. comments: also what fields and text boxes say."""
-        out = [q for b in (PG.together(page.get_text("dict", flags=flags), page, flags) if comments else PG.text(page, "dict", self.TEXT_FLAGS if flags is None else flags))["blocks"] for q in _apart(b)]
+        flags = self.TEXT_FLAGS if flags is None and not comments else flags
+        read = (PG.together(page.get_text("dict", flags=flags), page, flags) if comments else PG.text(page, "dict", flags))["blocks"]
+        out = [q for b in PG.close_cells(page, read, flags) for q in _apart(b)]
         out = [q for b in out for q in _other_side(page, b)]
         for k, b in enumerate(out):
             if b.get("type") == 0 and len(b["lines"]) > 1:

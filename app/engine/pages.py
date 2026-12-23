@@ -424,6 +424,76 @@ def drawings(page):
     return out[:len(one[0].get_drawings())]
 
 
+def bars(page):
+    """The upright lines drawn on a page, as displayed: [(x, top, bottom)]."""
+    out = []
+    for d in drawings(page):
+        for it in d["items"]:
+            if it[0] in ("l", "re"):
+                r = (fitz.Rect(it[1], it[2]) if it[0] == "l" else fitz.Rect(it[1])).normalize() * page.rotation_matrix
+                if r.height > 5:
+                    out += [(x, r.y0, r.y1) for x in ((r.x0, r.x1) if r.width > 2 else (r.x0,))]
+    return out
+
+
+def close_cells(page, blocks, flags):
+    """The blocks of get_text "dict" where two cells of a table so close to each other that MuPDF
+    reads one line ("8.25 recupero") are a line each: a line of the table is drawn between them."""
+    if page.rotation:
+        return blocks
+    row = lambda p, q: min(p[3], q[3]) - max(p[1], q[1]) > (p[3] - p[1]) * 0.6      # noqa: E731
+    rows = []                              # (only the rows of a table, that come in many pieces)
+    for k, b in enumerate(blocks):
+        ls = b.get("lines", [])
+        rows += [(k, n) for n, l in enumerate(ls) if len(ls) > 1 and l["dir"][0] > 0.99 and " " in "".join(s["text"] for s in l["spans"]).strip()
+                 and any(o is not l and row(l["bbox"], o["bbox"]) for o in ls[max(n - 1, 0):n + 2])]
+    if not rows:
+        return blocks
+    upright = bars(page)
+    cut, raw = {}, None
+    for k, n in rows:
+        l = blocks[k]["lines"][n]
+        x0, y0, x1, y1 = l["bbox"]
+        mid = (y0 + y1) / 2
+        at = sorted({round(x, 1) for x, top, low in upright if top < mid < low and x0 + 2 < x < x1 - 2})
+        if not at:
+            continue
+        if raw is None:
+            raw = {tuple(round(v, 1) for v in m["bbox"]): m for b in page.get_text("rawdict", flags=flags)["blocks"] for m in b.get("lines", [])}
+        m = raw.get(tuple(round(v, 1) for v in l["bbox"]))
+        if m is None or [len(s["chars"]) for s in m["spans"]] != [len(s["text"]) for s in l["spans"]]:
+            continue
+        parts, now, last = [], [], None
+        for s, own in zip(l["spans"], m["spans"]):
+            piece = []
+            for c in own["chars"]:
+                if c["c"].strip():
+                    if last is not None and any(last - 1 < x < c["bbox"][0] + 1 for x in at):
+                        now.append((s, piece))
+                        parts.append(now)
+                        now, piece = [], []
+                    last = c["bbox"][2]
+                piece.append(c)
+            now.append((s, piece))
+        parts.append(now)
+        if len(parts) < 2:
+            continue
+        new = []
+        for part in parts:
+            spans = []
+            for s, cs in part:
+                while part is not parts[-1] and (s, cs) == part[-1] and cs and not cs[-1]["c"].strip():
+                    cs = cs[:-1]           # (the space between the cells)
+                    part[-1] = (s, cs)
+                if cs:
+                    r = fitz.Rect(cs[0]["bbox"]) | cs[-1]["bbox"]
+                    spans.append(dict(s, text="".join(c["c"] for c in cs), origin=cs[0]["origin"], bbox=(r.x0, s["bbox"][1], r.x1, s["bbox"][3])))
+            if spans:
+                new.append(dict(l, spans=spans, bbox=(spans[0]["bbox"][0], y0, spans[-1]["bbox"][2], y1)))
+        cut[k, n] = new
+    return [dict(b, lines=[q for n, l in enumerate(b["lines"]) for q in cut.get((k, n), [l])]) if any(j == k for j, _ in cut) else b for k, b in enumerate(blocks)]
+
+
 def ctm(page):
     """From the file's own coordinates to the screen's. (page.transformation_matrix is wrong
     on a turned page that is also cropped.)"""
