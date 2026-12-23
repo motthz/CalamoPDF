@@ -238,6 +238,9 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             pf.first_line_indent = Pt(min(x0 - text_x, 0))
             first = lines[0][1]
             first["chars"][k] = ("\t", *first["chars"][k][1:])
+        elif upright and mode in ("left", "justify") and len(boxes) > 1 and _mark.match(_line_text(lines[0][1])) and boxes[1][0] - x0 > 4:
+            pf.left_indent = Pt(boxes[1][0] - left)          # the lines of an item under its text
+            pf.first_line_indent = Pt(x0 - boxes[1][0])
         elif mode in ("left", "justify") and indent > 6 and (len(lines) == 1 or len(parts) > 1 or x1 - x0 > usable * 0.6):
             pf.left_indent = Pt(min(indent, max(usable * 0.6, usable - (x1 - x0) * 1.08)))        # (not a column: its text takes the whole line)
         elif mode == "left" and len(lines) < 4 and indent > usable * 0.4 and x1 - x0 < usable * 0.4:      # a few words on the right
@@ -393,6 +396,8 @@ def _write_table(word, cells, box, left, line=None):
                 tbl.rows[ri].height = Pt(max(min(d["bbox"].height for d in row if d) - 1, 4))      # at least
             para = cell.paragraphs[0]
             if not c["lines"]:
+                if c["text"]:
+                    para.add_run(c["text"])
                 continue
             x0 = min(l[0][1].x0 for l in c["lines"])
             x1 = max(l[-1][1].x1 for l in c["lines"])
@@ -553,6 +558,8 @@ def _margins(session, first, run=None):
         boxes += [q for q in (_on_page(page, im["bbox"]) for im in page.get_image_info()) if 0 < abs(q) < W * H * 0.5]
         if boxes:
             room = (min(q[0] for q in boxes), min(q[1] for q in boxes), W - max(q[2] for q in boxes), H - max(q[3] for q in boxes))
+            if room[2] > room[0] + 4 and any(abs((q[0] + q[2]) / 2 - W / 2) < 1.5 and q[0] > room[0] + 4 for q in boxes):
+                room = (room[0], room[1], room[0], room[3])        # a title in the middle of the page: as much room on both sides
             out = [min(a, b) for a, b in zip(out, room)] if out else room
     out = out or (40, 40, 40, 40)
     return tuple(min(max(v, 18), k * 0.3) for v, k in zip(out[:3], (size.width, size.height, size.width))) + (out[3],)

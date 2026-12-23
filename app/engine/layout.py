@@ -216,16 +216,18 @@ def page_items(session, index, with_background=False):
         items = []
         # digital tables (ruled with lines) and their text
         dtables = _tables(page)
+        dots = [] if scan else LK.drawn_bullets(page)
         trects = [fitz.Rect(t.bbox) for t in dtables]
         written = LK.page_lines(page)
         for t, tr in zip(dtables, trects):
             cells = LK.cells_of(written, [row.cells for row in t.rows])
+            for c in (c for r in cells for c in r if c and not c["text"]):
+                c["text"] = next((sign for r, sign in dots if sign in "☐○" and fitz.Rect(c["bbox"]).contains(r)), "")     # a box to tick
             items.append({"kind": "table", "bbox": list(tr), "cells": cells, "line": LK.table_line(page, tr), "rows": [[c["text"] if c else "" for c in r] for r in cells]})
         if not scan:
             for r, t, color in LK.rules_apart(page, written, trects):
                 items.append({"kind": "rule", "bbox": list(r), "width": t, "color": color})
         looks = {tuple(round(v, 1) for v in l["bbox"]): l["chars"] for l in written}
-        dots = [] if scan else LK.drawn_bullets(page)
         blocks, turn = [], fitz.Matrix(page.rotation)            # (which way a line goes on the page as it is seen)
         for b in s._text_blocks(page, LK.FLAGS, comments=True):
             if b.get("type") != 0:
@@ -272,11 +274,13 @@ def page_items(session, index, with_background=False):
                 continue
         # drawings made of lines (a logo, a chart, a stamp) that hold no text: they become pictures too
         drawings = []
+        said = [_shown(page, sp["bbox"]) for _, b in blocks for l in b["lines"] for sp in l["spans"] if sp["text"].strip()]
         if not scan:
             for g in s.graphics(index):
                 r = fitz.Rect(g["bbox"]) & R
                 if (g["kind"] == "vector" and r.width >= 12 and r.height >= 12 and abs(r) < area * 0.5
-                        and not any((r & tr).is_valid and not (r & tr).is_empty for tr in trects + [b for b, _ in blocks])):
+                        and not any((r & tr).is_valid and not (r & tr).is_empty for tr in trects)
+                        and not any((r & b).is_valid and abs(r & b) > abs(b) * 0.4 for b in said)):      # (a caption may touch it)
                     drawings.append(r)
         if not scan:
             pictures, drawings, blocks = _as_seen(page, pictures, drawings, blocks, [it["bbox"] for it in items if it["kind"] == "table"])

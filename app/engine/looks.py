@@ -16,7 +16,7 @@ LIGATURES = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", 
 # the bullets of Word and LibreOffice are signs of the fonts Symbol and Wingdings
 SIGNS = {"\uf0b7": "•", "\uf0a7": "▪", "\uf0d8": "➢", "\uf0fc": "✓", "\uf0a8": "□", "\uf06f": "□", "\uf071": "□",
          "\uf076": "❖", "\uf0e0": "→", "\uf0e8": "➔", "\uf06e": "■", "\uf06c": "●", "\uf02d": "−", "\uf0fe": "☑", "\uf0fb": "✗"}
-MARK = re.compile(r"^\s*([•◦▪■●○‣∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
+MARK = re.compile(r"^\s*([☐•◦▪■●○‣∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
 _control = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 
@@ -334,12 +334,15 @@ def one_line(row):
 
 
 def drawn_bullets(page):
-    """The dots and little squares that a browser draws before the items of a list (they are not letters)."""
+    """The dots and little squares that a browser draws before the items of a list, and the empty
+    boxes to tick of a form (they are not letters)."""
     out = []
     for d in page.get_drawings():
         r = _shown(page, d["rect"])
         if 1.5 < r.width < 8 and abs(r.width - r.height) < 0.6 and all(i[0] in ("c", "re", "l") for i in d["items"]):
             out.append((r, "•" if d["items"][0][0] == "c" and d.get("fill") else "◦" if d["items"][0][0] == "c" else "▪"))
+        elif d["type"] == "s" and 7 < r.width < 15 and abs(r.width - r.height) < 1 and d["items"]:
+            out.append((r, "○" if all(i[0] == "c" for i in d["items"]) else "☐"))
     return out if len(out) < 400 else []
 
 
@@ -525,8 +528,21 @@ def reading_order(items, box, tall):
     items = PG.by_rows(items, box)
 
     def split(group):
+        two = columns(group)
+        if two and len(group) > 3:
+            # a line above or below both, that sticks into the strip, is of neither (a caption)
+            strip = lambda a, b: min(box(i)[0] for i in b) - max(box(i)[2] for i in a)       # noqa: E731
+            for it in (group[0], max(group, key=lambda i: box(i)[1])):
+                rest = [i for i in group if i is not it]
+                if all(box(i)[1] >= box(it)[3] - 1 for i in rest) or all(box(i)[3] <= box(it)[1] + 1 for i in rest):
+                    other = [[i for i in side if i is not it] for side in two]
+                    if all(other) and strip(*other) > strip(*two) + 6:
+                        return None
+        return two
+
+    def columns(group):
         """(left, right) if a white strip divides the group and there are paragraphs on both sides."""
-        if sum(1 for it in group if tall(it)) < 2:
+        if len(group) < 3:
             return None
         reach = None
         for it in sorted(group, key=lambda it: box(it)[0]):
@@ -542,6 +558,14 @@ def reading_order(items, box, tall):
                     few, many = (right, left) if a else (left, right)
                     at = lambda i: (box(i)[1], (box(i)[1] + box(i)[3]) / 2, box(i)[3])       # noqa: E731
                     if sum(all(abs(v - w) > 3 for j in many for v, w in zip(at(i), at(j))) for i in few) > 1:
+                        return left, right
+                elif min(len(left), len(right)) > 3:
+                    # lines with wide spaces between them, each a paragraph of its own: two lists
+                    # side by side, if hardly any row of one is a row of the other
+                    few, many = sorted((left, right), key=len)
+                    off = [min(((box(i)[1] + box(i)[3] - box(j)[1] - box(j)[3]) / 2 for j in many), key=abs) for i in few]
+                    if sum(all(abs(box(i)[1] - box(j)[1]) > 3 and abs(box(i)[3] - box(j)[3]) > 3 for j in many) for i in few) > 0.7 * len(few) \
+                            and (len(few) < len(many) or max(off) - min(off) > 2):         # (else small names beside large values)
                         return left, right
             reach = x1 if reach is None else max(reach, x1)
         return None
