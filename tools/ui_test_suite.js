@@ -137,7 +137,8 @@ const made = async name => { for (let k = 0; k < 40 && !fs.existsSync(path.join(
   Q("slide.pptx"); await p.click('[data-cmd="exportMenu"]'); await p.click('[data-cmd="exportPptx"]'); await W(4000);
   ok("esporta PowerPoint", await made("slide.pptx"));
   Q("pagina.html"); await p.click('[data-cmd="exportMenu"]'); await p.click('[data-cmd="exportHtml"]'); await W(2000);
-  ok("esporta pagina web", await made("pagina.html"));
+  const html = await made("pagina.html");
+  ok("esporta pagina web", html, html ? "" : JSON.stringify({ avvisi: await toasts(), occupato: await ev(() => !document.querySelector("#busy").hidden), cartella: fs.readdirSync(OUT) }));      // says why
   await p.click("#tabs [data-tab=page]"); await W(500);
   await p.selectOption("#nupKind", "2x1"); await p.click('[data-cmd="makeNup"]'); await W(3000);
   ok("2 pagine per foglio in una nuova scheda", await ev(() => S.doc.pages.length === 2 && S.doc.pages[0].w > S.doc.pages[0].h), await ev(() => S.doc.pages.map(x => [Math.round(x.w), Math.round(x.h)])));
