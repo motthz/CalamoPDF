@@ -1,6 +1,7 @@
 """Other files to PDF (Word, Excel, PowerPoint, images, web pages, text) and PDF pages to
 images. Office files go through Microsoft Office when it is installed (exact layout), else
 LibreOffice, else a simple built-in conversion of their text and tables."""
+import base64
 import collections
 import datetime
 import html
@@ -111,7 +112,8 @@ h1 { font-size: 18pt; } h2 { font-size: 15pt; } h3 { font-size: 12.5pt; }
 table { border-collapse: collapse; margin: 6pt 0; }
 td, th { border: 0.6pt solid #888; padding: 2pt 4pt; font-size: 9pt; vertical-align: top; }
 td p { margin: 0; } th { background: #eee; } pre { font-family: monospace; font-size: 9pt; white-space: pre-wrap; }
-img { max-width: 100%; } sup { vertical-align: super; font-size: 70%; } sub { vertical-align: sub; font-size: 70%; }
+img { max-width: 100%; } code { font-family: monospace; font-size: 95%; } h4, h5, h6 { font-size: 11pt; }
+sup { vertical-align: super; font-size: 70%; } sub { vertical-align: sub; font-size: 70%; }
 """
 
 
@@ -193,17 +195,81 @@ def _width(doc, area):
     return max([b[2] - area.x0 for p in doc for kind, b in p.get_bboxlog() if "image" not in kind and b[3] > 10] + [0])
 
 
+def _pictures(text, base):
+    """The pictures of a page, as MuPDF reads them; for one that is not there, the words that describe it."""
+    from PIL import Image
+
+    def one(m):
+        tag = m.group(0)
+        get = lambda name: next((html.unescape(a or b or c) for a, b, c in      # noqa: E731
+                                 re.findall(rf"""(?i)\s{name}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))""", tag)), "")
+        src, alt = get("src").strip(), html.escape(get("alt").strip())
+        if re.match(r"(?i)data:image/(png|jpe?g|gif|bmp);base64,", src):
+            return tag
+        try:
+            if src[:5].lower() == "data:":
+                raw = urllib.request.urlopen(src).read()
+            else:
+                name = src
+                if base and not (name and os.path.isfile(os.path.join(base, name))):
+                    name = urllib.parse.unquote(re.split(r"[?#]", src)[0])
+                    name = re.sub(r"(?i)^file:/*(?=/|[a-z]:)", "", name)
+                if not base or not name or re.match(r"(?i)[a-z][a-z0-9+.-]+:", name):
+                    return alt
+                with open(os.path.join(base, name), "rb") as f:
+                    raw = f.read()
+            if raw[:3] != b"\xff\xd8\xff" and raw[:8] != b"\x89PNG\r\n\x1a\n":        # (WebP, GIF, TIFF, an SVG drawing)
+                buf = io.BytesIO()
+                if b"<svg" in raw[:2000]:
+                    buf.write(fitz.open(stream=raw, filetype="svg")[0].get_pixmap(dpi=200, alpha=False).tobytes("png"))
+                else:
+                    on_white(Image.open(io.BytesIO(raw))).save(buf, "PNG")
+                raw = buf.getvalue()
+            with Image.open(io.BytesIO(raw)) as im:
+                if min(im.size) < 1:
+                    return alt
+            data = f' src="data:image/png;base64,{base64.b64encode(raw).decode()}"'
+            return re.sub(r"""(?i)\ssrc\s*=\s*("[^"]*"|'[^']*'|[^\s>"']+)""", lambda _: data, tag, count=1)
+        except Exception:
+            return alt
+
+    return re.sub(r"(?i)<img\b[^>]*>", one, text)
+
+
+def _links(story):
+    """[(area, address)] of what has just been placed: the pieces of a line are one."""
+    out = []
+
+    def add(pos):
+        to = str(getattr(pos, "href", None) or "")
+        if re.match(r"(?i)(https?|mailto|tel|ftp):", to):
+            r = fitz.Rect(pos.rect)
+            if out and out[-1][1] == to and abs(out[-1][0].y0 - r.y0) < 1 and abs(out[-1][0].x1 - r.x0) < 1:
+                out[-1][0].include_rect(r)
+            else:
+                out.append((r, to))
+    story.element_positions(add)
+    return out
+
+
+def _link(page, r, to):
+    r = r & page.rect
+    if not r.is_empty:
+        page.insert_link({"kind": fitz.LINK_URI, "from": r, "uri": to})
+
+
 def _flow(text, sheet, area, base, want):
     """The document written by MuPDF page after page, or None when
     it goes wrong. It never ends when a page break comes first, and goes back to the beginning
     after something that does not fit."""
     story, most = fitz.Story(html=text, user_css=CSS, archive=base), 1.05 * sum(want.values()) + 100
     doc, buf, writer = fitz.open(), io.BytesIO(), None
-    more, pages, now = 1, 0, 0
+    more, pages, now, links = 1, 0, 0, []
     while more:
         writer = writer or fitz.DocumentWriter(buf)
         dev = writer.begin_page(sheet)
         more, filled = story.place(area)
+        links += [(pages, *x) for x in _links(story)] if "href" in text else []
         story.draw(dev)
         writer.end_page()
         pages += 1
@@ -216,6 +282,8 @@ def _flow(text, sheet, area, base, want):
             before, now = now, sum(sum(_letters(p.get_text()).values()) for p in doc)
             if more and (now == before or now > most):
                 return None
+    for n, r, to in links:
+        _link(doc[n], r, to)
     return doc
 
 
@@ -235,7 +303,7 @@ def _whole(text, sheet, area, base):
 
     text = re.sub(r"<[a-zA-Z][^>]*\bstyle\s*=[^>]*>", mark, text)
     story, doc, buf = fitz.Story(html=text, user_css=CSS, archive=base), fitz.open(), io.BytesIO()
-    writer, more, cuts = fitz.DocumentWriter(buf), 1, []
+    writer, more, cuts, links = fitz.DocumentWriter(buf), 1, [], []
     while more and len(cuts) < 3:
         more, filled = story.place(fitz.Rect(area.tl, area.x1, 1_000_000))
         filled, here = fitz.Rect(filled), []
@@ -247,18 +315,19 @@ def _whole(text, sheet, area, base):
 
         story.element_positions(place)
         cuts.append(here)
+        links.append(_links(story))
         story.draw(writer.begin_page(fitz.Rect(sheet.tl, sheet.x1, filled.y1 + 1000)))      # (some text may go lower)
         writer.end_page()
     writer.close()
     tall = fitz.open(stream=buf.getvalue(), filetype="pdf")
     for n, here in enumerate(cuts):
-        _slice(doc, tall, n, sheet, area, here)
+        _slice(doc, tall, n, sheet, area, here, links[n])
     if not len(doc):
         doc.new_page(width=sheet.width, height=sheet.height)
     return doc
 
 
-def _slice(doc, tall, n, sheet, area, breaks):
+def _slice(doc, tall, n, sheet, area, breaks, links=()):
     """Divide a page taller than the sheet into sheets: at its page breaks, and between one line
     of text (or image) and the next."""
     page = tall[n]
@@ -313,6 +382,9 @@ def _slice(doc, tall, n, sheet, area, breaks):
             mine = [b for b in lines if top <= middle(b) < cut]
             clip = fitz.Rect(sheet.x0, min([b.y0 for b in mine if b.y0 > top - 40] + [top]), sheet.x1, max([b.y1 for b in mine if b.y1 < cut + 40] + [cut]))
             new.show_pdf_page(clip + (0, area.y0 - top, 0, area.y0 - top), one, 0, clip=clip)
+            for r, to in links:
+                if top <= middle(r) < cut:
+                    _link(new, r + (0, area.y0 - top, 0, area.y0 - top), to)
 
     one = fitz.open()
     one.insert_pdf(tall, from_page=n, to_page=n)
@@ -324,7 +396,7 @@ def html_to_pdf(text, out_path=None, base=None):
     A table wider than the sheet goes on sheets turned sideways, and smaller if it still
     does not fit: its columns on the right would be cut away."""
     margin = (40, 46, -40, -46)
-    text = _one_table(text)
+    text = _one_table(_pictures(text, base))
     want = _letters(html.unescape(re.sub(r"(?is)<head\b.*?</head>|<!--.*?-->|<[^>]*>", " ", text)))
 
     def lay(sheet):
@@ -357,7 +429,10 @@ def html_to_pdf(text, out_path=None, base=None):
         if doc[0].rect.width > side.width + 1:         # brought back to A4
             big, doc = doc, fitz.open()
             for p in big:
-                doc.new_page(width=side.width, height=side.height).show_pdf_page(side, big, p.number)
+                page = doc.new_page(width=side.width, height=side.height)
+                page.show_pdf_page(side, big, p.number)
+                for link in p.get_links():
+                    _link(page, link["from"] * fitz.Matrix(side.width / p.rect.width, side.height / p.rect.height), link["uri"])
     if out_path:
         doc.save(out_path, garbage=gc(doc, 3), deflate=True)
     return doc
@@ -383,6 +458,16 @@ def ascii_url(url):
     safe = "/%:@!$&'()*+,;=~?"
     return urllib.parse.urlunsplit((u.scheme, host, urllib.parse.quote(u.path, safe=safe),
                                     urllib.parse.quote(u.query, safe=safe), ""))
+
+
+def _whole_links(text, base):
+    """The links of a page saved elsewhere: "/contatti" is of its own site."""
+    def one(m):
+        try:
+            return f'{m.group(1)}"{html.escape(urllib.parse.urljoin(base, html.unescape(m.group(3)).strip()))}"'
+        except ValueError:
+            return m.group(0)
+    return re.sub(r"""(?i)(<a\b[^>]*?\shref\s*=\s*)(["'])(?!#)(.*?)\2""", one, text) if re.match("(?i)https?:", base or "") else text
 
 
 def url_to_pdf(url, out_path=None):
@@ -411,7 +496,7 @@ def url_to_pdf(url, out_path=None):
             return f'{m.group(1)}"{name}"'
         except Exception:
             return "<img "
-    text = _strip_scripts(text)
+    text = _whole_links(_strip_scripts(text), final)
     text = re.sub(r'(<img\b[^>]*?\ssrc=)["\']([^"\']+)["\']', fetch, text, count=40)
     return html_to_pdf(text, out_path, base=tmp)
 
@@ -444,24 +529,152 @@ def mht_to_pdf(path, out_path):
         src = html.unescape(m.group(2))
         name = pics.get(src) or pics.get(urllib.parse.urljoin(base, src))
         return f'{m.group(1)}"{name}"' if name else "<img "
-    page = re.sub(r'(<img\b[^>]*?\ssrc=)["\']([^"\']+)["\']', local, _strip_scripts(page))
+    page = re.sub(r'(<img\b[^>]*?\ssrc=)["\']([^"\']+)["\']', local, _whole_links(_strip_scripts(page), base))
     html_to_pdf(page, out_path, base=tmp)
 
 
 def text_to_html(text, markdown=False):
     if markdown:
-        out = []
-        for line in text.splitlines():
-            m = re.match(r"^(#{1,3})\s+(.*)", line)
-            if m:
-                out.append(f"<h{len(m.group(1))}>{html.escape(m.group(2))}</h{len(m.group(1))}>")
-            elif line.strip():
-                t = html.escape(line)
-                t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
-                out.append(f"<p>{t}</p>")
-        return "\n".join(out)
+        return "\n".join(_md_blocks(text.expandtabs(4).splitlines()))
     text = re.sub(r"\S{94}(?=\S)", r"\g<0>\n", text)      # a very long word (an address) goes on to the next line
-    return f"<pre>{html.escape(text)}</pre>"
+    pages = re.sub(r"\f+$", "", text).split("\f")          # (some programs write a sign where a page ends)
+    pages = [html.escape("\n".join(line.expandtabs(8) for line in p.split("\n"))) for p in pages]
+    return '<div style="page-break-before:always"></div>'.join(f"<pre>{p}</pre>" for p in pages)
+
+
+def _md_inline(text):
+    """The signs of Markdown inside a line: bold, italic, code, links, images."""
+    kept = []
+
+    def keep(t):
+        kept.append(t)
+        return f"\x00{len(kept) - 1}\x00"
+
+    text = re.sub(r"(`+)(.+?)\1(?!`)", lambda m: keep(f"<code>{html.escape(m.group(2).strip())}</code>"), text)
+    text = re.sub(r"\\([!-/:-@\[-`{-~])", lambda m: keep(html.escape(m.group(1))), text)
+    text = html.escape(text)
+    where = r"\(\s*(?:&lt;)?([^\s()]*(?:\([^\s()]*\)[^\s()]*)*?)(?:&gt;)?(?:\s+(?:&quot;|&#x27;).*?(?:&quot;|&#x27;))?\s*\)"
+    text = re.sub(r"!\[([^\]]*)\]" + where, lambda m: keep(f'<img src="{m.group(2)}" alt="{m.group(1)}">'), text)
+    text = re.sub(r"\[([^\]]+)\]" + where, lambda m: keep(f'<a href="{m.group(2)}">') + m.group(1) + keep("</a>"), text)
+    text = re.sub(r"&lt;((?:https?://|mailto:)[^\s&]+(?:&amp;[^\s&]+)*)&gt;", lambda m: keep(f'<a href="{m.group(1)}">{m.group(1)}</a>'), text)
+    for sign, tag in ((r"\*\*\*", "b><i"), (r"\*\*", "b"), (r"\*", "i"), ("~~", "s")):
+        end = "".join(f"</{t}>" for t in reversed(tag.split("><")))
+        text = re.sub(rf"{sign}(?=\S)(.+?)(?<=\S){sign}", lambda m: f"<{tag}>{m.group(1)}{end}", text)       # noqa: B023
+    text = re.sub(r"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)", r"<b>\1</b>", text)
+    text = re.sub(r"(?<!\w)_(?=\S)(.+?)(?<=\S)_(?!\w)", r"<i>\1</i>", text)
+    while "\x00" in text:
+        text = re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], text)
+    return text
+
+
+def _md_blocks(lines):
+    """Markdown, block by block: titles, lists one inside the other, tables, code, quotes, paragraphs."""
+    out, k = [], 0
+    item = r"^( *)([-*+]|\d{1,9}[.)])( +|$)(.*)"
+    rule = r"^ {0,3}([-*_])( *\1){2,} *$"
+    row = r"^ {0,3}\|?( *:?-+:? *\|)+( *:?-+:? *)?$"
+
+    def cells(line):
+        line = re.sub(r"^\||(?<!\\)\|$", "", line.strip())
+        return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line)]
+
+    while k < len(lines):
+        line = lines[k]
+        k += 1
+        if not line.strip():
+            continue
+        m = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if m:                                          # code, as it is written
+            end = k
+            while end < len(lines) and not re.match(rf"^ {{0,3}}{re.escape(m.group(1))}[`~]* *$", lines[end]):
+                end += 1
+            out.append("<pre>" + html.escape("\n".join(lines[k:end])) + "</pre>")
+            k = end + 1
+            continue
+        if re.match(r"^ {4}", line):
+            end = k
+            while end < len(lines) and (not lines[end].strip() or lines[end].startswith("    ")):
+                end += 1
+            out.append("<pre>" + html.escape("\n".join(t[4:] for t in lines[k - 1:end]).rstrip()) + "</pre>")
+            k = end
+            continue
+        m = re.match(r"^ {0,3}(#{1,6}) +(.*?)( +#+)? *$", line)
+        if m:
+            n = min(len(m.group(1)), 6)
+            out.append(f"<h{n}>{_md_inline(m.group(2))}</h{n}>")
+            continue
+        if re.match(rule, line):
+            out.append("<hr>")
+            continue
+        if re.match(r"^ {0,3}>", line):
+            end = k
+            while end < len(lines) and lines[end].strip() and not re.match(r"^ {0,3}(#|```|~~~)", lines[end]):
+                end += 1
+            out.append('<div style="margin-left:18pt;color:#555">' + "".join(_md_blocks([re.sub(r"^ {0,3}> ?", "", t) for t in lines[k - 1:end]])) + "</div>")
+            k = end
+            continue
+        m = re.match(item, line)
+        if m:
+            left, kind, start = len(m.group(1)), m.group(2)[-1], m.group(2)[:-1]
+            items, loose = [], False
+            k -= 1
+            while k < len(lines):
+                m = re.match(item, lines[k])
+                if not m or len(m.group(1)) > left + 1 or m.group(2)[-1] != kind or re.match(rule, lines[k]):
+                    break
+                inner = len(m.group(1)) + len(m.group(2)) + min(max(len(m.group(3)), 1), 4)
+                part = [m.group(4)]
+                k += 1
+                while k < len(lines):                   # what is under it, further in (or the rest of its paragraph)
+                    t = lines[k]
+                    if not t.strip():
+                        after = next((x for x in lines[k:] if x.strip()), "")
+                        if len(after) - len(after.lstrip()) < inner:
+                            break
+                        loose = True
+                    elif len(t) - len(t.lstrip()) < min(inner, left + 2) and (re.match(item, t) or re.match(r"^ {0,3}(#|>|```|~~~)", t) or re.match(rule, t)):
+                        break
+                    part.append(re.sub(rf"^ {{0,{inner}}}", "", t))
+                    k += 1
+                box = re.match(r"\[([ xX])\] +", part[0])
+                if box:
+                    part[0] = part[0][box.end():]
+                body = _md_blocks(part)
+                body[:1] = [re.sub(r"^<p>(.*)</p>$", r"\1", t, flags=re.S) for t in body[:1]]
+                items.append(("☐ " if box and box.group(1) == " " else "☑ " if box else "") + "".join(body))
+                while k < len(lines) and not lines[k].strip() and k + 1 < len(lines) and re.match(item, lines[k + 1]) and len(re.match(item, lines[k + 1]).group(1)) <= left + 1:
+                    k += 1
+            tag, first = ("ul", "") if kind in "-*+" else ("ol", f' start="{int(start)}"')
+            out.append(f"<{tag}{first}>" + "".join(f"<li>{t}</li>" for t in items) + f"</{tag}>")
+            continue
+        if "|" in line and k < len(lines) and re.match(row, lines[k]) and len(cells(line)) == len(cells(lines[k])):
+            sides = ["center" if c[:1] == ":" and c[-1:] == ":" else "right" if c[-1:] == ":" else "left" for c in cells(lines[k])]
+            k += 1
+            rows = [("th", cells(line))]
+            while k < len(lines) and "|" in lines[k] and lines[k].strip():
+                rows.append(("td", cells(lines[k])))
+                k += 1
+            out.append("<table>" + "".join("<tr>" + "".join(f'<{tag} style="text-align:{side}">{_md_inline(c)}</{tag}>' for c, side in
+                                                            zip(r + [""] * len(sides), sides)) + "</tr>" for tag, r in rows) + "</table>")
+            continue
+        part = [line.strip()]                          # a paragraph: its lines are one text
+        broken = [bool(re.search(r"( {2,}|\\)$", line))]
+        level = 0
+        while k < len(lines) and lines[k].strip():
+            t = lines[k]
+            m = re.match(r"^ {0,3}(=+|-+) *$", t)
+            if m:
+                level, k = 1 if m.group(1)[0] == "=" else 2, k + 1
+                break
+            if re.match(r"^ {0,3}(#{1,6} |>|```|~~~)", t) or re.match(rule, t) or re.match(r"^ {0,3}([-*+]|1[.)]) ", t):
+                break
+            part.append(t.strip())
+            broken.append(bool(re.search(r"( {2,}|\\)$", t)))
+            k += 1
+        text = "".join(re.sub(r"\\$", "", t) + ("\x01" if b else " ") for t, b in zip(part, broken))
+        text = _md_inline(text.rstrip(" \x01")).replace("\x01", "<br>")
+        out.append(f"<h{level}>{text}</h{level}>" if level else f"<p>{text}</p>")
+    return out
 
 
 # ---------------------------------------------------------------- Office
@@ -641,10 +854,17 @@ def docx_to_html(path, media):
                                                   val(levels.get(int(m.group(1)) - 1), "w:numFmt")), val(levels[level], "w:lvlText") or "")
         return sign, level, levels[level].find(qn("w:pPr"))
 
+    def linked(el, text):
+        link = next(el.iterancestors(qn("w:hyperlink")), None)
+        rel = d.part.rels.get(link.get(qn("r:id"))) if link is not None else None
+        if rel is None or not rel.is_external or not text or "\f" in text:
+            return text
+        return f'<a href="{html.escape(rel.target_ref)}">{text}</a>'
+
     def paragraph(el):
         p = Paragraph(el, d)
         # every run: also those of links, content controls and text boxes; not what was deleted under review
-        text = "".join(run(r) for r in el.iter(qn("w:r"))
+        text = "".join(linked(r, run(r)) for r in el.iter(qn("w:r"))
                        if not any(a.tag.endswith(("}del", "}moveFrom", "}Fallback")) for a in r.iterancestors()))
         # a page break inside it: what follows is on the next page
         pages, props = text.split("\f"), el.pPr
@@ -779,7 +999,7 @@ def xlsx_to_html(path):
         for k, r in enumerate(rows):
             tag = "th" if k == 0 else "td"
             r = r[:width] + [(None, "")] * (width - len(r))
-            out.append("<tr>" + "".join(f"<{tag}>{html.escape('' if v is None else _fmt(v, nf))}</{tag}>" for v, nf in r) + "</tr>")
+            out.append("<tr>" + "".join(f"<{tag}>{_cell('' if v is None else _fmt(v, nf))}</{tag}>" for v, nf in r) + "</tr>")
         out.append("</table>")
     return "\n".join(out)
 
@@ -809,6 +1029,11 @@ def _fmt(v, number_format=""):
     return str(v)
 
 
+def _cell(text):
+    """The text of a cell, with its own lines."""
+    return html.escape(text.strip("\r\n")).replace("\r\n", "\n").replace("\n", "<br>")
+
+
 def csv_to_html(path):
     import csv
     with open(path, "rb") as f:
@@ -816,7 +1041,7 @@ def csv_to_html(path):
     first = re.sub(r'"[^"]*"', "", text.split("\n", 1)[0])     # the headings tell the separator: the
     sep = max(";\t,", key=first.count)                         # figures below may have decimal commas
     rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=sep))
-    return "<table>" + "".join("<tr>" + "".join(f"<td>{html.escape(c)}</td>" for c in r) + "</tr>" for r in rows) + "</table>"
+    return "<table>" + "".join("<tr>" + "".join(f"<td>{_cell(c)}</td>" for c in r) + "</tr>" for r in rows) + "</table>"
 
 
 # ---------------------------------------------------------------- any file
@@ -856,7 +1081,7 @@ def _to_pdf(path, out_path):
     if ext in ("txt", "md"):
         with open(path, "rb") as f:
             text = _decode(f.read()).replace("\r\n", "\n")
-        html_to_pdf(text_to_html(text, ext == "md"), out_path)
+        html_to_pdf(text_to_html(text, ext == "md"), out_path, base=os.path.dirname(os.path.abspath(path)))
         return "text"
     if ext in OFFICE_EXT:
         if _office_com(path, out_path):

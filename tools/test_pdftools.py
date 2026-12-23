@@ -1923,6 +1923,60 @@ def t_square_picture():
         ok(f"immagine {w}x{h} con le sue proporzioni", abs(r.width / r.height - w / h) < 0.01 and page.rect.contains(r), r)
 
 
+def t_text_and_links():
+    """Markdown as it is meant to look; tabs and page ends of a text; links and pictures of a web page."""
+    from PIL import Image
+    from engine import convert as C
+
+    def words(page):
+        return " ".join(page.get_text().replace("\ufb01", "fi").split())
+
+    md = """# Titolo
+
+Testo **grassetto**, *corsivo*, `x*y*z` e nome_file_uno
+[sito](https://a.it/b_c_d) 2 * 3 * 4
+
+| A | B |
+|:--|--:|
+| 1 | a\\|b |
+
+3. tre
+4. quattro
+   - sotto
+
+```
+codice <b>
+```
+
+> detto
+
+![logo ditta](manca.png)
+"""
+    out = C.html_to_pdf(C.text_to_html(md, True), base=WORK)
+    want = "Titolo Testo grassetto, corsivo, x*y*z e nome_file_uno sito 2 * 3 * 4 A B 1 a|b 3. tre 4. quattro • sotto codice <b> detto logo ditta"
+    ok("Markdown", words(out[0]) == want, words(out[0]))
+    ok("collegamento di Markdown", [k["uri"] for k in out[0].get_links()] == ["https://a.it/b_c_d"], out[0].get_links())
+    fonts = {w["text"].strip(): w["font"] for b in out[0].get_text("dict")["blocks"] for l in b.get("lines", []) for w in l["spans"]}
+    ok("grassetto e corsivo di Markdown", "Bold" in fonts["grassetto"] and re.search("Oblique|Italic", fonts["corsivo"]), fonts)
+    out = C.html_to_pdf(C.text_to_html("a\tb\nccccccc\td\x0cdue\n"))
+    x = {w[4]: round(w[0]) for w in out[0].get_text("words")}
+    ok("tabulazioni e pagine di un testo", len(out) == 2 and words(out[1]) == "due" and x["b"] == x["d"], x)
+    Image.new("RGB", (60, 40), "red").save(P("una foto.webp"))
+    many = "parola " * 6000
+    page = f'<img src="una%20foto.webp"><img src="http://x.it/y.png" alt="logo"><table><tr><td>{many}<a href="https://a.it/?x=1&amp;y=2">nella tabella</a></td></tr></table>'
+    out = C.html_to_pdf(page, base=WORK)
+    links = [(k["uri"], p.get_textbox(k["from"]).strip()) for p in out for k in p.get_links()]
+    ok("collegamenti di una pagina web", " ".join(t for _, t in links) == "nella tabella" and {u for u, _ in links} == {"https://a.it/?x=1&y=2"}, links)
+    ok("immagini di una pagina web", len(out[0].get_image_info()) == 1 and "logo" in out[0].get_text() and "[image]" not in out[0].get_text())
+    ok("righe dentro una cella", "<td>a<br>b</td>" in C.csv_to_html(_csv('x;y\n"a\nb";c\n')))
+
+
+def _csv(text):
+    with open(P("celle.csv"), "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    return P("celle.csv")
+
+
 def t_web_page_whole():
     """Every word of a web page is on its sheets, whatever its style, and the conversion ends."""
     from engine import convert as C
@@ -2252,7 +2306,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo di carta", t_paper_form), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("Word senza Office", t_word_without_office), ("pagina web intera", t_web_page_whole), ("immagine quadrata", t_square_picture), ("tabella girata", t_table_on_its_side), ("gruppo dopo eliminazione", t_group_after_delete), ("PDF/A uguale", t_pdfa_same_look), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo di carta", t_paper_form), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("Word senza Office", t_word_without_office), ("testo, Markdown e collegamenti", t_text_and_links), ("pagina web intera", t_web_page_whole), ("immagine quadrata", t_square_picture), ("tabella girata", t_table_on_its_side), ("gruppo dopo eliminazione", t_group_after_delete), ("PDF/A uguale", t_pdfa_same_look), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)
