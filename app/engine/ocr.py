@@ -279,9 +279,25 @@ def _merge_passes(first, second):
     return first + extra
 
 
+def _all_digital(page):
+    """Is there surely nothing to read on this page? Only digital text and straight lines: no
+    picture, no comment, no curve or slanting stroke (a signature, letters drawn as shapes)."""
+    if page.get_images() or page.get_image_info() or next(page.annots(), None) is not None:
+        return False
+    if any(f[2] == "Type3" for f in page.get_fonts()) or "\ufffd" in page.get_text():
+        return False
+    for d in page.get_drawings():
+        for it in d["items"]:
+            if it[0] != "re" and not (it[0] == "l" and min(abs(it[1].x - it[2].x), abs(it[1].y - it[2].y)) < 0.1):
+                return False
+    return True
+
+
 def prepare_page(page, include_native=False):
     """Everything the reading needs from the document (taken under the document lock):
     the page image and where the digital text is. The reading itself runs without it."""
+    if not include_native and _all_digital(page):
+        return None
     zoom = OCR_DPI / 72.0
     longest = max(page.rect.width, page.rect.height) * zoom
     if longest > 9800:
@@ -313,6 +329,8 @@ def read_page(job, learning, lang_tag=None, reader=None, lexicon=None, prefer=No
       that makes most sense in Italian (lexicon) is kept;
     * ink nobody could read comes back as "unread" lines for the user to read.
     Every line carries its measured features ('feat') and a first guess of 'kind'."""
+    if job is None:                            # a page of digital text
+        return []
     rgb, zoom = job["rgb"], job["zoom"]
     native = [fitz.Rect(r) for r in job["native"]]
     angle = skew_angle(rgb)
