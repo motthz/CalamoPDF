@@ -485,6 +485,20 @@ def _write_table(word, cells, box, left, line=None):
                     cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
                 continue
 
+            way = _upwards(c["lines"])
+            if way:                                 # (the name of a narrow column, written upwards)
+                e = OxmlElement("w:textDirection")
+                e.set(qn("w:val"), way)
+                pr = cell._tc.get_or_add_tcPr()
+                after = next((x for x in pr if x.tag in {qn("w:" + t) for t in ("tcFitText", "vAlign", "hideMark")}), None)
+                pr.append(e) if after is None else after.addprevious(e)
+                cell.vertical_alignment, para.alignment = WD_ALIGN_VERTICAL.CENTER, WD_ALIGN_PARAGRAPH.CENTER
+                for k, l in enumerate(c["lines"]):
+                    if k:
+                        para.add_run().add_break()
+                    _write_runs(para, LK.runs(l))
+                continue
+
             def side(lines, q=q):
                 a, z = min(l[0][1].x0 for l in lines) - q.x0, q.x1 - max(l[-1][1].x1 for l in lines)
                 return "center" if a > 6 and abs(a - z) < 3 else "right" if z <= 12 and a > z + 6 else None
@@ -521,6 +535,18 @@ def _write_table(word, cells, box, left, line=None):
                 elif j:
                     _join(para, pieces)
                 _write_runs(para, pieces)
+
+
+def _upwards(lines):
+    """How Word calls the way this text goes, if it is written from the foot to the top or the other way."""
+    ways = set()
+    for l in lines:
+        q = [ch[1] for ch in l if not ch[0].isspace()]
+        if len(q) < 3 or max(r.x1 for r in q) - min(r.x0 for r in q) > 1.6 * max(r.width for r in q):
+            return None
+        steps = [b.y0 - a.y0 for a, b in zip(q, q[1:])]
+        ways.add("btLr" if all(s < 0 for s in steps) else "tbRl" if all(s > 0 for s in steps) else None)
+    return ways.pop() if len(ways) == 1 else None
 
 
 def _narrow(cells):
