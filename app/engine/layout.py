@@ -232,12 +232,15 @@ def page_items(session, index, with_background=False):
         gaps = [] if scan else LK.blanks(page, written, trects)
         if not scan:
             dashed = [_shown(page, d["rect"]) for d in PG.seen(page) if re.search(r"\[\s*[\d.]", d.get("dashes") or "")]
+            pieces = [_shown(page, d["rect"]) for d in PG.seen(page) if d.get("fill") and not d.get("color") and d["rect"].height < 3 and len(d.get("items", ())) > 24]       # (as the browsers draw them)
             for r, t, color in LK.rules_apart(page, written, trects):
                 if any(r.x0 < g[0].x1 and g[0].x0 < r.x1 and g[0].y0 < r.y0 <= g[0].y1 + 1 or r == g[1]["rule"] for g in gaps):
                     continue
                 items.append({"kind": "rule", "bbox": list(r), "width": t, "color": color})
                 if any(abs(q.x0 - r.x0) < 2 and abs(q.x1 - r.x1) < 2 and abs(q.y0 - r.y0) < 1.5 for q in dashed):
                     items[-1]["dots"] = True
+                elif any(abs(q.x0 - r.x0) < 2 and abs(q.x1 - r.x1) < 2 and abs(q.y0 - r.y0) < 1.5 for q in pieces):
+                    items[-1]["dots"] = "dashed"
             items += [{"kind": "rule", "bbox": list(r), "width": t, "color": color, "dots": True} for r, t, color in LK.dotted(page, written, trects)]
         boxes = [] if scan else ZN.panels(page, trects)
         looks = {tuple(round(v, 1) for v in l["bbox"]): l["chars"] for l in written}

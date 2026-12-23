@@ -93,6 +93,7 @@
 - **Note ai commenti**: se si apre un altro documento mentre si scrive una nota, la nota non finisce più nel documento nuovo.
 - **Canzoni, copioni e fatture elettroniche**: accordi, didascalie e riquadri affiancati restano al loro posto in Word.
 - **Word: filigrane, strisce e firme**: una scritta di traverso come «BOZZA» esce larga quanto nella pagina, la riga al piede di una striscia colorata resta attaccata alla striscia e il nome di chi firma non va più a capo.
+- **Orari e schede compilate**: in Excel e in Word i nomi sopra le colonne di un orario fanno parte della tabella e le ore restano come sono scritte (7.10 non diventa 7,1); in Word restano al loro posto le righe di puntini sotto i dati già scritti, i tratteggi delle tabelle e il lato più spesso di un avviso.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

@@ -24,6 +24,9 @@ def panels(page, tables):
         if any(abs(r & t) > abs(r) * 0.5 or abs(r & t) > 0 and not (r + (-1, -1, 1, 1)).contains(t) for t in tables):
             continue
         fill, line = (d["mean"], None) if "mean" in d else (None, d["side"]) if "side" in d else _box(d)
+        thick = _one_thicker(d)
+        if thick:
+            line = thick[2]
         if fill is None and line is None:
             continue
         same = next((p for p in out if max(abs(a - b) for a, b in zip(p["bbox"], r)) < 3), None)
@@ -31,6 +34,8 @@ def panels(page, tables):
             same["fill"], same["line"], same["cap"] = fill or same["fill"], line or same["line"], same["cap"] or d.get("cap")
         else:
             out.append({"bbox": r, "fill": fill, "line": line, "faded": "mean" in d, "cap": d.get("cap")})
+        if thick:
+            (same or out[-1])[thick[0]] = thick[1]
     for p in out:                                   # a coloured bar down its left side
         for d in PG.seen(page):
             r = _shown(page, d["rect"])
@@ -94,6 +99,21 @@ def frame(page):
         return None
     found.sort(key=lambda f: -abs(f[0]))
     return (*found[0], any(found[0][0].contains(f[0]) and 0.5 < f[0].x0 - found[0][0].x0 < 8 for f in found[1:]))
+
+
+def _one_thicker(d):
+    """("bar" or "cap", (thickness, colour), (thickness, colour) of the other sides) of a frame thicker on the left or at
+    the top (a warning), that the browsers draw as the space between two boxes. None if it is not one."""
+    pts = [p for it in d.get("items", ()) if it[0] == "l" for p in it[1:]]
+    if not d.get("fill") or d.get("color") or len(d["items"]) != 8 or len(pts) != 16:
+        return None
+    r, q = (fitz.Rect(min(p.x for p in some), min(p.y for p in some), max(p.x for p in some), max(p.y for p in some)) for some in (pts[:8], pts[8:]))
+    far = [q.x0 - r.x0, q.y0 - r.y0, r.x1 - q.x1, r.y1 - q.y1]
+    for name, k in (("bar", 0), ("cap", 1)):
+        rest = far[:k] + far[k + 1:]
+        if 1.5 < far[k] < 10 and 0.2 < min(rest) and max(rest) < min(far[k] * 0.7, 3) and max(rest) - min(rest) < 0.5:
+            return name, (far[k], d["fill"]), (max(rest), d["fill"])
+    return None
 
 
 def _box(d):
@@ -294,6 +314,34 @@ def _in_boxes(items, boxes):
     return out
 
 
+def _filled_in(items):
+    """The rows of a form that has been filled in ("Alunno  Pietro Rossi......  Classe  2 B......"), each value over its
+    line: a cell for each label and one for each value, that keeps the line under it."""
+    rules = sorted((it for it in items if it["kind"] == "rule" and it["width"] < 1.6), key=lambda it: (it["bbox"][1], it["bbox"][0]))
+    while rules:
+        y = rules[0]["bbox"][1]
+        row = sorted((it for it in rules if it["bbox"][1] - y < 1), key=lambda it: it["bbox"][0])
+        rules = [it for it in rules if not any(it is o for o in row)]
+        said = [it for it in items if it["kind"] == "text" and it["bbox"][3] > y - 6 and it["bbox"][1] < y]
+        lines = [(it, l) for it in said for l in it["block"]["lines"]]
+        if not lines or any(l["dir"][0] < 0.99 or not -3 < y - l["bbox"][3] < 6 for _, l in lines):
+            continue
+        lines.sort(key=lambda q: q[1]["bbox"][0])
+        over = [[q for q in lines if r["bbox"][0] - 2 < q[1]["bbox"][0] and q[1]["bbox"][2] < r["bbox"][2] + 2] for r in row]
+        free = [q for q in lines if not any(q is o for some in over for o in some)]
+        # (each line has one value on it and a label before it; not the amounts over their total)
+        if any(len(some) != 1 or r["bbox"][2] - r["bbox"][0] < 40 or not any(0 < r["bbox"][0] - q[1]["bbox"][2] < 90 for q in free) for r, some in zip(row, over)) \
+                or any(q[1]["bbox"][0] < r["bbox"][2] and q[1]["bbox"][2] > r["bbox"][0] for q in free for r in row) or not row[0].get("dots") and sum(it["kind"] == "rule" for it in items) < 2:
+            continue
+        one = lambda q: dict(q[0], bbox=list(q[1]["bbox"]), block=dict(q[0]["block"], lines=[q[1]], bbox=tuple(q[1]["bbox"])))      # noqa: E731
+        cells = [{"bbox": fitz.Rect(q[1]["bbox"]), "items": [one(q)]} for q in free]
+        cells += [{"bbox": _whole([one(some[0]), r]), "items": [one(some[0]), r]} for r, some in zip(row, over)]
+        cells = [dict(c, fill=None, line=None) for c in sorted(cells, key=lambda c: c["bbox"].x0)]
+        part = said + row
+        items = [it for it in items if not any(it is o for o in part)] + [{"kind": "zone", "bbox": list(_whole(part)), "cells": cells}]
+    return items
+
+
 def arrange(items, boxes):
     """The items of a page (layout.page_items) with the ones that stand side by side, or in a box, put
     together: {"kind": "zone", "bbox", "cells": [{"bbox", "items", "fill", "line"}]}."""
@@ -324,6 +372,10 @@ def arrange(items, boxes):
                                                        for l in it["block"]["lines"]])
         items.append({"kind": "zone", "bbox": list(r), "cells": [dict(p, items=arrange(_order(inside), inner))]})
         made = True
+    rows = len(items)
+    items = _filled_in(items)
+    if len(items) != rows:
+        items, made = _order(items), True
     bands, k = _with_names(_bands(items)), 0
     now = [it for band in bands for it in band]
     items = [p for it in items for p in ([it] if any(it is o for o in now) else [o for o in now if o.get("of") is it])]

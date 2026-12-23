@@ -320,7 +320,7 @@ def tables(page):
             if again and not odd(again):
                 found = again
                 break
-    return [_entries(page, _columns_again(page, _rows_whole(page, _true_sides(page, _rows_under(page, t, drawn))))) for t in found if _closed(t, drawn + more) and not _plotted(page, t, drawn)]
+    return [_entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _rows_under(page, t, drawn)))))) for t in found if _closed(t, drawn + more) and not _plotted(page, t, drawn)]
 
 
 def _plotted(page, t, drawn):
@@ -462,6 +462,42 @@ def _rows_under(page, t, drawn):
     if len(rows) == len(t.rows):
         return t
     return SimpleNamespace(bbox=(x0, t.bbox[1], x1, top), rows=rows, row_count=len(rows), col_count=t.col_count)
+
+
+def _heads_over(page, t):
+    """A table whose rows are coloured or divided by lines, but not the row of the names over the columns, that has only
+    a line under it (a timetable): that row is of the table too."""
+    x0, y, x1, _ = t.bbox
+    first = [c for c in t.rows[0].cells if c]
+    if len(first) != t.col_count or t.col_count < 3 or len(t.rows) < 3:
+        return t
+    high = first[0][3] - first[0][1]
+    every = [w for w in page.get_text("words") if w[4].strip() and x0 - 2 < (w[0] + w[2]) / 2 < x1 + 2]
+    words = [w for w in every if y - high * 1.6 < w[1] and w[3] < y + 2]
+    low = max((w[3] for w in words), default=0)
+    words = [w for w in words if w[3] > low - 2]
+    if not words or y - low > high * 0.6 or not any(abs((d["rect"].y0 + d["rect"].y1) / 2 - y) < 2.5 and d["rect"].height < 3 and d["rect"].width > (x1 - x0) * 0.05
+                                                  and d["rect"].x0 > x0 - 3 and d["rect"].x1 < x1 + 3 for d in page.get_drawings()):
+        return t
+    on = [[w for w in words if c[0] - 1 < w[0] and w[2] < c[2] + 1] for c in first]
+    said = {" ".join(w[4] for w in some) for some in on if some}
+    # (a name over nearly every column, each one within its own, and not one more row of amounts)
+    if sum(map(len, on)) != len(words) or sum(map(bool, on)) < len(first) - 1 or sum(bool(re.search(r"\d[.,]?\d", s)) for s in said) > len(said) / 2:
+        return t
+    # and set as what is under it: from the same side, or in the middle
+    alike, ends = 0, lambda some: (min(w[0] for w in some), max(w[2] for w in some))      # noqa: E731
+    for k, some in enumerate(on):
+        cells = [row.cells[k] for row in t.rows if row.cells[k]]
+        under = [u for u in ([w for w in every if c[0] - 1 < w[0] and w[2] < c[2] + 1 and c[1] < (w[1] + w[3]) / 2 < c[3]] for c in cells) if u]
+        if some:
+            a, b = ends(some)
+            under = under or [[c] for c in cells]   # (circles to tick)
+            alike += sum(min(abs(p - a), abs(q - b), abs(p + q - a - b) / 2) < 3.5 for p, q in map(ends, under)) > len(under) * 0.5
+    if alike < sum(map(bool, on)) * 0.7:
+        return t
+    top = min(w[1] for w in words) - max(min(y - low, 4), 0.5)
+    head = SimpleNamespace(cells=[(c[0], top, c[2], y) for c in first])
+    return SimpleNamespace(bbox=(x0, top, *t.bbox[2:]), rows=[head, *t.rows], row_count=len(t.rows) + 1, col_count=t.col_count)
 
 
 def _true_sides(page, t):

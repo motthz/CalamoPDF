@@ -980,11 +980,11 @@ class ExtrasMixin:
                     continue
                 try:
                     try:
-                        res = self._edit_to_fit(i, b, new, around)
+                        res = self._edit_to_fit(i, b, new, around, len(data["blocks"]))
                     except RuntimeError:                # the line above, longer now, took it into its paragraph
                         mid = fitz.Point(b["bbox"][0] + 1, (b["bbox"][1] + b["bbox"][3]) / 2)
                         whole = next(q for q in self.blocks(i)["blocks"] if mid in fitz.Rect(q["bbox"]) and q["text"].count(b["text"]) == 1)
-                        res = self._edit_to_fit(i, whole, whole["text"].replace(b["text"], new), around)
+                        res = self._edit_to_fit(i, whole, whole["text"].replace(b["text"], new), around, len(data["blocks"]))
                     box = res.get("box")
                     if box:                             # what comes after must not run into it as it is now
                         around[blocks_at[id(b)]] = fitz.Rect(box)
@@ -1013,16 +1013,17 @@ class ExtrasMixin:
                 out.append((r * m).normalize())
         return out + [fitz.Rect(o["rect"]) for o in self.objects(index) if o["src"] == "image"]
 
-    def _edit_to_fit(self, index, b, new, around):
-        """A block written again in the place it has, its letters smaller only when needed."""
+    def _edit_to_fit(self, index, b, new, around, texts=0):
+        """A block written again in the place it has, its letters smaller only when needed. texts: how many of the
+        things around it, the first ones, are texts."""
         from .document import NoRoom
         box, R = fitz.Rect(b["bbox"]), self.doc[index].rect
         right, low = max(R.x1 - 18, box.x1 + 1), max(R.y1 - 18, box.y1 + 1)
-        for r in around:
+        for k, r in enumerate(around):
             if r.height < 2.5 and r.x0 > box.x0 - 1 and r.x1 < box.x1 + 1 and box.y0 < r.y0 < box.y1 + 1.5:
                 continue                            # (the line under some words of its own)
             if r.x0 < box.x0 + 1 and r.y0 < box.y0 + 1 and r.x1 > box.x1 - 1 and r.y1 > box.y1 - 1:
-                if r != box:                            # the box or the coloured band it is in
+                if r != box and k >= texts:             # the box or the coloured band it is in
                     right, low = min(right, r.x1 - 1), min(low, r.y1)
             elif r.y0 > box.y1 - 1.5 and r.x0 < box.x1 and r.x1 > box.x0:
                 low = min(low, max(r.y0, box.y1 + 0.5))

@@ -465,7 +465,7 @@ def paper(page):
 
 def cell_lines(page, cells):
     """The sides of the cells of a table (cells_of) that are drawn: "sides" of each cell, {side: (thickness,
-    colour)}, and the colour behind each ("fill"). Many tables have lines under the rows only, or a thicker one above the totals."""
+    colour) or (thickness, colour, "dashed" or "dotted")}, and the colour behind each ("fill"). Many tables have lines under the rows only, or a thicker one above the totals."""
     flat, tall = [], []                             # (where, from, to, thickness, colour)
     for d in PG.seen(page):
         ink, wide = d.get("color") if d["type"] != "f" else None, d.get("width") or 0.5
@@ -483,17 +483,23 @@ def cell_lines(page, cells):
             r = _shown(page, d["rect"])
             if min(r.width, r.height) < 3:
                 boxes = [(r, min(r.width, r.height), d["fill"])]
+        broken = ink and re.search(r"\[\s*[\d.]", d.get("dashes") or "") or not ink and len(boxes) == 1 and len(d["items"]) > 24       # (the browsers draw the dashes one by one)
         for r, w, color in boxes:
-            if r.height < 3 and r.width > r.height:
-                flat.append(((r.y0 + r.y1) / 2, r.x0, r.x1, round(w, 1), tuple(color)))
-            elif r.width < 3 and r.height > r.width:
-                tall.append(((r.x0 + r.x1) / 2, r.y0, r.y1, round(w, 1), tuple(color)))
+            how = (round(w, 1), tuple(color), *(("dashed",) if broken else ()))
+            if r.height < 3 and r.width > r.height + 0.3:
+                flat.append(((r.y0 + r.y1) / 2, r.x0, r.x1, how))
+            elif r.width < 3 and r.height > r.width + 0.3:
+                tall.append(((r.x0 + r.x1) / 2, r.y0, r.y1, how))
+            elif not ink and 0.3 < r.width < 2.4 and abs(r.width - r.height) <= 0.3:           # (a dot, and the space after it)
+                how = (*how[:2], "dotted")
+                flat.append(((r.y0 + r.y1) / 2, r.x0, r.x0 + r.width * 2, how))
+                tall.append(((r.x0 + r.x1) / 2, r.y0, r.y0 + r.height * 2, how))
 
     def drawn(lines, v, a, b):
         found = {}
-        for at, p, q, w, color in lines:
+        for at, p, q, how in lines:
             if abs(at - v) < 2.5 and min(q, b) > max(p, a):
-                found[w, color] = found.get((w, color), 0) + min(q, b) - max(p, a)
+                found[how] = found.get(how, 0) + min(q, b) - max(p, a)
         return max(found, key=lambda k: (found[k] > (b - a) * 0.6, k[0], -sum(k[1]))) if sum(found.values()) > (b - a) * 0.6 else None
     areas = _drawn(page)[1]
     for c in (c for row in cells for c in row if c):
@@ -532,6 +538,10 @@ def voices(lines):
         before = "".join(s["text"] for s in p["spans"]).rstrip()[-1:] if p else "."
         if n and sum(len(s["text"]) for s in spans[:n]) < 40 and before in list(".:;!?") and spans[0]["text"].strip()[:1].isupper():
             out.append(l)
+    # or the key of a timetable: a sign in bold and what it means, line after line
+    keys = [[s for s in l["spans"] if s["text"].strip()] for l in lines]
+    if len(lines) > 1 and all(len(k) > 1 and heavy(k[0]) and len(k[0]["text"].strip()) < 5 and not any(map(heavy, k[1:])) for k in keys):
+        out = list(lines)
     # or a name and its value ("Comune: Tito"), line after line
     named = [l for l in lines if re.match(r"\s*[A-ZÀ-Ý][\w'’/. ]{1,40}(\([\w ]+\))?:\s*\S", "".join(s["text"] for s in l["spans"]))]
     if len(named) > 2 and len(named) >= len(lines) * 0.6:

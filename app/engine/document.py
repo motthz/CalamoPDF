@@ -1600,6 +1600,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         mid = lambda r, a=0.0, b=W: abs(r.x0 + r.x1 - a - b)                    # noqa: E731
         if q.x0 > W * 0.12 and mid(q) < 4 and any(mid(r) < 6 and r.x0 > W * 0.12 and abs(r.x0 - q.x0) > 2 for r in near):
             return "center"
+        if q.x0 > W * 0.2 and mid(q) < 2 and any(mid(r) < 2 for r in near) and sum(abs(r.x0 - q.x0) < 3 for r in texts) == 2:
+            return "center"                                 # (a title and what is under it, as long as each other by chance)
         # in the middle of its cell, under a word as long as it is
         sides = [x for x, y0, y1 in PG.bars(page) if y0 < (q.y0 + q.y1) / 2 < y1]
         a, z = max((x for x in sides if x < q.x0 + 1), default=None), min((x for x in sides if x > q.x1 - 1), default=None)

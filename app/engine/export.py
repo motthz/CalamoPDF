@@ -398,7 +398,7 @@ def _space(word, gap):
 def _rule(para, width, color, side="bottom", alone=False, dots=False):
     """A line under a paragraph (or over it). alone: not one with those of the paragraphs beside it."""
     bdr, low = OxmlElement("w:pBdr"), OxmlElement("w:" + side)
-    for k, v in (("val", "dotted" if dots else "single"), ("sz", str(min(max(round(width * 8), 2), 48))), ("space", "2"), ("color", _hex(color))):
+    for k, v in (("val", dots if isinstance(dots, str) else "dotted" if dots else "single"), ("sz", str(min(max(round(width * 8), 2), 48))), ("space", "2"), ("color", _hex(color))):
         low.set(qn("w:" + k), v)
     bdr.append(low)
     over = para._p.getprevious() if not alone else None
@@ -445,7 +445,7 @@ def _sides(tc, sides):
         if side not in sides:
             continue
         e, line = OxmlElement("w:" + side), sides[side]
-        for k, v in (("val", "single"), ("sz", str(min(max(round(line[0] * 8), 2), 48))), ("space", "0"), ("color", _hex(line[1]))) if line else (("val", "nil"),):
+        for k, v in (("val", line[2] if len(line) > 2 else "single"), ("sz", str(min(max(round(line[0] * 8), 2), 48))), ("space", "0"), ("color", _hex(line[1]))) if line else (("val", "nil"),):
             e.set(qn("w:" + k), v)
         bdr.append(e)
     pr = tc.get_or_add_tcPr()
@@ -491,7 +491,7 @@ def _write_table(word, cells, box, left, line=None):
     regular = len(xs) == n and len(ys) == len(cells)
     tbl = word.add_table(rows=len(cells), cols=n)
     lined = {v for c in known for v in c.get("sides", {}).values()}
-    each = regular and (None in lined or len(lined) > 1)         # some sides have no line, or another one
+    each = regular and (None in lined or len(lined) > 1 or any(len(v) > 2 for v in lined))         # some sides have no line, or another one
     if line and not each:                           # (without lines, only colours: no lines in Word too)
         tbl.style = "Table Grid"
         _borders(tbl, *line)
@@ -696,7 +696,8 @@ def _write_zone(word, zone, W, left, usable):
     tbl.autofit = False
     pr = tbl._tbl.tblPr
     ind, mar = OxmlElement("w:tblInd"), OxmlElement("w:tblCellMar")
-    for e, v in ((ind, zone["bbox"][0] - left),):
+    bar = zone["cells"][0].get("bar")               # (a side is drawn half out of the cell)
+    for e, v in ((ind, zone["bbox"][0] - left + (bar[0] / 2 if bar else 0)),):
         e.set(qn("w:w"), str(round(v * 20)))
         e.set(qn("w:type"), "dxa")
     for side in ("left", "right"):
@@ -731,7 +732,7 @@ def _write_zone(word, zone, W, left, usable):
         if c["line"]:
             bdr = OxmlElement("w:tcBorders")
             for side in ("top", "left", "bottom", "right"):
-                e, (thick, color) = OxmlElement("w:" + side), c.get("cap") if side == "top" and c.get("cap") else c["line"]
+                e, (thick, color) = OxmlElement("w:" + side), c["cap"] if side == "top" and c.get("cap") else c["bar"] if side == "left" and c.get("bar") else c["line"]
                 for n, v in (("val", "single"), ("sz", str(min(max(round(thick * 8), 2), 48))), ("space", "0"), ("color", _hex(color))):
                     e.set(qn("w:" + n), v)
                 bdr.append(e)
@@ -942,6 +943,11 @@ def _margins(session, first, run=None):
             begin, many = Counter(round(q[0]) for q in boxes if q[0] < room[0] + 9).most_common(1)[0]        # (a small head that begins a little before the text)
             if 3 < begin - room[0] < 9 and many > 3 and all(q[3] < H * 0.08 or q[1] > H * 0.92 for q in boxes if q[0] < begin - 2):
                 room = (min(q[0] for q in boxes if q[0] > begin - 2), *room[1:])
+            # (the coloured strip that the first words are on)
+            over = [r[1] for r in (_on_page(page, d["rect"]) for d in PG.seen(page) if d.get("fill") and min(d["fill"]) < 0.985 and LK._solid(d))
+                    if 1.5 < r[1] < room[1] < r[3] and r.height < H * 0.4 and r.width > W * 0.4 and room[1] - r[1] < 60]
+            if over and (pi != first or "top" not in (run or {})):
+                room = (room[0], min(over), *room[2:])
             out_of = [q for q in boxes if q[3] < H * 0.08 or q[1] > H * 0.92]
             inner = max((q[2] for q in boxes if q not in out_of), default=0)
             if out_of and 3 < W - room[2] - inner < 9 and sum(abs(q[2] - inner) < 1 for q in boxes) + sum(
@@ -1694,9 +1700,12 @@ def to_xlsx(session, path, progress=None):
         widths = {}
         # a column of codes, some with zeros in front ("0010", "4000"): none of them is an amount
         codes = {ci for row in rows for ci, val in enumerate(row, start=1) if re.fullmatch(r"0\d+", str(val or "").strip())}
+        # the hours of a timetable, with a point (7.10 is not seven and a tenth)
+        said = [str(val).strip() for row in rows for val in row if re.search(r"\d[.,]\d", str(val or ""))]
+        hours = len(said) > 7 and all(re.fullmatch(r"([01]?\d|2[0-3])\.[0-5]\d", t) for t in said) and len({t[-2:] for t in said if t[-1] not in "05"}) > 2
         for ri, row in enumerate(rows, start=1):
             for ci, val in enumerate(row, start=1):
-                v, fmt = _cell(val)
+                v, fmt = _cell(val) if not (hours and str(val).strip() in said) else (str(val).strip(), "@")
                 if ci in codes and isinstance(v, (int, float)) and str(val).strip().isdigit():
                     v, fmt = str(val).strip(), "@"
                 c = ws.cell(row=ri, column=ci, value=v)
