@@ -389,7 +389,7 @@ def page_items(session, index, with_background=False):
         items.append({"kind": "read", "bbox": [min(b[0] for b in q), min(b[1] for b in q), max(b[2] for b in q), max(b[3] for b in q)], "lines": g})
     if rgb is not None:
         with s.lock:                                # (one with a colour of its own behind is no drawing on the paper)
-            full = [] if scan else [_shown(page, d["rect"]) for d in PG.drawings(page) if d.get("fill") and min(d["fill"]) < 0.985 and LK._solid(d)] if drawings else []
+            full = [] if scan else [_shown(page, d["rect"]) for d in PG.seen(page) if d.get("fill") and min(d["fill"]) < 0.985 and LK._solid(d)] if drawings else []
             shots = [(r, _shot(page, r) if any(abs(r & f) > abs(r) * 0.95 for f in full) else _cut(rgb, r)) for r in drawings]
         pictures += [(r, png) for r, png in shots if png is not None]
     for r, png in pictures:
@@ -446,7 +446,7 @@ def _codes(page, tables, said):
     """The bar codes drawn piece by piece, and the square ones in the cells of the tables: boxes."""
     from .document import _shown
     out = []
-    for d in PG.drawings(page):
+    for d in PG.seen(page):
         r = _shown(page, d["rect"])
         held = any(t.contains(r) and abs(r) < abs(t) * 0.2 for t in tables)
         if not d.get("fill") or max(d["fill"]) > 0.4 or not held and not (r.height > 12 and r.width < r.height * 0.4):
@@ -468,7 +468,7 @@ def _held(page, box, said):
     if not any(abs(b & box) > abs(b) * 0.4 for b in said):
         return []
     out = []
-    for d in PG.drawings(page):
+    for d in PG.seen(page):
         r = _shown(page, d["rect"])
         if not box.contains(r) or r.width < 3 or r.height < 3 or abs(r) > abs(box) * 0.4 or any(abs(b & r) > abs(b) * 0.4 for b in said):
             continue
@@ -484,6 +484,7 @@ def _schemes(s, page, index, lines, tables):
     """The drawings with words in them (a flow of steps with arrows, a figure with its letters), with the
     short words around them: boxes."""
     out = []
+    all_ = [fitz.Rect(g["bbox"]) for g in s.graphics(index) if g["kind"] == "vector" and g["bbox"][2] - g["bbox"][0] > 40 and g["bbox"][3] - g["bbox"][1] > 30]
     for g in s.graphics(index):
         r = fitz.Rect(g["bbox"]) & page.rect
         if g["kind"] != "vector" or r.width < 40 or r.height < 30 or abs(r) > abs(page.rect) * 0.8 or any(r.intersects(t) for t in tables):
@@ -506,7 +507,7 @@ def _schemes(s, page, index, lines, tables):
             mid = fitz.Point((q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2)
             axis = q.width < 40 and (0 <= r.x0 - q.x1 + 2 < q.height * 2.2 and r.y0 - q.height < mid.y < r.y1 + q.height        # the numbers along a chart
                                      or 0 <= q.y0 - r.y1 + q.height * 0.4 < q.height * 1.5 and r.x0 - q.height < mid.x < r.x1 + q.height)
-            if (near.contains(q) or axis) and q.width < r.width * 0.2:
+            if (near.contains(q) or axis) and q.width < r.width * 0.2 and not any(_away(o, q) < _away(r, q) for o in all_):      # (not of the chart beside)
                 box |= q
                 along = max(along, q.height)
         for q in lines:                             # what the numbers are, under them ("Time (h)")
@@ -524,7 +525,7 @@ def _measured(page, r, inside):
     if not held or any(q.width > r.width * 0.5 for q in inside):
         return False
     said = [(q, page.get_text("text", clip=q * page.derotation_matrix if page.rotation else q).strip()) for q in inside]
-    thin = [q for q in (_shown_rect(page, d) for d in page.get_drawings() if d.get("color") and len(d["items"]) == 1 and d["items"][0][0] == "l") if r.contains(q)]
+    thin = [q for q in (_shown_rect(page, d) for d in PG.seen(page, True) if d.get("color") and len(d["items"]) == 1 and d["items"][0][0] == "l") if r.contains(q)]
     return all(len(t) < 16 for _, t in said) and any(
         re.match(r"[^\W\d]?\s?[=:]?\s?\d[\d.,]*\s?(mm|cm|m|\"|\u2033)?$", t) and any(
             q.width < 2 and abs(q.height - h.height) < h.height * 0.2 and h.y0 - 9 < q.y0 and q.y0 < b.y0 and b.y1 < q.y1 and min(abs(b.x0 - q.x1), abs(b.x1 - q.x0)) < 14
@@ -541,6 +542,11 @@ def _shot(page, r):
     return page.get_pixmap(clip=r * page.derotation_matrix if page.rotation else r, dpi=200, alpha=False, annots=False).tobytes("png")
 
 
+def _away(r, q):
+    """How far is one box from the other, sideways and up or down?"""
+    return max(r.x0 - q.x1, q.x0 - r.x1, 0) + max(r.y0 - q.y1, q.y0 - r.y1, 0)
+
+
 def _as_seen(page, pictures, drawings, blocks, tables, fades=()):
     """The pictures and the drawings of a digital page that say something only with what is on or
     around them become a picture of that part of the page, and their words are in it: a chart with
@@ -549,6 +555,7 @@ def _as_seen(page, pictures, drawings, blocks, tables, fades=()):
     shot = lambda r: _shot(page, r)                                             # noqa: E731
     lines = [(fitz.Rect(l["bbox"]), "".join(sp["text"] for sp in l["spans"]).strip()) for _, b in blocks for l in b["lines"]]
     whole, taken = [], list(fades)                  # (a badge on a shade is in its picture)
+    charts = [r for r in drawings if r.width > 60 and r.height > 40]
     for r in drawings:
         box, found = fitz.Rect(r), []
         for q, text in lines:
@@ -556,7 +563,7 @@ def _as_seen(page, pictures, drawings, blocks, tables, fades=()):
             high = q.height
             side = r.y0 - high < mid.y < r.y1 + high and (0 <= r.x0 - q.x1 + 2 < high * 2.2 or 0 <= q.x0 - r.x1 + 2 < high * 2.2)
             foot = r.x0 - high < mid.x < r.x1 + high and 0 <= q.y0 - r.y1 + high * 0.4 < high * 1.5
-            if len(text) < 16 and (side or foot):
+            if len(text) < 16 and (side or foot) and not any(_away(o, q) < _away(r, q) for o in charts):       # (not of the chart beside)
                 found.append(text)
                 box |= q
         if len(found) > 3 and sum(any(c.isdigit() for c in t) for t in found) > 2 and r.width > 60 and r.height > 40 and not any(box.intersects(t) for t in tables):

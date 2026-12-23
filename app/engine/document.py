@@ -1054,7 +1054,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             elif q[0] < page.rect.width * 0.45:             # (or some verses, set in)
                 verses = max(l["bbox"][0] for l in b["lines"]) < q[0] + 2 and len(say) > 2 and any(o[0] < q[0] - 10 and not LIST_MARK.match(say[0]) for o in around)
                 room = room if verses and not any(r[0] < q[2] + 250 and r[2] > q[0] + 2 and r[1] < q[3] and r[3] > q[1] for r in [d["bbox"] for d in PG.pictures(page)] + [
-                    tuple(d["rect"]) for d in PG.drawings(page) if d["rect"].height > 14]) else 0
+                    tuple(d["rect"]) for d in PG.seen(page) if d["rect"].height > 14]) else 0
             under = not any(t is not b and t["bbox"][2] < q[0] and t["bbox"][1] < q[3] - 2 and t["bbox"][3] > q[1] + 2 for t in texts) and all(m["bbox"][1] > (l["bbox"][1] + l["bbox"][3]) / 2 for l, m in zip(b["lines"], b["lines"][1:]))
             if room and under and all(l["bbox"][2] - l["bbox"][0] + (len(y.split()[0]) + 1) * (l["bbox"][2] - l["bbox"][0]) / max(len(x), 1) < room * 0.72 for l, x, y in zip(b["lines"], say, say[1:]) if x and y):
                 for l in b["lines"][1:]:
@@ -1068,7 +1068,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if any(o is not b and len(o["lines"]) > 2 and abs(o["bbox"][0] - q[0]) < 2 and abs(o["bbox"][2] - q[2]) < (q[2] - q[0]) * 0.15 for o in texts):
                 continue                            # (the foot of a column)
             if pictures is None:
-                pictures = [im["bbox"] for im in PG.pictures(page)] + [tuple(d["rect"]) for d in PG.drawings(page) if d["rect"].height > 14]
+                pictures = [im["bbox"] for im in PG.pictures(page)] + [tuple(d["rect"]) for d in PG.seen(page) if d["rect"].height > 14]
             if not any(o[0] < q[2] + 250 and o[2] > q[0] + 2 and o[1] < q[3] and o[3] > q[1] for o in [t["bbox"] for t in texts if t is not b] + pictures):
                 for l in b["lines"][1:]:
                     l["item"] = True
@@ -1585,7 +1585,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         near = [r for r in texts if min(r.y1, q.y1) - max(r.y0, q.y0) < q.height * 0.3 and max(r.y0 - q.y1, q.y0 - r.y1) < q.height * 2.5
                 and r.x0 < q.x1 and r.x1 > q.x0]
         if any(0 <= q.y0 - r.y1 < q.height * 2 and 18 < r.width < page.rect.width * 0.4 and r.height > q.height * 1.5 and abs(r.x0 + r.x1 - q.x0 - q.x1) < 1.2 and abs(r.x0 - q.x0) > 1.5
-               for r in (_shown(page, d["rect"]) for d in PG.drawings(page) if d.get("fill"))):
+               for r in (_shown(page, d["rect"]) for d in PG.seen(page) if d.get("fill"))):
             return "center"                                 # what is written under a disc, a symbol
         # in the middle of the page with another line, or in the middle of its frame
         W = page.rect.width
@@ -1598,20 +1598,20 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if a is not None and z is not None and mid(q, a, z) < 1 and q.x0 - a > max((z - a) * 0.12, 8):
             return "center"
         # some lines almost as long as each other that end with the page, far from where the text begins
-        far = [r.x1 for r in texts] + [r.x1 for r in (_shown(page, d["rect"]) for d in PG.drawings(page)) if W * 0.5 < r.width < W * 0.96]
+        far = [r.x1 for r in texts] + [r.x1 for r in (_shown(page, d["rect"]) for d in PG.seen(page)) if W * 0.5 < r.width < W * 0.96]
         if q.x0 > W * 0.6 and any(by(r.x1, q.x1) for r in near) and q.x1 > max(far, default=0) - 1.2:
             return "right"
         if q.x0 < min((r.x0 for r in texts), default=0) + 1 or any(by(r.x0, q.x0) for r in texts if max(r.y0 - q.y1, q.y0 - r.y1) < q.height * 5 and (r.y0 > q.y0 + 1 or r.y0 < q.y0 - 1)):
             return "left"
         if any(by(r.x0 + r.x1, q.x0 + q.x1) and abs(r.x0 - q.x0) > 2 for r in near):
             return "center"
-        if any(r.contains(q) and r.height < q.height * 4 and mid(q, r.x0, r.x1) < 2 and q.x0 - r.x0 > max(r.width * 0.08, 12) for r in (_shown(page, d["rect"]) for d in PG.drawings(page))):
+        if any(r.contains(q) and r.height < q.height * 4 and mid(q, r.x0, r.x1) < 2 and q.x0 - r.x0 > max(r.width * 0.08, 12) for r in (_shown(page, d["rect"]) for d in PG.seen(page))):
             return "center"
         if any(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 or q.x0 > W * 0.6 and abs(r.x1 - q.x1) < 1.6 and abs(r.x0 - q.x0) > 10 for r in near):
             return "right"
         # at the end of a row, against the margin where other lines of the page end: the date of a letter
         ends = [r for r in texts if r.x1 > q.x1 - 1.2 and r != q]
-        ends = ends or [r for r in (_shown(page, d["rect"]) for d in PG.drawings(page)) if W * 0.5 < r.width < W * 0.95 and abs(r.x1 - q.x1) < 1.2]
+        ends = ends or [r for r in (_shown(page, d["rect"]) for d in PG.seen(page)) if W * 0.5 < r.width < W * 0.95 and abs(r.x1 - q.x1) < 1.2]
         if q.x0 > W * 0.5 and ends and max(r.x1 for r in ends) < q.x1 + 1.2 and any(r.x1 < q.x0 - q.height * 3 and min(r.y1, q.y1) - max(r.y0, q.y0) > q.height * 0.6 for r in texts):
             return "right"
         # who signs, against the margin the lines of the page reach (with the space at their end)
@@ -1774,16 +1774,16 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 sets = {part[0]: self._how_set(page, part[3]["ink"], texts) for part in parts}
                 if single and sets[parts[0][0]] in ("center", "right"):
                     common = sets[parts[0][0]]
-                    frames = [r for r in (_shown(page, d["rect"]) for d in PG.drawings(page)) if r.contains(brect) and r.height > brect.height]
+                    frames = [r for r in (_shown(page, d["rect"]) for d in PG.seen(page)) if r.contains(brect) and r.height > brect.height]
             until = {}                                          # what stands alone under them (the text of a card) keeps its width
             for k, part in enumerate(parts if cells else ()):
                 mine = [i for i, st in enumerate(starts) if part[0] <= st < (parts[k + 1][0] if k + 1 < len(parts) else len(old) + 1)]
                 if any(abs(rows[i] - rows[n]) < first["size"] * 0.5 for i in mine for n in range(len(rows)) if n not in mine):
-                    if len(mine) > 1 and part[3]["ink"].x0 == max(l["ink"].x0 for i, l in enumerate(lines) if i not in mine or i == mine[0]):
+                    if rows[mine[-1]] - rows[mine[0]] > first["size"] * 0.5 and part[3]["ink"].x0 == max(l["ink"].x0 for i, l in enumerate(lines) if i not in mine or i == mine[0]):
                         until[part[0]] = brect.x1           # the words of an item, beside its number: they go on under themselves
                     continue
-                inside = min((r for r in (_shown(page, d["rect"]) for d in PG.drawings(page)) if r.contains(brect) and r.width < page.rect.width * 0.8), key=abs, default=None)
-                if inside or len(mine) > 1:
+                inside = min((r for r in (_shown(page, d["rect"]) for d in PG.seen(page)) if r.contains(brect) and r.width < page.rect.width * 0.8), key=abs, default=None)
+                if inside or rows[mine[-1]] - rows[mine[0]] > first["size"] * 0.5:
                     until[part[0]] = max(brect.x1, inside.x1 - min(brect.x0 - inside.x0, 12) if inside else 0)
             pieces = [0] + [k + 1 for k, c in enumerate(new_text) if c == "\n"]
             below = {}                                          # lines added under each piece
@@ -1831,7 +1831,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             top = new_text.rfind("\n", 0, pos) + 1               # the paragraph it is in, and which line of it
             nth = sum(top <= st < pos for st in starts)
             if cells and nth:
-                below[part_of(top)[0]] = nth - 1
+                # (its number is a piece of its own, on the same row)
+                begun = next(i for i, st in enumerate(starts) if st >= top)
+                below[part_of(top)[0]] = sum(b - a > first["size"] * 0.5 for a, b in zip(rows[begun:first_dirty], rows[begun + 1:first_dirty + 1])) - 1
             while pos < len(new_text) or j == first_dirty:
                 if j < len(lines):
                     L = lines[j]
@@ -1863,7 +1865,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     limit = max(2 * min(middle - lo, hi - middle) if common == "center" else brect.x1 - lo, brect.width + 1.5)
                 lead, further = 0, 0.0                      # the item of a list: how far its words are from its sign
                 sign = LIST_MARK.match(new_text, pos) if nth == 1 and align == "left" and not cells else None
-                if sign and LIST_MARK.match(part_of(top)[3]["text"]) and len(part_of(top)[3].get("parts") or ()) > 1:
+                if sign and LIST_MARK.match(part_of(top)[3]["text"]):
                     old_line, said = part_of(top)[3], 0
                     for s in old_line["spans"]:
                         if said >= LIST_MARK.match(old_line["text"]).end() > 0:
@@ -1995,7 +1997,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 todo.setdefault(None, []).extend(own)
             elif y is not None and abs(y - l["base"]) > 0.3:
                 todo.setdefault(round(y - l["base"], 2), []).extend(own)
-        drawn = PG.drawings(page)
+        drawn = PG.seen(page)
         look = next((d for d in drawn if like and d.get("fill") and max(abs(a - b) for a, b in zip(_shown(page, d["rect"]), like[0])) < 0.2), None)
         for a, b in zip(pieces, pieces[1:] + [end + 1]) if look else ():       # one more item, one more dot
             y = min((v for s, v in rows.items() if a <= s < b), default=None)

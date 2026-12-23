@@ -315,7 +315,20 @@ def tables(page):
             if again and not odd(again):
                 found = again
                 break
-    return [_entries(page, _columns_again(page, _rows_whole(page, _true_sides(page, _rows_under(page, t, drawn))))) for t in found if _closed(t, drawn + more)]
+    return [_entries(page, _columns_again(page, _rows_whole(page, _true_sides(page, _rows_under(page, t, drawn))))) for t in found if _closed(t, drawn + more) and not _plotted(page, t, drawn)]
+
+
+def _plotted(page, t, drawn):
+    """Is this the grid of a chart, with its line or its points drawn on it?"""
+    box = fitz.Rect(t.bbox)
+    inside = [d for d in drawn if d["rect"] in box + (-1, -1, 1, 1)]
+    for d in inside:
+        ends = [(i[1], i[-1]) for i in d["items"] if i[0] in ("l", "c")]
+        if d["type"] == "s" and len(ends) == len(d["items"]) > 1 and d["rect"].width > box.width * 0.4 and all(abs(a[1] - b[0]) < 0.5 for a, b in zip(ends, ends[1:])) \
+                and sum(min(abs(a.x - b.x), abs(a.y - b.y)) > 0.7 for a, b in ends) > len(ends) * 0.6:
+            return True
+    points = [d for d in inside if d.get("fill") and 1.5 < d["rect"].width < 12 and 1.5 < d["rect"].height < 12]
+    return len(points) > 2 and len({(round(d["rect"].x0), round(d["rect"].y0)) for d in points}) > 2 and not page.get_text("text", clip=box + (2, 2, -2, -2)).strip()
 
 
 def _closed(t, drawn):

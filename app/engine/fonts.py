@@ -71,11 +71,13 @@ def family_key(name, serif=False, mono=False):
         if key in low:
             return key
     # the name wins over the flags: text written by PyMuPDF (Nimbus Sans...) is flagged serif
+    if re.search(r"mono(?!type)", low):
+        return "courier"                            # DejaVu Sans Mono
     if "sans" in low or "grotesk" in low or "gothic" in low:
         return "arial"
     if "roman" in low or "serif" in low and "sans" not in low:
         return "times"
-    if mono or "mono" in low or "code" in low:
+    if mono or "code" in low:
         return "courier"
     if serif or "minion" in low or "baskerville" in low or "book" in low:
         return "times"

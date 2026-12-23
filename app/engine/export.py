@@ -132,7 +132,9 @@ def _paragraphs(b, upright):
             room = wide - (p[2] - p[0]) if middle else right - p[2]
             if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= p[2] - 2:       # the same row of the page
                 sign = l.get("sign") or bool(_mark.fullmatch(text.strip() + " "))          # (some boxes to tick on a row)
-                near = q[0] - (_ends([prev])[0][2] if sign else p[2]) <= h * (0.5 if sign or LK.odd(prev, l) else 0.9)
+                row = [_line_text(m) for m in b["lines"] if min(p[3], m["bbox"][3]) - max(p[1], m["bbox"][1]) >= 0.5 * h]
+                pieces = 0 if any("__" in t for t in row) else len(row)             # (four or more: a row of a table)
+                near = q[0] - (_ends([prev])[0][2] if sign else p[2]) <= h * (0.5 if sign or pieces > 3 or LK.odd(prev, l) else 0.9)
                 alone = alone or _bare_number(b["lines"], prev, l) and len(out[-1]) == 1
                 out[-1].append((" " if near and not (alone and len(out[-1]) == 1) else "\t", l))
             elif own or l.get("item") or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or LK.BLANK.search(_line_text(prev)) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) and not _bare_number(b["lines"], *(m for _, m in out[-1][:2])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
@@ -249,6 +251,8 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         if mode == "left" and len(boxes) > 1 and any(all(abs(q[2] - e) < 0.7 for q in boxes[:-1]) for e in edges):
             mode = "justify"                        # two lines say little alone: as the other paragraphs of the page
         sign = _after_sign(lines[0][1]) if upright and mode in ("left", "justify") else None
+        if sign and len(b["lines"]) == 1 and x0 > left + usable * 0.5 and _line_text(lines[0][1]).strip()[0] in "\u2013\u2014-":
+            sign = None                             # (who said it, under a quotation)
         hang = len(lines) > 1 and lines[1][0] == "\t" and (lines[0][1].get("sign") or _mark.match(_line_text(lines[0][1])) or _bare_number(b["lines"], lines[0][1], lines[1][1]))
         indent = x0 - left
         if mode in ALIGN:
@@ -924,10 +928,10 @@ def _margins(session, first, run=None):
             out_of = [q for q in boxes if q[3] < H * 0.08 or q[1] > H * 0.92]
             inner = max((q[2] for q in boxes if q not in out_of), default=0)
             if out_of and 3 < W - room[2] - inner < 9 and sum(abs(q[2] - inner) < 1 for q in boxes) + sum(
-                    abs(_on_page(page, d["rect"])[2] - inner) < 1 for d in PG.drawings(page)) > 3:
+                    abs(_on_page(page, d["rect"])[2] - inner) < 1 for d in PG.seen(page)) > 3:
                 room = (*room[:2], W - inner, room[3])
             # a form with little text at the right: its boxes and lines say where the margin is
-            sides = [q[2] for q in (_on_page(page, d["rect"]) for d in PG.drawings(page)) if q.width > 40 and q[0] > room[0] - 3 and abs(W - q[2] - room[0]) < 3]
+            sides = [q[2] for q in (_on_page(page, d["rect"]) for d in PG.seen(page)) if q.width > 40 and q[0] > room[0] - 3 and abs(W - q[2] - room[0]) < 3]
             if room[2] > room[0] + 30 and len(sides) > 2:
                 room = (*room[:2], W - max(sides), room[3])
             if room[2] > room[0] + 4 and any(abs((q[0] + q[2]) / 2 - W / 2) < 1.5 and q[0] > room[0] + 4 for q in boxes):
@@ -939,7 +943,7 @@ def _margins(session, first, run=None):
     if "top" not in (run or {}):
         for pi in range(first, last):
             page = doc[pi]
-            painted = [_on_page(page, d["rect"]) for d in PG.drawings(page) if d.get("fill") and min(d["fill"]) < 0.985 and LK._solid(d)] + PG.shades(page) \
+            painted = [_on_page(page, d["rect"]) for d in PG.seen(page) if d.get("fill") and min(d["fill"]) < 0.985 and LK._solid(d)] + PG.shades(page) \
                 + [_on_page(page, im["bbox"]) for im in PG.pictures(page)]
             painted = [r for r in painted if r.y0 < 1.5 and r.height > 20 and r.width > page.rect.width * 0.15]
             if not painted:
@@ -1216,7 +1220,7 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                 if x0 - 3 < bb[0] and bb[2] < x1 + 3:
                     bb, text_to = [bb[0] - x0 + left, bb[1], bb[2] - x0 + left, bb[3]], text_to - x0 + left if text_to > x0 else text_to
                     break
-            if text_below is not None and bb[1] - text_below < 14 and it["width"] < 3 and not (text_to > bb[2] + 12 and bb[2] - bb[0] < usable * 0.6) and word.paragraphs and not (
+            if text_below is not None and bb[1] - text_below < 14 and bb[0] < text_to + 20 and it["width"] < 3 and not (text_to > bb[2] + 12 and bb[2] - bb[0] < usable * 0.6) and word.paragraphs and not (
                     word.paragraphs[-1].paragraph_format.left_indent and word.paragraphs[-1].paragraph_format.left_indent.pt > bb[0] - left + 25):
                 para = word.paragraphs[-1]
                 if bb[2] > left + usable + 1 and not para.alignment:
@@ -1505,7 +1509,7 @@ def _cell(v):
     if v is None:
         return None, "General"
     written = ILLEGAL_CHARACTERS_RE.sub("", str(v)).strip()
-    s = written.replace("\n", " ")
+    s = re.sub(r"^\u2212(?=\s?[€£$]?\s?\d)", "-", written.replace("\n", " "))
     other = re.fullmatch(r"(-?)([£$])\s?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)", s)          # £1,234.50
     if other and len(re.sub(r"\D", "", s)) < 16:
         dec, amount = len(other.group(3).partition(".")[2]), (other.group(1) + other.group(3)).replace(",", "")
@@ -1584,18 +1588,22 @@ def _layout_rows(page, ink_lines):
     for row in rows:
         row.sort(key=lambda w: w[0])
 
-    def divide(row, starts=()):
+    amount = lambda w: re.fullmatch(r"[-+\u2212]?[€£$]?\d+([.,]\d+)*[€%]?", w[4])           # noqa: E731
+
+    def divide(row, starts=(), cuts=()):
         cells = [[row[0]]]
         for w in row[1:]:
             h, gap = max(w[3] - w[1], 4), w[0] - cells[-1][-1][2]
             # (a narrow gap too, where other rows begin a cell)
-            if gap > h * 1.2 or gap > h * 0.4 and sum(abs(x - w[0]) < 1.5 for x in starts) > 1:
+            if gap > h * 1.2 or gap > h * 0.4 and sum(abs(x - w[0]) < 1.5 for x in starts) > 1 \
+                    or gap > h * 0.4 and (amount(w) and amount(cells[-1][-1]) or sum(cells[-1][-1][2] < x < w[0] for x in cuts) > 1):
                 cells.append([w])
             else:
                 cells[-1].append(w)
         return cells
     starts = [c[0][0] for row in rows for c in divide(row)]
-    grid = [[(c[0][0], c[-1][2], " ".join(x[4] for x in c)) for c in divide(row, starts)] for row in rows]
+    cuts = [(p[-1][2] + q[0][0]) / 2 for row in rows for c in [divide(row)] for p, q in zip(c, c[1:]) if amount(p[-1]) and amount(q[0])]       # between two columns of numbers
+    grid = [[(c[0][0], c[-1][2], " ".join(x[4] for x in c)) for c in divide(row, starts, cuts)] for row in rows]
     # the columns, from the rows with more cells: what is over or under a cell, however it is lined
     # up (12,50 under 1.212,50), is in its column
     columns, place = [], {}

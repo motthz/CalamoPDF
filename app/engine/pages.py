@@ -433,6 +433,32 @@ def drawings(page):
     return out[:len(one[0].get_drawings())]
 
 
+def seen(page, all_=False):
+    """The same as drawings(), each coloured shape only as large as it is seen: some programs draw a
+    border as a big box behind a narrow opening (its clip). all_: with those of comments and fields."""
+    out = page.get_drawings() if all_ else drawings(page)
+    if not any(d.get("fill") for d in out):
+        return out
+    clips, k = {}, 0
+    for d in page.get_drawings(extended=True):
+        level = d.get("level", 0)
+        clips = {n: c for n, c in clips.items() if n < level}
+        if d["type"] == "clip":
+            clips[level] = fitz.Rect(d["scissor"])
+        elif d["type"] != "group":
+            if k >= len(out):
+                break
+            r = fitz.Rect(d["rect"])
+            for c in clips.values():
+                r &= c
+            whole = out[k]["rect"]
+            if d.get("fill") and "s" not in d["type"] and fitz.Rect(d["rect"]) == whole and (
+                    r.width < whole.width - 1.5 or r.height < whole.height - 1.5) and r.is_valid:
+                out[k] = dict(out[k], rect=r, items=[("re", fitz.Rect(r), 1)])
+            k += 1
+    return out
+
+
 def pictures(page):
     """page.get_image_info() without the pictures repeated as a pattern (the stripes behind a cell), which it
     says are as large as all the page."""
@@ -576,6 +602,7 @@ def together(d, page=None, flags=None):
     its own. The ones between the words stay. d itself, changed."""
     of = lambda s: s["text"] if "text" in s else "".join(c["c"] for c in s["chars"])       # noqa: E731
     _boxes_in_line(d, page, flags)
+    _marks_in_place(d, of)
 
     def wide(l):
         """Could this line be of words set wide?"""
@@ -586,6 +613,7 @@ def together(d, page=None, flags=None):
         return d
     if page is not None:
         raw = page.get_text("rawdict", textpage=flags) if isinstance(flags, fitz.TextPage) else page.get_text("rawdict", flags=flags)
+        _marks_in_place(raw, of)
         if [len(b.get("lines", [])) for b in raw["blocks"]] != [len(b.get("lines", [])) for b in d["blocks"]]:
             return d
         together(raw)
@@ -629,6 +657,35 @@ def together(d, page=None, flags=None):
                     whole.append(s)
             l["spans"], l["wide"] = whole, usual
     return d
+
+
+_ITEM = re.compile(r"\s*(\d{1,3}[.)]|[a-zA-Z][.)]|[•◦▪■●○‣–])\s*")
+
+
+def _marks_in_place(d, of):
+    """The numbers of a list written all together after (or before) its text, in a block of their own, go back each
+    to the row it is on. d itself, changed."""
+    said = lambda l: "".join(of(s) for s in l["spans"])             # noqa: E731
+    flat = lambda l: l["spans"] and l["dir"][0] > 0.99              # noqa: E731
+    marks = [b for b in d["blocks"] if b.get("lines") and all(flat(l) and _ITEM.fullmatch(said(l)) for l in b["lines"])]
+    if not marks:
+        return
+    rows = [(b, l, next((s for s in l["spans"] if of(s).strip()), l["spans"][0])["origin"][1]) for b in d["blocks"] for l in b.get("lines", [])
+            if flat(l) and said(l).strip() and not any(b is m for m in marks)]
+    for m in marks:
+        put = []
+        for l in m["lines"]:
+            s = l["spans"][0]
+            near = [(q["bbox"][0], n) for n, (_, q, y) in enumerate(rows) if abs(y - s["origin"][1]) < s["size"] * 0.2 and -1 < q["bbox"][0] - l["bbox"][2] < s["size"] * 2.5]
+            # (nothing else before it on its row)
+            if near and not any(abs(y - s["origin"][1]) < s["size"] * 0.2 and l["bbox"][0] - s["size"] * 3 < q["bbox"][0] < l["bbox"][0] for _, q, y in rows):
+                put.append((l, rows[min(near)[1]]))
+        if len(put) < len(m["lines"]) or len({id(q) for _, (_, q, _) in put}) < len(put):
+            continue
+        for l, (b, q, _) in put:
+            b["lines"].insert(next(k for k, o in enumerate(b["lines"]) if o is q), l)
+            b["bbox"] = tuple(fitz.Rect(b["bbox"]) | fitz.Rect(l["bbox"]))
+        d["blocks"] = [b for b in d["blocks"] if b is not m]
 
 
 def _boxes_in_line(d, page, flags):

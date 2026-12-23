@@ -14,10 +14,10 @@ def panels(page, tables):
     or None}], in displayed coordinates, the largest first. tables: their boxes, that are not panels."""
     from .document import _shown
     out, area = [], abs(page.rect)
-    inks = [_shown(page, d["rect"]) & page.rect for d in PG.drawings(page) if d.get("fill")]
+    inks = [_shown(page, d["rect"]) & page.rect for d in PG.seen(page) if d.get("fill")]
     # (the larger of two colours that fill the page side by side; alone it would be the colour of the paper)
     half = lambda r: abs(r) < area * 0.85 and any(q.width > 60 and min(abs(q.x1 - r.x0), abs(q.x0 - r.x1)) < 1.5 and abs(q.y0 - r.y0) < 2 and abs(q.y1 - r.y1) < 2 for q in inks)    # noqa: E731
-    for d in PG.drawings(page) + _four_sides(page) + _faded(page):
+    for d in PG.seen(page) + _four_sides(page) + _faded(page):
         r = _shown(page, d["rect"]) & page.rect
         if r.is_empty or r.width < 30 or r.height < 14 or r.height < 24 and r.width < 150 or r.width < 60 and not d.get("color") or abs(r) > area * 0.6 and not half(r):
             continue
@@ -32,7 +32,7 @@ def panels(page, tables):
         else:
             out.append({"bbox": r, "fill": fill, "line": line, "faded": "mean" in d, "cap": d.get("cap")})
     for p in out:                                   # a coloured bar down its left side
-        for d in PG.drawings(page):
+        for d in PG.seen(page):
             r = _shown(page, d["rect"])
             if d.get("fill") and 1.5 <= r.width <= 9 and abs(r.x0 - p["bbox"].x0) < 1.5 and abs(r.y0 - p["bbox"].y0) < 1.5 and abs(r.y1 - p["bbox"].y1) < 1.5 and d["fill"] != p["fill"]:
                 p["bar"] = (r.width, d["fill"])
@@ -57,7 +57,7 @@ def _faded(page):
 def _four_sides(page):
     """The boxes drawn as four lines, one a side (dashed ones, a coupon): [{"rect", "side": (thickness, colour)}]."""
     flat, up = [], []
-    for d in PG.drawings(page):
+    for d in PG.seen(page):
         r, color = d["rect"], d.get("fill") or d.get("color")
         if color and r.height < 7 and r.width > 30:
             flat.append((r, color, max(r.height, (d.get("width") or 0) if d.get("color") else 0)))
@@ -84,7 +84,7 @@ def frame(page):
     """The frame drawn around the whole page (a certificate): (box, thickness, colour, is it double?) or None."""
     from .document import _shown
     found = []
-    for d in PG.drawings(page):
+    for d in PG.seen(page):
         r = _shown(page, d["rect"])
         if abs(r & page.rect) > abs(page.rect) * 0.6 and page.rect.contains(r):
             line = _box(d)[1]

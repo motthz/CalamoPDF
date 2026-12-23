@@ -750,7 +750,7 @@ class PdfToolsMixin:
             """A short line to write on: right after a word, at the foot of its letters."""
             return any(-1 < x0 - w[2] < 7 and -5 < y - w[3] < 4 for w in words)
         try:
-            drawings = page.get_drawings()
+            drawings = PG.seen(page, True)
         except Exception:
             drawings = []
         solid = [fitz.Rect(d["rect"]) for d in drawings if d.get("fill") and min(d["fill"][:3]) < 0.95]

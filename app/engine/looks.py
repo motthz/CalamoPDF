@@ -32,7 +32,7 @@ def _drawn(page):
     """(thin lines, coloured areas) of the page, in displayed coordinates."""
     rules, areas = [], []
     limit = abs(page.rect) * 0.6
-    for d in page.get_drawings():
+    for d in PG.seen(page, True):
         r = _shown(page, d["rect"])
         color = d.get("fill") or d.get("color")
         if not color or r.width < 1:
@@ -50,7 +50,7 @@ def gauges(page, taken):
     """The little bars that say how much of something there is (the skills of a curriculum): a strip
     with another colour on a part of it, and no words on it (taken: where they are)."""
     strips, out = [], []
-    for d in page.get_drawings():
+    for d in PG.seen(page, True):
         r = _shown(page, d["rect"])
         if d.get("fill") and 2 < r.height < 16 and r.width > r.height * 2 and _solid(d):
             strips.append((r, d["fill"]))
@@ -123,7 +123,7 @@ def dotted(page, lines, taken):
     """The lines across the page made of dots, each a little square of its own (as the browsers draw them), to write
     on or between two parts: [(box, thickness, colour)]. Not those between a dish and its price."""
     rows, out = {}, []
-    for d in page.get_drawings():
+    for d in PG.seen(page, True):
         r = _shown(page, d["rect"])
         if d.get("fill") and 0.3 < r.height < 2.4 and r.width < 2.4 and abs(r.width - r.height) < 0.4:
             rows.setdefault((round(r.y0, 1), d["fill"]), []).append(r)
@@ -403,7 +403,7 @@ def cells_of(lines, rows):
 def table_line(page, box):
     """(thickness, colour) of most of the lines a table is drawn with, or None."""
     found = {}
-    for d in PG.drawings(page):
+    for d in PG.seen(page):
         r = _shown(page, d["rect"])
         if r.x0 < box.x0 - 4 or r.y0 < box.y0 - 4 or r.x1 > box.x1 + 4 or r.y1 > box.y1 + 4:
             continue
@@ -421,7 +421,7 @@ def side_bars(page, items, panels):
     """The coloured bar down the left of a title or of a quotation: "bar" of the block of each text beside it,
     (thickness, colour, how far). panels: the boxes that have their own (zones.panels)."""
     bars = []
-    for d in PG.drawings(page):
+    for d in PG.seen(page):
         r = _shown(page, d["rect"])
         wide, color = (r.width, d["fill"]) if d.get("fill") and r.width > 0.9 else (d.get("width") or 0, d.get("color")) if d.get("color") and r.width < 0.5 else (0, None)
         if color and 0.9 < wide < 9 and 9 < r.height < abs(page.rect.height) * 0.7 and min(color) < 0.95 and not any(
@@ -442,7 +442,7 @@ def side_bars(page, items, panels):
 def paper(page):
     """The colour the whole page is painted with, or None."""
     out = None
-    for d in PG.drawings(page):
+    for d in PG.seen(page):
         if d.get("fill") and _solid(d) and (d.get("fill_opacity") or 1) > 0.98 and abs(_shown(page, d["rect"]) & page.rect) > abs(page.rect) * 0.97:
             out = tuple(d["fill"])
     return out if out and min(out) < 0.985 else None
@@ -452,7 +452,7 @@ def cell_lines(page, cells):
     """The sides of the cells of a table (cells_of) that are drawn: "sides" of each cell, {side: (thickness,
     colour)}, and the colour behind each ("fill"). Many tables have lines under the rows only, or a thicker one above the totals."""
     flat, tall = [], []                             # (where, from, to, thickness, colour)
-    for d in PG.drawings(page):
+    for d in PG.seen(page):
         ink, wide = d.get("color") if d["type"] != "f" else None, d.get("width") or 0.5
         m, boxes = page.rotation_matrix, []
         for i in d["items"]:
@@ -561,7 +561,7 @@ def drawn_bullets(page):
     """The dots and little squares that a browser draws before the items of a list, and the empty
     boxes to tick of a form (they are not letters)."""
     out = []
-    for d in page.get_drawings():
+    for d in PG.seen(page, True):
         r = _shown(page, d["rect"])
         square = abs(r.width - r.height) < 1 and d["items"] and d["items"][0][0] in ("re", "l")
         if d["type"] != "s" and 5.5 < r.width < 15 and square and d.get("fill"):
@@ -581,7 +581,7 @@ def drawn_bullets(page):
 def combs(page, lines):
     """The little boxes in a row, one for each letter of a tax code, still empty: a line (page_lines) of squares each."""
     boxes = {}
-    for d in PG.drawings(page):
+    for d in PG.seen(page):
         for i in d["items"] if d.get("color") and d["type"] != "f" else ():
             r = _shown(page, i[1] if i[0] == "re" else d["rect"])
             if 7 < r.width < 28 and 9 < r.height < 32 and r.height > r.width * 0.6 and (i[0] == "re" or len(d["items"]) == 4 and i is d["items"][0]):
@@ -776,7 +776,7 @@ def is_diagram(page, box):
     """Is this drawing with words in it a scheme, that says something only as it is seen? One with
     arrows or slanted lines (not a box, a table, a chart with its axes)."""
     bars = []
-    for d in page.get_drawings():
+    for d in PG.seen(page, True):
         r = _shown(page, d["rect"])
         if not (box + (-2, -2, 2, 2)).contains(r):
             continue
@@ -807,7 +807,7 @@ def is_diagram(page, box):
 def is_pie(page, box):
     """Is this drawing a pie chart: slices of more colours around one point?"""
     tips = {}
-    for d in page.get_drawings():
+    for d in PG.seen(page, True):
         lines = [i for i in d["items"] if i[0] == "l"]
         if not d.get("fill") or not 0 < len(lines) < 4 or not any(i[0] == "c" for i in d["items"]) or len(lines) + sum(i[0] == "c" for i in d["items"]) < len(d["items"]) \
                 or not (box + (-2, -2, 2, 2)).contains(_shown(page, d["rect"])):
@@ -1015,7 +1015,7 @@ def by_cards(page, items, box, tall):
         return reading_order(items, box, tall)
     # the name and the menu of a site, a row over a line from side to side: of no column
     x0, x1 = min(box(it)[0] for it in items), max(box(it)[2] for it in items)
-    for r in sorted((d["rect"] for d in PG.drawings(page) if d["rect"].height < 3 and d["rect"].width > (x1 - x0) * 0.9), key=lambda r: r.y0)[:1]:
+    for r in sorted((d["rect"] for d in PG.seen(page) if d["rect"].height < 3 and d["rect"].width > (x1 - x0) * 0.9), key=lambda r: r.y0)[:1]:
         head = [it for it in items if box(it)[3] < r.y1 + 1]
         rest = [it for it in items if box(it)[1] > r.y0 - 1]
         if len(head) > 1 and len(head) + len(rest) == len(items) and max(box(it)[1] for it in head) < min(box(it)[3] for it in head):
