@@ -1019,6 +1019,8 @@ class ExtrasMixin:
         box, R = fitz.Rect(b["bbox"]), self.doc[index].rect
         right, low = max(R.x1 - 18, box.x1 + 1), max(R.y1 - 18, box.y1 + 1)
         for r in around:
+            if r.height < 2.5 and r.x0 > box.x0 - 1 and r.x1 < box.x1 + 1 and box.y0 < r.y0 < box.y1 + 1.5:
+                continue                            # (the line under some words of its own)
             if r.x0 < box.x0 + 1 and r.y0 < box.y0 + 1 and r.x1 > box.x1 - 1 and r.y1 > box.y1 - 1:
                 if r != box:                            # the box or the coloured band it is in
                     right, low = min(right, r.x1 - 1), min(low, r.y1)

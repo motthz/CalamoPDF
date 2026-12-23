@@ -973,6 +973,13 @@ def by_cards(page, items, box, tall):
     from .zones import panels
     if page.rotation or len(items) < 4:
         return reading_order(items, box, tall)
+    # the name and the menu of a site, a row over a line from side to side: of no column
+    x0, x1 = min(box(it)[0] for it in items), max(box(it)[2] for it in items)
+    for r in sorted((d["rect"] for d in PG.drawings(page) if d["rect"].height < 3 and d["rect"].width > (x1 - x0) * 0.9), key=lambda r: r.y0)[:1]:
+        head = [it for it in items if box(it)[3] < r.y1 + 1]
+        rest = [it for it in items if box(it)[1] > r.y0 - 1]
+        if len(head) > 1 and len(head) + len(rest) == len(items) and max(box(it)[1] for it in head) < min(box(it)[3] for it in head):
+            return sorted(head, key=lambda it: box(it)[0]) + by_cards(page, rest, box, tall)
     mid = lambda it: fitz.Point((box(it)[0] + box(it)[2]) / 2, (box(it)[1] + box(it)[3]) / 2)       # noqa: E731
     boxes = panels(page, [])
     cards = []

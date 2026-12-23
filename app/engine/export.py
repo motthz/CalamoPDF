@@ -229,7 +229,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         mode = _set([(x0, boxes[0][1], x1, boxes[0][3])] if one else boxes, W, left, left + usable) if upright else "left"
         if b.get("side") and not any(j == "\t" for j, _ in lines):
             mode = b["side"]
-        elif mode == "left" and whole in ("center", "right"):
+        elif mode == "left" and whole in ("center", "right") and not (whole == "center" and _mark.match(_line_text(lines[0][1]))):
             mode = whole
         elif mode == "center" and (whole == "right" or _mark.match(_line_text(lines[0][1]))):       # (the items of a list are never centred)
             mode = "right" if whole == "right" else "left"

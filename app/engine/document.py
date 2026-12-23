@@ -8,6 +8,7 @@ import itertools
 import os
 import re
 import unicodedata
+from collections import Counter
 
 import pymupdf as fitz
 import numpy as np
@@ -1127,12 +1128,14 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         # by the top edge: what was written again is at the end of the page, not in its place
         tops = sorted(((_shown(page, b["bbox"]), b) for b in out if b.get("type") == 0), key=lambda t: t[0].y0)
         written = [_shown(page, l["bbox"]) for _, b in tops for l in b["lines"]]
+        from .looks import drawn_bullets
+        dots = [r for r, _ in drawn_bullets(page)] if len(tops) > 1 else []
         i = 0
         while i < len(tops):
             ra, a = tops[i]
             tight = max(2, _shown(page, a["lines"][-1]["bbox"]).height * 0.35)          # lines close to each other
             k = next((k for k in range(i + 1, len(tops)) if ra.y1 - tight < tops[k][0].y0 < ra.y1 + 30
-                      and tops[k][0].x0 < ra.x1 and tops[k][0].x1 > ra.x0 and self._continues(page, a, tops[k][1], written)), None)
+                      and tops[k][0].x0 < ra.x1 and tops[k][0].x1 > ra.x0 and self._continues(page, a, tops[k][1], written, dots)), None)
             if k is None:
                 i += 1
                 continue
@@ -1173,7 +1176,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         p, q, word = la[-1]["bbox"], lb[0]["bbox"], (lb[0]["text"].split() or [""])[0]
         return p.width > size * 8 and p.x1 + q.width * (len(word) + 1) / max(len(lb[0]["text"]), 1) > max(r.x1 for r in first + rest if r.x1 < p.x1 + size * 8) - size * 0.3
 
-    def _continues(self, page, a, b, written=()):
+    def _continues(self, page, a, b, written=(), dots=()):
         """Is block b the rest of the paragraph a? written: the boxes of the lines of the page."""
         from .looks import cut_word
         ra, rb = _shown(page, a["bbox"]), _shown(page, b["bbox"])
@@ -1184,7 +1187,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         sa, sb = last["spans"][-1], first["spans"][0]
         text, size = last["text"].rstrip(), sa["size"]
         hangs = self._hangs(la, lb, written)
-        if not text or text[-1] in ".:;!?" and not hangs or abs(size - sb["size"]) > 0.1:
+        goes = text[-1:] in (":", ";") and first["text"][:1].islower() and min(last["bbox"].width, rb.width) > size * 25 and abs(last["bbox"].x0 - first["bbox"].x0) < 1.5 \
+            and last["bbox"].x1 + size * 0.45 * len(first["text"].split()[0]) > max(ra.x1, rb.x1)
+        if not text or text[-1] in ".:;!?" and not hangs and not goes or abs(size - sb["size"]) > 0.1:
             return False
         # a line that Calamo wrote again can have a font that is only like the others
         if F.family_key(sa["font"]) != F.family_key(sb["font"]) and (len(la) + len(lb) < 3 or not first["text"][:1].islower()):
@@ -1196,9 +1201,13 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         gap = y(first) - y(last)
         step = (y(last) - y(la[0])) / (len(la) - 1) if len(la) > 1 else (y(lb[-1]) - y(first)) / (len(lb) - 1) if len(lb) > 1 else 0
         set_in = len(la) == 1 and 4 < last["bbox"].x0 - first["bbox"].x0 < size * 6 and first["text"][:1].islower()      # the first line of a paragraph
-        if abs(gap - step) > size * 0.08 if step > 0 else not size < gap < size * (
-                2.4 if last["bbox"].width > size * 30 and (set_in or abs(last["bbox"].x0 - first["bbox"].x0) < 1.5) and first["text"][:1].islower() else 1.7):
+        item = LIST_MARK.match(la[0]["text"]) and last["bbox"].width > size * 25 and size * 0.4 < first["bbox"].x0 - la[0]["bbox"].x0 < size * 4 and first["text"][:1].islower()
+        raised = any(s["size"] < size * 0.85 for s in first["spans"])                # (the number of a note makes room for itself)
+        if not -size * 0.08 < gap - step < size * (0.3 if raised else 0.08) if step > 0 else not size < gap < size * (
+                2.4 if item or last["bbox"].width > size * 30 and (set_in or abs(last["bbox"].x0 - first["bbox"].x0) < 1.5) and first["text"][:1].islower() else 1.7):
             return False
+        if any(0 < first["bbox"].x0 - r.x1 < size * 1.6 and first["bbox"].y0 + size * 0.2 < (r.y0 + r.y1) / 2 < first["bbox"].y1 - size * 0.1 for r in dots):
+            return False                            # (the next item of a list, with its dot drawn)
         if hangs:
             return True
         A, B, wide = last["bbox"], first["bbox"], max(ra.width, rb.width)
@@ -1585,6 +1594,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         ends = ends or [r for r in (_shown(page, d["rect"]) for d in PG.drawings(page)) if W * 0.5 < r.width < W * 0.95 and abs(r.x1 - q.x1) < 1.2]
         if q.x0 > W * 0.5 and ends and max(r.x1 for r in ends) < q.x1 + 1.2 and any(r.x1 < q.x0 - q.height * 3 and min(r.y1, q.y1) - max(r.y0, q.y0) > q.height * 0.6 for r in texts):
             return "right"
+        # who signs, against the margin the lines of the page reach (with the space at their end)
+        edge, many = Counter(round(r.x1) for r in texts).most_common(1)[0] if texts else (0, 0)
+        if many > 2 and q.x0 > W * 0.55 and edge - 4.6 < q.x1 < edge + 1.2:
+            return "right"
         return "center" if abs(q.x0 + q.x1 - W) < 2 and q.x0 > W * 0.12 and not any(by(r.x0, q.x0) and r != q for r in texts) else None
 
     def edit_block(self, index, block_ref, new_text, style=None, checkpoint=True, room=None, was=None):
@@ -1850,7 +1863,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if room:
                 ends = [(x, y, x + self._measure(page, runs, style)) for x, y, runs, _, _ in writers]
                 if any(e > room[0] or y + first["size"] * size_ratio * 0.2 > room[1] for _, y, e in ends) \
-                        or any(a[1] == b[1] and a[0] < b[0] < a[2] + 2 for a in ends for b in ends):
+                        or any(a[1] == b[1] and a[0] < b[0] < a[2] + max(2, first["size"] * size_ratio * 0.45) for a in ends for b in ends if cells) \
+                        or cells and any(l["bbox"] not in redact and abs(l["base"] - y) < 1 and x < l["ink"].x0 < e + max(2, first["size"] * size_ratio * 0.45) for x, y, e in ends for l in lines):
                     raise NoRoom("Il testo non entra nel suo spazio.")
             gone = [l for l in lines if l["bbox"] in redact]
             marks = MK.find(page, gone, self.TEXT_FLAGS)
