@@ -331,6 +331,22 @@ def _apart(b):
     return out
 
 
+def _other_side(page, b):
+    """The parts of a text block that are in different places of the page (the number of an invoice
+    and the address on the other side: MuPDF puts together what follows in the file)."""
+    from .looks import apart
+    if b.get("type") != 0 or len(b["lines"]) < 2 or any(l["dir"][0] < 0.99 for l in b["lines"]) or page.rotation:
+        return [b]
+    parts = apart(b["lines"])
+    out = []
+    for g in parts if len(parts) > 1 else []:
+        r = fitz.Rect(g[0]["bbox"])
+        for l in g:
+            r |= l["bbox"]
+        out.append(dict(b, lines=g, bbox=tuple(r)))
+    return out or [b]
+
+
 def _overlap(a, b):
     """Share of box a covered by box b."""
     ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
@@ -919,6 +935,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         in the middle of a sentence, and takes every line of a centred one for a paragraph:
         the parts are put together again. comments: also what fields and text boxes say."""
         out = [q for b in (PG.together(page.get_text("dict", flags=flags), page, flags) if comments else PG.text(page, "dict", self.TEXT_FLAGS if flags is None else flags))["blocks"] for q in _apart(b)]
+        out = [q for b in out for q in _other_side(page, b)]
         for k, b in enumerate(out):
             if b.get("type") == 0 and len(b["lines"]) > 1:
                 # the first line, written again, comes after the others

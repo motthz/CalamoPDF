@@ -2628,6 +2628,9 @@ def t_word_invoice():
     ok("Word: l'inizio di una fattura", got == want, got)
     last = [q for q in w.paragraphs if "www.rossi.it" in q.text][-1].paragraph_format.tab_stops
     ok("Word: fino al margine, allineato a destra", last[0].alignment == 2, last[0].alignment)
+    apart = [b["text"] for b in s.blocks(0)["blocks"]]
+    ok("fattura: ogni parte si prende da sola", "Spett.le\nCondominio Aurora\nVia Verdi 8\n20131 Milano" in apart
+       and "Via Roma 12\n20100 Milano\nP.IVA 01234567890" in apart, apart)
     told = [o["text"] for o in s.reading_order(0)]
     ok("voce: l'inizio di una fattura", told[0] == "Idraulica Rossi srl" and "Spett.le Condominio Aurora Via Verdi 8 20131 Milano" in told, told)
 
