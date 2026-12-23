@@ -1117,7 +1117,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if not first["text"][:1].islower():
             # a name, perhaps: when the paragraph is one already, and the word had no room above
             word = first["text"].split(" ")[0]
-            if len(la) < 2 or not word[:1].isalpha() or A.width + B.width * (len(word) + 1) / len(first["text"]) < wide:
+            # (a full line that stops half way, "oltre / IVA", "dell'ing. di / Rocco", says it alone)
+            half = A.width > size * 30 and abs(A.x0 - B.x0) < 1.5 and re.search(r"\s[^\W\d_A-Z]+$", text) and (
+                re.fullmatch(r"[A-Z]{2,6}\W*", word) or re.search(r"\s(d[aei]|del|dell[aeo]|dal|dalla|al|alla|nel|nella|il|lo|la|gli|le|un|una|e|con|per|tra|fra|su|sul|sulla)$", text))
+            if len(la) < 2 and not half or not word[:1].isalpha() or A.width + B.width * (len(word) + 1) / len(first["text"]) < wide:
                 return False
         if A.width < size * (8 if len(la) > 1 or cut_word(text, first["text"]) else 15) or A.width < wide * 0.75:
             return False
@@ -1635,7 +1638,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 if cells:
                     part = part_of(top)
                     # an amount keeps its end in place, words their beginning
-                    align = align if align == "right" and re.fullmatch(r"[\s\d.,%€$£+-]+", part[3]["text"]) else sets.get(part[0]) or "left"
+                    align = align if align == "right" and re.fullmatch(r"[\s\d.,%€$£+-]+([^\W\d_]{1,4}[²³]?)?\s*", part[3]["text"]) else sets.get(part[0]) or "left"
                     low = below[part[0]] = below.get(part[0], -1) + 1
                     y = first["origin"][1] + (part[3]["base"] - first["origin"][1]) * size_ratio + lh * low
                 align = style.get("align") or common or align

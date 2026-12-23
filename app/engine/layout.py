@@ -256,7 +256,7 @@ def page_items(session, index, with_background=False):
             if all(l["dir"][0] > 0.99 for l in lines):
                 lines = LK.stretched(lines, lambda l: l["bbox"], LK.one_line)
             lines = LK.with_bullets(lines, dots)
-            for part in LK.apart(lines) if all(l["dir"][0] > 0.99 for l in lines) else [lines]:
+            for part in LK.divided(LK.apart(lines), [it["bbox"] for it in items if it["kind"] == "rule"]) if all(l["dir"][0] > 0.99 for l in lines) else [lines]:
                 r = fitz.Rect(part[0]["bbox"])
                 for l in part:
                     r |= l["bbox"]
@@ -313,9 +313,8 @@ def page_items(session, index, with_background=False):
             pictures += [(r, _shot(page, r)) for r in LK.gauges(page, [b for b, _ in blocks] + trects)]
         said = [_shown(page, sp["bbox"]) for _, b in blocks for l in b["lines"] for sp in l["spans"] if sp["text"].strip()]
         if not scan:
-            for g in s.graphics(index):
-                r = fitz.Rect(g["bbox"]) & R
-                if (g["kind"] == "vector" and r.width >= 12 and r.height >= 12 and abs(r) < area * 0.5
+            for r in [r for g in s.graphics(index) if g["kind"] == "vector" for r in [fitz.Rect(g["bbox"]) & R, *_held(page, fitz.Rect(g["bbox"]) & R, said)]]:
+                if (r.width >= 12 and r.height >= 12 and abs(r) < area * 0.5
                         and not any((r & tr).is_valid and not (r & tr).is_empty for tr in trects)
                         and not any((r & b).is_valid and abs(r & b) > abs(b) * 0.4 for b in said)):      # (a caption may touch it)
                     drawings.append(r)
@@ -400,6 +399,25 @@ def page_items(session, index, with_background=False):
     items = [p for it in items for p in ([it] if it["kind"] != "read" else
              [{"kind": "ink", "bbox": list(l["bbox"]), "line": l, "row": (id(it), n)} for n, row in enumerate(LK.whole_rows(it["lines"])) for l in row])]
     return items, {"scan": scan, "background": background, "size": (R.width, R.height), "panels": boxes}
+
+
+def _held(page, box, said):
+    """The drawings in a frame that holds words too (the square code of a ticket, a little logo): their
+    boxes, without the frame itself, the lines and the plain coloured parts. said: the boxes of the words."""
+    from .document import _shown
+    if not any(abs(b & box) > abs(b) * 0.4 for b in said):
+        return []
+    out = []
+    for d in PG.drawings(page):
+        r = _shown(page, d["rect"])
+        if not box.contains(r) or r.width < 3 or r.height < 3 or abs(r) > abs(box) * 0.4 or any(abs(b & r) > abs(b) * 0.4 for b in said):
+            continue
+        near, own = r + (-4, -4, 4, 4), [r, len(d["items"]), d.get("fill")]
+        for q in [q for q in out if q[0].intersects(near)]:
+            out.remove(q)
+            own = [own[0] | q[0], own[1] + q[1], own[2]]
+        out.append(own)
+    return [r for r, n, _ in out if n > 4 and min(r.width, r.height) >= 12 and not any(r.intersects(b) for b in said)]
 
 
 def _schemes(s, page, index, lines, tables):

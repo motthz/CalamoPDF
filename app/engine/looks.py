@@ -95,7 +95,8 @@ def rules_apart(page, lines, taken):
             last[0].x1 = max(last[0].x1, r.x1)
         else:
             joined.append([fitz.Rect(r), t, color])
-    for r, t, color in joined:
+    thick = [[r, r.height, c] for r, c in _drawn(page)[1] if 3 <= r.height < 9 and r.width > max(60, r.height * 14) and not any(r.intersects(g) for g in gauges(page, []))]
+    for r, t, color in joined + thick:
         if r.width < 60 or any(meet(r, q, 3) for q in taken):
             continue
         if any(l["bbox"].y0 < r.y0 < l["bbox"].y1 + 3 and l["bbox"].x0 - 8 < r.x0 and r.x1 < l["bbox"].x1 + 8 for l in lines):
@@ -356,7 +357,8 @@ def odd(a, b):
         return False
     big, other = max(sp["size"] for sp in p), max(sp["size"] for sp in q)
     italic = [{bool(sp["flags"] & 2) for sp in x} for x in (p, q)]
-    apart = {sp["color"] for sp in p}.isdisjoint(sp["color"] for sp in q)
+    heavy = lambda x: {bool(sp["flags"] & 16 or "bold" in sp["font"].lower()) for sp in x}         # noqa: E731
+    apart = {sp["color"] for sp in p}.isdisjoint(sp["color"] for sp in q) or heavy(p).isdisjoint(heavy(q))
     return max(big, other) > min(big, other) * (1.08 if italic in ([{True}, {False}], [{False}, {True}]) else 1.12 if apart else 1.25)
 
 
@@ -495,6 +497,21 @@ def apart(lines, box=lambda l: l["bbox"], text=lambda l: "".join(s["text"] for s
     # (from the left, also where a price on the right is the first in the file)
     return [sorted(part, key=lambda l: box(l)[0]) if all(_same_row(box(a), box(b)) and (box(a)[2] <= box(b)[0] + 1 or box(b)[2] <= box(a)[0] + 1)
                                                          for a, b in zip(part, part[1:])) else part for part in rows]
+
+
+def divided(parts, rules):
+    """The parts of a block (apart) cut also where a line is drawn between two of their rows. rules: its boxes."""
+    out = []
+    for part in parts:
+        out.append(part[:1])
+        for a, b in zip(part, part[1:]):
+            p, q = a["bbox"], b["bbox"]
+            mid = [(r[1] + r[3]) / 2 for r in rules if r[0] < min(p[0], q[0]) + 3 and r[2] > max(p[2], q[2]) - 3]
+            if any((p[1] + p[3]) / 2 < y < (q[1] + q[3]) / 2 and p[3] - (p[3] - p[1]) * 0.25 < y < q[1] + (q[3] - q[1]) * 0.25 for y in mid):
+                out.append([b])
+            else:
+                out[-1].append(b)
+    return out
 
 
 def stretched(lines, box, one):

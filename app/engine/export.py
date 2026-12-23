@@ -239,6 +239,8 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
                 pf.left_indent = Pt(off * 2)
             else:
                 pf.right_indent = Pt(-off * 2)
+        elif mode == "right" and 3 < left + usable - x1 < usable - (x1 - x0) * 1.4:
+            pf.right_indent = Pt(left + usable - x1)
         if hang:                                    # the item of a list: its sign, then the text set in
             text_x = lines[1][1]["bbox"][0]
             pf.left_indent = Pt(max(text_x - left, 6))
@@ -252,7 +254,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         elif upright and mode in ("left", "justify") and len(boxes) > 1 and _mark.match(_line_text(lines[0][1])) and boxes[1][0] - x0 > 4:
             pf.left_indent = Pt(boxes[1][0] - left)          # the lines of an item under its text
             pf.first_line_indent = Pt(x0 - boxes[1][0])
-        elif mode in ("left", "justify") and indent > 6 and (len(lines) == 1 or len(parts) > 1 or x1 - x0 > usable * 0.6 or lines[1][0] == "\t"):
+        elif mode in ("left", "justify") and indent > 6 and (len(lines) == 1 or len(parts) > 1 or x1 - x0 > usable * 0.6 or indent < usable * 0.15 or lines[1][0] == "\t"):
             pf.left_indent = Pt(min(indent, max(usable * 0.6, usable - (x1 - x0) * 1.08)))        # (not a column: its text takes the whole line)
         elif mode == "left" and len(lines) < 4 and indent > usable * 0.4 and x1 - x0 < usable * 0.4:      # a few words on the right
             pf.left_indent = Pt(min(indent, usable - (x1 - x0) * 1.08))
@@ -549,7 +551,9 @@ def _write_zone(word, zone, W, left, usable):
         if c["fill"]:
             _shade(part, c["fill"])
         after = max(min(box.x1 - x1, inner) - 2, 0) if c["fill"] or c["line"] else 0
-        if inner > 0.5:
+        if not after and x1 - x0 > 100 and any(it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"])) for it in c["items"]):
+            after = max(box.x0 + wide - x1 - max((x1 - x0) * 0.04, 6), 0)               # its lines end where they do on the page
+        if inner > 0.5 or after > 0.5:
             mar = OxmlElement("w:tcMar")
             for side, v in (("left", inner), ("right", after)):
                 e = OxmlElement("w:" + side)
@@ -970,7 +974,7 @@ def _write_items(word, items, W, left, usable, top, inside=False):
             row_para, row_bottom = para, list(bb)
             last_bottom = max(last_bottom or 0, bb[3])
         elif kind == "rule":
-            if text_below is not None and bb[1] - text_below < 14 and word.paragraphs and not (
+            if text_below is not None and bb[1] - text_below < 14 and it["width"] < 3 and word.paragraphs and not (
                     word.paragraphs[-1].paragraph_format.left_indent and word.paragraphs[-1].paragraph_format.left_indent.pt > bb[0] - left + 25):
                 para = word.paragraphs[-1]
                 if bb[2] > left + usable + 1 and not para.alignment:
@@ -1035,11 +1039,14 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                     beside = [beside[0], beside[1], bb[2], beside[3]]
                     last_bottom = max(last_bottom, bb[3])
                     continue
-                _picture(word.add_paragraph().add_run(), it["png"], w)
+                out = not inside and bb[2] - bb[0] > usable + 6             # (wider than the text, up to the sides of the sheet)
+                _picture(word.add_paragraph().add_run(), it["png"], bb[2] - bb[0] if out else w)
                 beside = bb
                 word.paragraphs[-1].paragraph_format.space_before = gap
                 pf, room = word.paragraphs[-1].paragraph_format, left + usable - bb[2]       # where it was across the page
-                if bb[0] - left < 6:
+                if out:
+                    pf.left_indent, pf.right_indent = Pt(bb[0] - left), Pt(min(room, 0))
+                elif bb[0] - left < 6:
                     pf.alignment = WD_ALIGN_PARAGRAPH.LEFT
                 elif abs(bb[0] - left - room) < 12:
                     pf.alignment = WD_ALIGN_PARAGRAPH.CENTER

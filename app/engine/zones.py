@@ -242,7 +242,11 @@ def arrange(items, boxes):
             continue
         part, n = list(bands[k]), k + 1
         edge = min(it["bbox"][0] for c in cols[1:] for it in c)
-        while n < len(bands) and min(it["bbox"][0] for it in bands[n]) >= edge - 2 and bands[n][0]["bbox"][1] - max(it["bbox"][3] for it in part) < 60 \
+        side = max(it["bbox"][2] for it in cols[0])
+        # (on the left: only a text as wide as its column)
+        beside = lambda band: min(it["bbox"][0] for it in band) >= edge - 2 or all(             # noqa: E731
+            it["kind"] == "text" and len(it["block"]["lines"]) > 1 and side - 30 < it["bbox"][2] < edge - 4 for it in band)
+        while n < len(bands) and beside(bands[n]) and bands[n][0]["bbox"][1] - max(it["bbox"][3] for it in part) < 60 \
                 and len(_columns(part + bands[n])) == len(cols):           # the longer column goes on below the other
             part += bands[n]
             n += 1
