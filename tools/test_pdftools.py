@@ -1737,6 +1737,18 @@ def t_read_in_columns():
     ok("solo testo: colonne una dopo l'altra", signs(open(P("colonne.txt"), encoding="utf-8").read()) == want + want[:6])
 
 
+def t_form_read_aloud():
+    d = fitz.open()
+    p = d.new_page()
+    p.insert_text((60, 100), "Nome e cognome")
+    w = fitz.Widget()
+    w.field_name, w.field_type, w.field_value, w.rect = "nome", fitz.PDF_WIDGET_TYPE_TEXT, "Mario Rossi", fitz.Rect(200, 85, 400, 105)
+    p.add_widget(w)
+    s = Session()
+    s.open_bytes(d.tobytes(), "modulo")
+    ok("lettura ad alta voce: anche le risposte di un modulo", "Mario Rossi" in " ".join(o["text"] for o in s.reading_order(0)))
+
+
 def t_paper_form():
     """The names of the blanks, and the little boxes that take a letter each."""
     d = fitz.open()

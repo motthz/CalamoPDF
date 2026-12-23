@@ -128,7 +128,7 @@ class ExtrasMixin:
             ink = [l for l in self.ink.get(index, []) if l.get("source") != "unread" and (l.get("text") or "").strip()]
             if not ink:
                 rows = []
-                for b in self._text_blocks(page, LK.FLAGS):
+                for b in self._text_blocks(page, LK.FLAGS, comments=True):     # (the answers of a form too)
                     lines = [t for t in (LK.plain("".join(z["text"] for z in l["spans"])).strip() for l in b.get("lines", [])) if t]
                     if lines:
                         rows.append((_shown(page, b["bbox"]), lines))

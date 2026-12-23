@@ -281,11 +281,14 @@ function fillVoices() {
   else if (S.settings && S.settings.voice && v.some(x => x.name === S.settings.voice)) sel.value = S.settings.voice;
 }
 if (synth) { synth.onvoiceschanged = fillVoices; setTimeout(fillVoices, 300); }
-$("#speakVoice").onchange = e => saveSetting("voice", e.target.value);
+$("#speakVoice").onchange = e => { saveSetting("voice", e.target.value); sayAgain(); };
+const SPEAK = { turn: null };
 async function startSpeak(page) {
   if (!synth) return toast("La lettura ad alta voce non è disponibile su questo computer.", "warn");
   stopSpeak(true);
+  const turn = SPEAK.turn = {};
   const items = await call("reading_order", page).catch(() => []);
+  if (SPEAK.turn !== turn) return;                 // stopped, or started elsewhere, meanwhile
   S.speak = { page, items, k: 0, paused: false };
   $("#speakBar").hidden = false;
   $("#speakPlay").textContent = "❚❚";
@@ -303,10 +306,11 @@ function speakNext() {
   try { if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "it-IT"; } catch (e) { u.lang = (v && v.lang) || "it-IT"; }
   u.rate = +$("#speakRate").value || 1;
   const gen = sp;
-  u.onend = () => { if (S.speak === gen && !gen.paused) { gen.k++; speakNext(); } };
+  // (an utterance cut off to be said again also "ends")
+  u.onend = () => { if (S.speak === gen && gen.utter === u && !gen.paused) { gen.k++; speakNext(); } };
   u.onerror = e => {
     // the voice cannot speak at all (no sound output, a broken voice): say so instead of going silent
-    if (["synthesis-failed", "audio-hardware", "synthesis-unavailable", "voice-unavailable"].includes(e.error) && S.speak === gen) {
+    if (["synthesis-failed", "audio-hardware", "synthesis-unavailable", "voice-unavailable"].includes(e.error) && S.speak === gen && gen.utter === u) {
       stopSpeak();
       return toast("La voce scelta non riesce a parlare: controlla l'uscita audio o scegli un'altra voce.", "warn");
     }
@@ -336,20 +340,29 @@ function highlightSpeak(page, bbox) {
   if (top < wrap.scrollTop + 60 || top > wrap.scrollTop + wrap.clientHeight - 120) wrap.scrollTo({ top: top - wrap.clientHeight / 3, behavior: "smooth" });
 }
 function stopSpeak(keepBar) {
+  SPEAK.turn = null;
   if (!S.speak && keepBar) return;
   if (S.speak) S.speak = null;
-  try { synth && synth.cancel(); } catch (e) { /* nothing to stop */ }
+  try { if (synth) { synth.cancel(); synth.resume(); } } catch (e) { /* nothing to stop */ }
   $$(".speak-hl").forEach(n => n.remove());
   if (!keepBar) { $("#speakBar").hidden = true; $("#btnSpeak").classList.remove("on"); }
 }
 $("#speakPlay").onclick = () => {
   const sp = S.speak;
   if (!sp) return;
-  if (sp.paused) { sp.paused = false; synth.resume(); $("#speakPlay").textContent = "❚❚"; if (!synth.speaking) speakNext(); }
+  if (sp.paused) { sp.paused = false; synth.resume(); $("#speakPlay").textContent = "❚❚"; if (!synth.speaking || !sp.utter) speakNext(); }
   else { sp.paused = true; synth.pause(); $("#speakPlay").textContent = "▶"; }
 };
 $("#speakStop").onclick = () => stopSpeak();
-$("#speakRate").onchange = () => { const sp = S.speak; if (sp && !sp.paused) { const k = sp.k; synth.cancel(); sp.k = k; setTimeout(speakNext, 50); } };
+// another speed or voice: the paragraph is said again with it
+function sayAgain() {
+  const sp = S.speak;
+  if (!sp) return;
+  sp.utter = null;
+  synth.cancel();
+  setTimeout(() => { if (S.speak === sp && !sp.paused && !sp.utter) speakNext(); }, 50);
+}
+$("#speakRate").onchange = sayAgain;
 
 // ---------------------------------------------------------------- tables
 const TB = { page: 0, id: null, cells: [] };
