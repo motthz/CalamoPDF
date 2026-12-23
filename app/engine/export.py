@@ -1244,7 +1244,7 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
             late = max(late, real - last_bottom)
         wrapped = wrapped or bb[1] < last_bottom - 30
         late, space = max(late - space, 0), max(space - late, 0)            # (a little less where it is wide: the page must not spill over)
-        gap = Pt(space if roomy else max(0, min(space, 40), space - 12 - bb[1] * 0.06))
+        gap = Pt(space if roomy else max(0, min(space, 200 if inside else 40), space - 12 - bb[1] * 0.06))
         done = gap.pt + bb[3] - bb[1]
         ruled = ruled if kind == "rule" else 0
         if kind == "text":

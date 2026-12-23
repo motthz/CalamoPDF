@@ -417,6 +417,23 @@ def _other_side(page, b):
     return out or [b]
 
 
+def _own_sentences(blocks):
+    """Two or three sentences, a line each, far from where the lines of the page end (the notes under a table): they do not go on."""
+    rows = [fitz.Rect(l["bbox"]) for b in blocks if b.get("type") == 0 for l in b["lines"]]
+    for b in blocks:
+        if b.get("type") != 0 or not 1 < len(b["lines"]) < 5 or any(l["dir"][0] < 0.99 or l.get("flows") for l in b["lines"]):
+            continue
+        said = ["".join(s["text"] for s in l["spans"]).strip() for l in b["lines"]]
+        q = fitz.Rect(b["bbox"])
+        if max(abs(l["bbox"][0] - q.x0) for l in b["lines"]) > 1 or not all(re.search(r"[.!?][)\u00bb]?$", a) and c[:1].isupper() for a, c in zip(said, said[1:])):
+            continue
+        beside = [r.x0 for r in rows if r.y0 < q.y1 and r.y1 > q.y0 and r.x0 > q.x1]
+        end = min(beside, default=max(r.x1 for r in rows if r.x0 < q.x0 + 60 or r.y1 < q.y0 or r.y0 > q.y1))
+        if end - q.x1 > max(80, q.width * 0.25):
+            for l in b["lines"][1:]:
+                l["item"] = True
+
+
 def _other_cell(page, b):
     """The parts of a text block that are two cells of a row, one of them with some lines ("2 | In case of fog... and
     disturb the others"): a line of the table is drawn between them. (A row of one line each stays together.)"""
@@ -1111,6 +1128,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if b.get("type") == 0 and 2 < len(b["lines"]) < 9 and not page.rotation and b["bbox"][0] > page.rect.width * 0.4 and against_right([l["bbox"] for l in b["lines"]]):
                 for l in b["lines"][1:]:
                     l["item"] = True
+        if not page.rotation:
+            _own_sentences(out)
         if state:
             while len(known) > 2:
                 known.pop(next(iter(known)))

@@ -163,7 +163,12 @@ def _bands(items):
 
 def _with_names(bands):
     """The lines drawn side by side to sign on, together with who signs there, written above or below."""
-    out = list(bands)
+    out = []
+    for band in bands:                              # (words so near the lines that they touch them)
+        lines, words = [it for it in band if it["kind"] == "rule"], [it for it in band if it["kind"] == "text"]
+        near = len(lines) > 1 and words and len(lines) + len(words) == len(band) and min(it["bbox"][1] for it in words) > min(it["bbox"][1] for it in lines) \
+            and max(it["bbox"][3] for it in lines) - min(it["bbox"][1] for it in words) < 1.5
+        out += [lines, words] if near else [band]
     k = 0
     while k < len(out):
         if len(out[k]) > 1 and all(it["kind"] == "rule" for it in out[k]):

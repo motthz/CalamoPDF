@@ -960,10 +960,20 @@ def against_right(boxes):
 PHONE = re.compile(r"\s*\+\d{1,3}[ \d./-]{6,}")         # (never the rest of a sentence, where the line before ends)
 
 
+def verse(rows):
+    """Are these lines, [(box, text)], a stanza? Short ones, most of which end with a comma or a stop."""
+    if not 2 < len(rows) < 15 or max(len(t) for _, t in rows) > 60 or any(re.search(r"[-\u00ad\u2010]$", t.strip()) for _, t in rows):
+        return False
+    stops = sum(bool(re.search(r"[.,;:!?\u2026\u00bb\u201d]$", t.strip())) for _, t in rows[:-1])
+    return stops > 1 and stops >= (len(rows) - 1) * 0.6 and max(b[2] - b[0] for b, _ in rows) > 9 * (rows[0][0][3] - rows[0][0][1])
+
+
 def by_hand(rows):
     """Is every one of these few lines, [(box, text)], a line of its own (an address, a number and
     its date), not a sentence that goes on? The next word would have fit, or they all begin as names
     and numbers do."""
+    if verse(rows):
+        return True
     if not 0 < len(rows) < 7:
         return False
     right, wide = max(r[2] for r, _ in rows), max(r[2] for r, _ in rows) - min(r[0] for r, _ in rows)

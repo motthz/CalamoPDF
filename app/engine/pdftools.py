@@ -728,7 +728,12 @@ class PdfToolsMixin:
                         and not any(abs(v[3] - w[3]) < 3 and -1 < w[0] - v[2] < 12 for v in words)
                         # (nor the name of a blank on its own row)
                         and not any(c.y0 < w[3] - 2 < c.y1 and -2 < c.x0 - w[2] < 45 for _, c, _ in cands) for w in words)
-            return label_left(r) or (label_above(r) if close else "") or label_below(r) or label_left(r, 160) or label_above(r)
+            under = label_below(r)
+            if close and under and any(abs(c.y0 - r.y0) < 2 and abs(c.width - r.width) < 2 and c.x0 > r.x1 for c in abreast):
+                close = False                       # two who sign side by side, each under a line
+            return label_left(r) or (label_above(r) if close else "") or under or label_left(r, 160) or label_above(r)
+
+        abreast = []                                    # the lines to write on, each with the room over it
 
         for b in raw.get("blocks", []):
             if b.get("type") != 0:
@@ -894,6 +899,7 @@ class PdfToolsMixin:
             re.fullmatch(r"€|EUR|€?\d[\d.]*(,\d+)?€?", t) for t in near(lambda w: -2 < w[0] - h[1] < 12, h[2]))]      # noqa: B023
         whole = [h for h in whole if len(led) < 2 or h not in led]
         ends = [(h[0], heads(*h)) for h in whole]
+        abreast += [fitz.Rect(h[0], h[2] - 15, h[1], h[2] - 0.6) for h in whole]
         for k, (x0, x1, y) in enumerate(whole):
             if ends[k][1] or any(low == y and abs(x - x0) < 3 for x, low in ends):
                 continue
@@ -917,6 +923,12 @@ class PdfToolsMixin:
                     and not any(abs(h[0] - x0) < 3 and abs(h[1] - x1) < 3 and 8 < abs(h[2] - y) < 45 for h in whole) \
                     and not any(w[4].endswith(":") and 0 <= y - w[3] < 30 for w in words):
                 continue                                # from side to side, alone: it divides the page
+            # a short line in the middle, between two verses or two parts of the text
+            over = max((w for w in words if w[3] < y and w[0] < x1 and w[2] > x0), key=lambda w: w[3], default=None)
+            for w in sorted((w for w in words if over and abs(w[3] - over[3]) < 2), key=lambda w: w[0]):
+                over = w if 0 <= w[0] - over[2] < 10 else over
+            if abs(x0 + x1 - page.rect.width) < 6 and x1 - x0 < 130 and over and over[4][-1] in ".,;!?\u2026\u00bb\u201d" and not label_left(box) and not label_below(box):
+                continue
             cands.append(("text", box, label(box)))
 
         for k, (kind, c, name) in enumerate(cands):
