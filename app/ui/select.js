@@ -90,7 +90,7 @@ function startText(P, e) {
     const a = wordAt(P, at, true), b = wordAt(Q, pt, true);
     if (a < 0 || b < 0) return;
     TX.a = { i: P.i, k: a }; TX.b = { i: Q.i, k: b }; TX.doc = doc;
-    S.pages.forEach(drawText);
+    S.pages.forEach(Q => { if (Q.words) drawText(Q); });
   };
   // past the edge of the window the pages scroll by themselves
   const roll = () => {
