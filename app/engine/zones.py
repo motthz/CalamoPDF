@@ -186,6 +186,17 @@ def _lines(items):
     return [l for it in items for l in it["block"]["lines"]] if all(it["kind"] == "text" for it in items) else None
 
 
+def _facing(cols):
+    """A text and its translation beside it (a contract in two languages): each paragraph begins on the row of
+    its own, on the other side."""
+    if len(cols) != 2:
+        return False
+    tops = [[it["block"]["lines"][0]["bbox"][3] for it in c if it["kind"] == "text" and len(it["block"]["lines"]) > 1] for c in cols]
+    few, many = sorted(tops, key=len)
+    return len(few) > 2 and len(many) - len(few) < 2 and sum(any(abs(a - b) < 1.2 for b in many) for a in few) > 0.8 * len(few) \
+        and len({round(b - a) for a, b in zip(few, few[1:])}) > 1
+
+
 def _goes_on(cols):
     """Are these the columns of an article, a text that goes on from the foot of one to the top of the
     next? In Word it is one text, easier to change than one cut in cells."""
@@ -305,8 +316,10 @@ def arrange(items, boxes):
     bands, k = _with_names(_bands(items)), 0
     now = [it for band in bands for it in band]
     items = [p for it in items for p in ([it] if any(it is o for o in now) else [o for o in now if o.get("of") is it])]
+    faced = next((range(i, n) for i in range(len(bands)) for n in range(len(bands), i + 2, -1)
+                  if len(_columns(bands[i])) == 2 and _facing(_columns([it for b in bands[i:n] for it in b]))), ())
     while k < len(bands):
-        go = next((n for n in range(len(bands), k, -1) if _goes_on(_columns([it for b in bands[k:n] for it in b]))), None)
+        go = None if k in faced else next((n for n in range(len(bands), k, -1) if _goes_on(_columns([it for b in bands[k:n] for it in b]))), None)
         if go:
             k = go
             continue

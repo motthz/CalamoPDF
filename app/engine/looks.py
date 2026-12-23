@@ -112,6 +112,30 @@ def rules_apart(page, lines, taken):
     return out
 
 
+def dotted(page, lines, taken):
+    """The lines across the page made of dots, each a little square of its own (as the browsers draw them), to write
+    on or between two parts: [(box, thickness, colour)]. Not those between a dish and its price."""
+    rows, out = {}, []
+    for d in page.get_drawings():
+        r = _shown(page, d["rect"])
+        if d.get("fill") and 0.3 < r.height < 2.4 and r.width < 2.4 and abs(r.width - r.height) < 0.4:
+            rows.setdefault((round(r.y0, 1), d["fill"]), []).append(r)
+    for (_, color), dots in rows.items():
+        dots.sort(key=lambda r: r.x0)
+        run = []
+        for r in dots + [None]:
+            if r and (not run or r.x0 - run[-1].x1 < max(r.width * 3, 3)):
+                run.append(r)
+                continue
+            box = fitz.Rect(run[0].x0, run[0].y0, run[-1].x1, run[0].y1)
+            if len(run) > 15 and box.width > 60 and not any(box.x0 < q[2] + 3 and box.x1 > q[0] - 3 and box.y0 < q[3] + 3 and box.y1 > q[1] - 3 for q in taken) \
+                    and (any(box.x0 - 3 < l["bbox"].x0 and l["bbox"].x1 < box.x1 + 3 and l["bbox"].y1 - l["bbox"].height * 0.3 < box.y0 < l["bbox"].y1 + 3 for l in lines)    # (under what is written on it)
+                         or not any(l["bbox"].y0 < box.y0 < l["bbox"].y1 and l["bbox"].x0 < box.x1 + 20 and l["bbox"].x1 > box.x0 - 20 for l in lines)):
+                out.append((box, run[0].height, color))
+            run = [r] if r else []
+    return out
+
+
 def page_lines(page):
     """The lines of the page: {"bbox", "chars": [(character, box, span, look)]}, displayed
     coordinates; look = (underlined, struck, colour behind or None)."""

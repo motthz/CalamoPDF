@@ -339,10 +339,10 @@ def _space(word, gap):
     pf.line_spacing = Pt(max(gap.pt, 1))
 
 
-def _rule(para, width, color, side="bottom", alone=False):
+def _rule(para, width, color, side="bottom", alone=False, dots=False):
     """A line under a paragraph (or over it). alone: not one with those of the paragraphs beside it."""
     bdr, low = OxmlElement("w:pBdr"), OxmlElement("w:" + side)
-    for k, v in (("val", "single"), ("sz", str(min(max(round(width * 8), 2), 48))), ("space", "2"), ("color", _hex(color))):
+    for k, v in (("val", "dotted" if dots else "single"), ("sz", str(min(max(round(width * 8), 2), 48))), ("space", "2"), ("color", _hex(color))):
         low.set(qn("w:" + k), v)
     bdr.append(low)
     if not alone:
@@ -480,6 +480,8 @@ def _write_table(word, cells, box, left, line=None):
             if not c["lines"]:
                 if c["text"]:
                     para.add_run(c["text"])
+                    if c.get("middle"):
+                        para.alignment = WD_ALIGN_PARAGRAPH.CENTER
                     cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
                 continue
 
@@ -611,7 +613,8 @@ def _write_zone(word, zone, W, left, usable):
             _shade(part, c["fill"])
         after = max(min(box.x1 - x1, inner) - 2, 0) if c["fill"] or c["line"] else 0
         if not after and x1 - x0 > 100 and any(it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"])) for it in c["items"]):
-            after = max(box.x0 + wide - x1 - max((x1 - x0) * 0.04, 6), 0)               # its lines end where they do on the page
+            full = any(it["kind"] == "text" and _set(_ends(it["block"]["lines"])) == "justify" for it in c["items"])
+            after = max(box.x0 + wide - x1 - (1 if full else max((x1 - x0) * 0.04, 6)), 0)               # its lines end where they do on the page
         if inner > 0.5 or after > 0.5:
             mar = OxmlElement("w:tcMar")
             for side, v in (("left", inner), ("right", after)):
@@ -1072,7 +1075,7 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                 if before is not None and len(_rows(before["block"]["lines"])) == 1 and not para.alignment and pf.left_indent and not pf.first_line_indent and pf.left_indent.pt > bb[0] - left + 3:
                     pf.first_line_indent = Pt(pf.left_indent.pt - max(bb[0] - left, 0))        # it begins before the words over it
                     pf.left_indent = Pt(max(bb[0] - left, 0))
-                _rule(para, it["width"], it["color"])
+                _rule(para, it["width"], it["color"], dots=it.get("dots", False))
             else:
                 para = word.add_paragraph()
                 para.add_run(" ").font.size = Pt(1)
@@ -1083,7 +1086,7 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                     para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0))
                 pf = para.paragraph_format          # (alike lines one after the other would be drawn together, as a frame)
                 pf.right_indent = Pt((pf.right_indent.pt if pf.right_indent else 0) + 0.5 * (ruled % 2))
-                _rule(para, it["width"], it["color"], alone=True)
+                _rule(para, it["width"], it["color"], alone=True, dots=it.get("dots", False))
             last_bottom, row_para = max(last_bottom or 0, bb[3]), None
             ruled += 1
             text_below = before = beside = None

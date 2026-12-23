@@ -225,7 +225,8 @@ def page_items(session, index, with_background=False):
         for t, tr in zip(dtables, trects):
             cells = LK.cells_of(LK.with_signs(written, dots) + spaces, [row.cells for row in t.rows])
             for c in (c for r in cells for c in r if c and not c["text"]):
-                c["text"] = next((sign for r, sign in dots if sign in "☐○" and fitz.Rect(c["bbox"]).contains(r)), "")     # a box to tick
+                r, c["text"] = next(((r, sign) for r, sign in dots if sign in "☐○" and fitz.Rect(c["bbox"]).contains(r)), (None, ""))     # a box to tick
+                c["middle"] = bool(r) and abs(r.x0 + r.x1 - c["bbox"][0] - c["bbox"][2]) < 6
             LK.cell_lines(page, cells)
             items.append({"kind": "table", "bbox": list(tr), "cells": cells, "line": LK.table_line(page, tr), "rows": [[c["text"] if c else "" for c in r] for r in cells]})
         gaps = [] if scan else LK.blanks(page, written, trects)
@@ -234,6 +235,7 @@ def page_items(session, index, with_background=False):
                 if any(r.x0 < g[0].x1 and g[0].x0 < r.x1 and g[0].y0 < r.y0 <= g[0].y1 + 1 or r == g[1]["rule"] for g in gaps):
                     continue
                 items.append({"kind": "rule", "bbox": list(r), "width": t, "color": color})
+            items += [{"kind": "rule", "bbox": list(r), "width": t, "color": color, "dots": True} for r, t, color in LK.dotted(page, written, trects)]
         boxes = [] if scan else ZN.panels(page, trects)
         looks = {tuple(round(v, 1) for v in l["bbox"]): l["chars"] for l in written}
         blocks, turn = [], fitz.Matrix(page.rotation)            # (which way a line goes on the page as it is seen)
