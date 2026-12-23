@@ -1260,8 +1260,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _paragraph(lines, block_rect):
         """Join visual lines into paragraph text. Returns (text, styles, starts)
         where styles[i] is the span of char i and starts[j] the char offset of line j."""
-        from .looks import BLANK, LED, by_hand, ended_by_hand, raised_number, set_right
-        chars, styles, starts = [], [], []
+        from .looks import BLANK, LED, by_hand, ended_by_hand, raised_number, set_right, voices
+        chars, styles, starts, named = [], [], [], voices(lines)
         # an address: its lines are near to the same length, but they do not go on
         own = len(lines) > 2 and not any(l["flows"] for l in lines) and by_hand([(l["bbox"], l["text"]) for l in lines])
         if len(lines) == 2 and not lines[0]["flows"] and max(len(l["text"].strip()) for l in lines) < 31:       # two short things, not a title that goes on
@@ -1282,7 +1282,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             txt = l["text"].rstrip()
             full = not own and (l["bbox"].width >= block_rect.width * 0.82 or l["flows"])
             high, low = (max((s["size"] for s in q["spans"] if s["text"].strip()), default=1) for q in (l, lines[j + 1]))
-            if LED.search(txt) or BLANK.search(txt):
+            if LED.search(txt) or BLANK.search(txt) or id(lines[j + 1]) in named:
                 full = False                        # an entry of an index, a thing and its price
             if not l["flows"] and max(high, low) > min(high, low) * 1.25:
                 full = False                        # a title and what is under it
@@ -1621,15 +1621,18 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         ends = ends or [r for r in (_shown(page, d["rect"]) for d in PG.seen(page)) if W * 0.5 < r.width < W * 0.95 and abs(r.x1 - q.x1) < 1.2]
         if q.x0 > W * 0.5 and ends and max(r.x1 for r in ends) < q.x1 + 1.2 and any(r.x1 < q.x0 - q.height * 3 and min(r.y1, q.y1) - max(r.y0, q.y0) > q.height * 0.6 for r in texts):
             return "right"
+        # as far from the edge of the page as the text on the other side of the row is from its own
+        if q.x0 > W * 0.5 and any(abs(r.x0 + q.x1 - W) < 2 and r.x1 < q.x0 - q.height * 3 and min(r.y1, q.y1) - max(r.y0, q.y0) > q.height * 0.4 for r in texts):
+            return "right"
         # who signs, against the margin the lines of the page reach (with the space at their end)
         edge, many = Counter(round(r.x1) for r in texts).most_common(1)[0] if texts else (0, 0)
         if many > 2 and q.x0 > W * 0.55 and edge - 4.6 < q.x1 < edge + 1.2:
             return "right"
         return "center" if abs(q.x0 + q.x1 - W) < 2 and q.x0 > W * 0.12 and not any(by(r.x0, q.x0) and r != q for r in texts) else None
 
-    def _dots_again(self, page, span, old, new):
+    def _dots_again(self, page, span, old, new, wide=()):
         """The lines of an index or of a price list (new, old before) with fewer dots, or more, when what is
-        before them changes: the number at their end stays under the others."""
+        before them changes: the number at their end stays under the others. wide: how wide each line is."""
         from .looks import BLANK, LED
         rows, was = new.split("\n"), old.split("\n")
         if len(rows) != len(was):
@@ -1642,12 +1645,21 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 rows[k] = b[:at.start()] + "_" * max(at.end() - at.start() - less, 4) + b[at.end():]
                 continue
             p, q = LED.search(a), LED.search(b)
-            if a == b or not p or not q or p[1] != q[1] or p[2]:
+            # (one between two that change is written again too)
+            if not p or not q or p[1] != q[1] or a == b and not (p[2] and was[:k] != new.split("\n")[:k] and was[k:] != new.split("\n")[k:]):
+                continue
+            dot = ". " if p[2] else "."
+            if p[2] and len(wide) == len(rows):     # as many as there is room for, and blanks for what is left
+                size, end = span["size"], b[q.end(1):].strip()
+                b, blank = b[:q.start(1)].rstrip() + " ", text_width(font := self._font_for(page, span, a + b, {}), " ", size)
+                free = wide[k] - text_width(font, b + end, size)
+                many = max(int(free / text_width(font, dot, size)), 3)
+                rows[k] = b + dot * many + " " * max(int((free - many * text_width(font, dot, size)) / blank), 0) + end
                 continue
             font = self._font_for(page, span, a + b, {})
             more = text_width(font, b, 10) - text_width(font, a, 10)
-            many = max(len(q[1]) - round(more / text_width(font, ".", 10)), 3)
-            rows[k] = b[:q.start(1)] + "." * many + b[q.end(1):]
+            many = max(len(q[1]) // len(dot) - round(more / text_width(font, dot, 10)), 3)
+            rows[k] = b[:q.start(1)] + dot * many + b[q.end(1):]
         return "\n".join(rows)
 
     def edit_block(self, index, block_ref, new_text, style=None, checkpoint=True, room=None, was=None):
@@ -1679,7 +1691,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 raise RuntimeError("Il testo è cambiato nel frattempo: riprova.")
             if new_text == old and not style:
                 return self.blocks(index)
-            new_text = self._dots_again(page, lines[0]["spans"][0], old, new_text)
+            begin = [0] + [m.end() for m in re.finditer("\n", old)] + [len(old) + 1]          # (each line of old, the pieces it has on the page)
+            rows = [[l["ink"] for l, s in zip(lines, starts) if a <= s < z] or [brect] for a, z in zip(begin, begin[1:])]
+            new_text = self._dots_again(page, lines[0]["spans"][0], old, new_text, [max(r.x1 for r in row) - min(r.x0 for r in row) for row in rows])
             if F.why_not(new_text):
                 raise RuntimeError(F.why_not(new_text))
             cells = not style and self._edit_cells(index, page, lines, starts, old, new_text, checkpoint)

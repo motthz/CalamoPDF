@@ -612,7 +612,7 @@ class PdfToolsMixin:
             for line in b.get("lines", []):
                 chars = [c for s in line["spans"] for c in s["chars"]]
                 whole = "".join(c["c"] for c in chars)
-                blank = re.sub(r"_+|\.{4,}|\u2026{2,}|\s", lambda m: " " * len(m.group()), whole)
+                blank = re.sub(r"_+|\.{4,}|\u2026{2,}|\[\s{0,4}\]|\s", lambda m: " " * len(m.group()), whole)
                 for m in re.finditer(rf"[{CHECK_CHARS}]|[^\s{CHECK_CHARS}]+", blank):
                     r = fitz.Rect(chars[m.start()]["bbox"])
                     for c in chars[m.start():m.end()]:
@@ -638,7 +638,7 @@ class PdfToolsMixin:
                 return "Provincia"                      # nato a ______ (__)
             if len(out) > 1 and re.fullmatch(r"\d{1,2}[.)]", out[0]):
                 del out[0]                          # the number of the question
-            if out in (["/"], ["."], ["-"]):        # ___/___/____
+            if set(out) in ({"/"}, {"."}, {"-"}):        # ___/___/____
                 before = max(((c, name) for k, c, name in cands if k == "text" and abs(c.y1 - r.y1) < 3 and 0 <= r.x0 - c.x1 < 14), key=lambda q: q[0].x1, default=None)
                 if before and before[1]:
                     return before[1][:-6].strip() + " (anno)" if before[1].endswith(" (mese)") else f"{before[1][:33]} (mese)"
@@ -724,6 +724,14 @@ class PdfToolsMixin:
                             cands.append(("checkbox", box, label_box(box)))
                             k += 1
                             continue
+                        tick = re.match(r"\[\s{0,4}\]", "".join(q["c"] for q in chars[k:k + 6])) if c == "[" else None
+                        if tick:                    # [ ] made with the keyboard
+                            r = fitz.Rect(chars[k]["bbox"]) | chars[k + tick.end() - 1]["bbox"]
+                            side, cx, cy = max(min(r.width, size) * 0.85, size * 0.6), (r.x0 + r.x1) / 2, base - size * 0.3
+                            box = fitz.Rect(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
+                            cands.append(("checkbox", box, label_box(box)))
+                            k += tick.end()
+                            continue
                         if c in "_.…":
                             j = k
                             while j < len(chars) and chars[j]["c"] == c:
@@ -733,11 +741,12 @@ class PdfToolsMixin:
                                 k = j                   # an index or a list of prices: the dots go to the number of a page, or to an amount
                                 continue
                             within = k and chars[k - 1]["c"] == "(" and j < len(chars) and chars[j]["c"] == ")"
-                            if (c == "_" and (n >= 4 or n >= 2 and within)) or (c == "." and n >= 6) or (c == "…" and n >= 2):
+                            date = n > 1 and "/" in (chars[k - 1]["c"] if k else "", chars[j]["c"] if j < len(chars) else "")       # ..../..../......
+                            if (c == "_" and (n >= 4 or n >= 2 and within)) or (c == "." and (n >= 6 or n > 2 and date)) or (c == "…" and n >= 2):
                                 r = fitz.Rect(chars[k]["bbox"])
                                 for ch in chars[k:j]:
                                     r |= fitz.Rect(ch["bbox"])
-                                if r.width >= (10 if within else 15):
+                                if r.width >= (8 if date else 10 if within else 15):
                                     box = fitz.Rect(r.x0, base - size * 1.05, r.x1, base + size * 0.3)
                                     cands.append(("text", box, label_left(box) or (label_above(box) if c == "_" or not "".join(q["c"] for q in chars).strip(" ._\u2026") else "")))
                             k = j
@@ -1175,7 +1184,7 @@ class PdfToolsMixin:
             repeated = Counter(t for _, _, t, _, _, _ in lines)
             npages = len(self.doc)
             cands = []
-            last = None
+            last = skipped = None
             for at, (i, box, text, size, bold, nb) in enumerate(lines):
                 if len(text) < 3 or len(text) > 90 or not re.search(r"[^\W\d_]{2}", text):
                     continue
@@ -1192,7 +1201,10 @@ class PdfToolsMixin:
                         before, between = LK.join(cands[-1][2], text)       # a title on two lines
                         cands[-1] = (i, tuple(fitz.Rect(cands[-1][1]) | box), before + between + text, size, bold)
                     elif text[0].islower() and size < body * 1.7:
-                        continue                    # (the end of a label on two lines)
+                        skipped = lines[at]         # (the end of a label on two lines)
+                        continue
+                    elif skipped and skipped is lines[at - 1] and skipped[0] == i and skipped[3:5] == (size, bold) and -size < box[1] - skipped[1][3] < size * 0.7 and skipped[2][-1] not in ".:;":
+                        continue                    # (it goes on)
                     else:
                         cands.append((i, box, text, size, bold))
                     last = lines[at]

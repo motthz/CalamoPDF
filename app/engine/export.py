@@ -98,6 +98,9 @@ def _set(lines, W=None, left=0.0, right=None):
     return "right" if same(x1) or LK.against_right(lines) else "left"
 
 
+_DOTS = re.compile(r"(\. ?){6,}\s*$")
+
+
 def _bare_number(lines, sign, first):
     """Is this the number of an item of a list, alone and without a dot, with the text of the item set in beside it?"""
     left = first["bbox"][0]
@@ -117,7 +120,7 @@ def _paragraphs(b, upright):
     own = upright and LK.by_hand(LK.said(b["lines"]))
     if middle and len(b["lines"]) < 9 and not own:
         own = LK.ended_by_hand([(l["bbox"], _line_text(l)) for l in b["lines"]])
-    prev, alone = None, False
+    prev, alone, voices = None, False, LK.voices(b["lines"])
     for l in b["lines"]:
         text = _line_text(l)
         if prev is None:
@@ -134,10 +137,11 @@ def _paragraphs(b, upright):
                 sign = l.get("sign") or bool(_mark.fullmatch(text.strip() + " "))          # (some boxes to tick on a row)
                 row = [_line_text(m) for m in b["lines"] if min(p[3], m["bbox"][3]) - max(p[1], m["bbox"][1]) >= 0.5 * h]
                 pieces = 0 if any("__" in t for t in row) else len(row)             # (four or more: a row of a table)
-                near = q[0] - (_ends([prev])[0][2] if sign else p[2]) <= h * (0.5 if sign or pieces > 3 or LK.odd(prev, l) else 0.9)
-                alone = alone or _bare_number(b["lines"], prev, l) and len(out[-1]) == 1
+                led = (LK.LED.search(text) or _DOTS.search(text)) and re.fullmatch(r"[\dIVXLC.]+", _line_text(prev).strip()) and q[0] - p[2] > h * 0.4                         # (the number of a chapter, in an index)
+                near = not led and q[0] - (_ends([prev])[0][2] if sign else p[2]) <= h * (0.5 if sign or pieces > 3 or LK.odd(prev, l) else 0.9)
+                alone = alone or not led and _bare_number(b["lines"], prev, l) and len(out[-1]) == 1
                 out[-1].append((" " if near and not (alone and len(out[-1]) == 1) else "\t", l))
-            elif own or l.get("item") or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or LK.BLANK.search(_line_text(prev)) or _mark.match(text) or LK.PHONE.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) and not _bare_number(b["lines"], *(m for _, m in out[-1][:2])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
+            elif own or l.get("item") or id(l) in voices or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or LK.BLANK.search(_line_text(prev)) or _mark.match(text) or LK.PHONE.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) and not _bare_number(b["lines"], *(m for _, m in out[-1][:2])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
                 out[-1].append((" ", l))
@@ -298,11 +302,11 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             tall = max(sp["size"] for _, l in lines for sp in l["spans"])
             if steps and tall * (1.02 if tall < 20 else 0.9) < min(steps) and max(steps) - min(steps) < tall * 0.5:
                 pf.line_spacing = Pt(sum(steps) / len(steps))
-        elif upright and len(lines) == 1 and len(parts) > 1:        # (an address: a line, a paragraph)
+        elif upright and all(j == "\t" for j, _ in lines[1:]) and len(parts) > 1:        # (an address: a line, a paragraph)
             k, low = parts.index(lines), [_ends([l for _, l in q])[-1][3] for q in parts]
             step = low[k] - low[k - 1] if k else low[1] - low[0]
             size = max(sp["size"] for sp in lines[0][1]["spans"])
-            if size * (1.02 if size < 20 else 0.9) < step < size * (3 if any(LK.BLANK.search(_line_text(l)) for q in parts for _, l in q) else 2) and all(len(q) == 1 for q in parts):
+            if size * (1.02 if size < 20 else 0.9) < step < size * (3 if any(LK.BLANK.search(_line_text(l)) for q in parts for _, l in q) else 2) and all(j == "\t" for q in parts for j, _ in q[1:]):
                 pf.line_spacing = Pt(step)
         rows = sum(1 for k, (j, l) in enumerate(lines) if not k or j != "\t" and not (upright and abs(l["bbox"][3] - lines[k - 1][1]["bbox"][3]) < 3))
         tall_ += rows * (pf.line_spacing.pt if isinstance(pf.line_spacing, Pt) or hasattr(pf.line_spacing, "pt") else 1.2 * max(sp["size"] for _, l in lines for sp in l["spans"]))
@@ -311,8 +315,10 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
                 l = dict(l, chars=_blanks(l["chars"], pf, left, usable))
             if l.get("chars") and li + 1 < len(lines) and lines[li + 1][0] == "\t":
                 l = dict(l, chars=l["chars"][:next((n for n in range(len(l["chars"]), 0, -1) if not l["chars"][n - 1][0].isspace()), len(l["chars"]))])
+            if join == "\t" and li + 1 == len(lines) and _DOTS.search(was := _line_text(lines[li - 1][1])) and LK.LED.search(was + _line_text(l)):
+                join = " "                          # (the number of the page, a little further than the dots)
             if join == "\t" and (not hang or li > 1) and l["bbox"][0] - left > 1:            # side by side: where it was
-                if all(j == " " for j, _ in lines[li + 1:]) and boxes[-1][2] - left > usable * 0.95 and abs(boxes[-1][3] - boxes[li][3]) < 4:       # up to the margin: it would not fit
+                if all(j == " " for j, _ in lines[li + 1:]) and not LK.LED.search(_line_text(l)) and boxes[-1][2] - left > usable * 0.95 and abs(boxes[-1][3] - boxes[li][3]) < 4:       # up to the margin: it would not fit
                     pf.tab_stops.add_tab_stop(Pt(min(boxes[-1][2] - left, usable)), WD_TAB_ALIGNMENT.RIGHT)
                 else:
                     pf.tab_stops.add_tab_stop(Pt(l["bbox"][0] - left))
@@ -323,11 +329,11 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
                 else:
                     para.add_run(join)
             _write_runs(para, pieces)
-        if upright and len(lines) == 1 and (re.search(r"\w\s*\.{5,}\s*\w{1,5}\s*$", para.text) or LK.LED.search(para.text)):         # a line of an index: the number at the margin
+        if upright and all(j == "\t" for j, _ in lines[1:]) and (re.search(r"\w\s*\.{5,}\s*\w{1,5}\s*$", para.text) or LK.LED.search(para.text)):         # a line of an index: the number at the margin
             for run in para.runs:
-                if re.search(r"\.{5,}", run.text):
-                    run.text = re.sub(r"\s*\.{5,}\s*", "\t", run.text, count=1)
-                    if para.text.count("\t") == 1:
+                if re.search(r"\.{5,}|(\. ?){5,}", run.text):
+                    run.text = re.sub(r"\s*(\.{5,}|(\. ?){5,})\s*", "\t", run.text, count=1)
+                    if re.search(r"\t[^\t]{1,12}$", para.text):
                         pf.tab_stops.add_tab_stop(Pt(min(x1 - left, usable)), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
                     break
         if b.get("bar") and mode in ("left", "justify"):
@@ -665,9 +671,9 @@ def _write_zone(word, zone, W, left, usable):
     cells = list(zone["cells"])
     for k, c in list(enumerate(cells))[1:][-1:]:    # an address against the right side: room for its longest line
         last, q = cells[k - 1], c["bbox"]
-        if not any(o["fill"] or o["line"] for o in (last, c)) and all(it["kind"] == "text" and all(l["dir"][0] > 0.99 for l in it["block"]["lines"]) for it in c["items"]):
+        if not (c["fill"] or c["line"]) and all(it["kind"] == "text" and all(l["dir"][0] > 0.99 for l in it["block"]["lines"]) for it in c["items"]):
             rows = [e for it in c["items"] for e in _ends(it["block"]["lines"])]
-            free = q.x0 - max(it["bbox"][2] for it in last["items"])
+            free = q.x0 - (last["bbox"].x1 if last["fill"] or last["line"] else max(it["bbox"][2] for it in last["items"]))
             if len(rows) > 1 and (_set(rows) == "right" or min(e[2] for e in rows) > left + usable - 2) and free > 30:
                 cells[k] = dict(c, bbox=q + (-min(free * 0.4, 40), 0, 0, 0), right=True)
     for c, then in zip(cells, cells[1:] + [None]):
@@ -1016,6 +1022,9 @@ def _running(session, first):
             number = int(nums[0].group()) - said[0][0]
             at = {pi: q[:4] for pi, q in said}
         return {"number": number, "at": at, "box": (min(edge), max(w[3] for _, r in rows for w in r))}
+    from .zones import panels
+    # a row on a strip of colour, the names of the columns of a long table, stays with the strip in the page
+    bands = [b["bbox"] for b in panels(doc[first], []) if b["fill"] and b["bbox"].width > size.width * 0.5 and b["bbox"].height < 40 and b["bbox"].y0 > 5] if not session._is_scan(doc[first]) else []
     out = {}
     for side, step in (("top", 1), ("foot", -1)):
         for some, whole in ((pages, True), (pages[1:], False)):
@@ -1023,6 +1032,8 @@ def _running(session, first):
                 break
             k, got = 0 if step > 0 else -1, []
             while len(got) < 4 and (row := alike(some, k)) and (not got or abs(row["box"][0] - got[-1]["box"][0]) < 40):
+                if any(b.y0 < sum(row["box"]) / 2 < b.y1 for b in bands):
+                    break
                 got.append(row)
                 k += step
             if got and sum(g["number"] is not None for g in got) < 2 and all(len(r) > len(got) for _, r in some):

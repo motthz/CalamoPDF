@@ -17,8 +17,9 @@ LIGATURES = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", 
 SIGNS = {"\uf0b7": "•", "\uf0a7": "▪", "\uf0d8": "➢", "\uf0fc": "✓", "\uf0a8": "□", "\uf06f": "□", "\uf071": "□",
          "\uf076": "❖", "\uf0e0": "→", "\uf0e8": "➔", "\uf06e": "■", "\uf06c": "●", "\uf02d": "−", "\uf0fe": "☑", "\uf0fb": "✗"}
 BLANK = re.compile(r"[^\W_].*_{6,}\s*$")          # a line that ends with a blank to fill in
-LED = re.compile(r"[^\s.]\s*(\.{6,}|(\. ){5,})\s*(\w{1,5}|[€$]?\s*-?\d[\d.,]*\s*[€$%]?)\s*$")           # a line of an index, or of a price list: dots, and a number at the end
+LED = re.compile(r"[^\s.]\s*(\.{6,}|(\. ){5,})[\s\u2060\u200b]*(\w{1,5}|[€$]?\s*-?\d[\d.,]*\s*[€$%]?)\s*$")           # a line of an index, or of a price list: dots, and a number at the end
 MARK = re.compile(r"^\s*([☐☑•◦▪■●○‣▷▶▸►➤✔∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|\[\d{1,3}\]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
+_nothing = re.compile("[\u2060\u200b\ufeff]")           # signs without a shape (Typst puts one before the number of a page)
 _control = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 
@@ -32,7 +33,7 @@ def plain(text):
 def shown(text):
     """A hyphen for the one that some programs write at the end of a line, or inside a word: it is seen on
     the page, but as a letter it would not be (join puts the word together)."""
-    return text.replace("\xad", "-")
+    return _nothing.sub("", text).replace("\xad", "-")
 
 
 def _drawn(page):
@@ -516,6 +517,21 @@ def odd(a, b):
     heavy = lambda x: {bool(sp["flags"] & 16 or "bold" in sp["font"].lower()) for sp in x}         # noqa: E731
     apart = {sp["color"] for sp in p}.isdisjoint(sp["color"] for sp in q) or heavy(p).isdisjoint(heavy(q))
     return max(big, other) > min(big, other) * (1.08 if italic in ([{True}, {False}], [{False}, {True}]) else 1.12 if apart else 1.25)
+
+
+def voices(lines):
+    """The lines (by id) that begin a voice of a list of definitions: one name after the other in bold,
+    each with its explanation beside it, after the end of what is before."""
+    heavy = lambda s: bool(s["flags"] & 16 or "bold" in s["font"].lower())          # noqa: E731
+    out = []
+    for p, l in zip([None, *lines], lines):
+        spans = [s for s in l["spans"] if s["text"].strip()]
+        n = next((k for k, s in enumerate(spans) if not heavy(s)), 0)
+        before = "".join(s["text"] for s in p["spans"]).rstrip()[-1:] if p else "."
+        if n and sum(len(s["text"]) for s in spans[:n]) < 40 and before in list(".:;!?") and spans[0]["text"].strip()[:1].isupper():
+            out.append(l)
+    lefts = [l["bbox"][0] for l in out]
+    return {id(l) for l in out} if len(out) > 1 and max(lefts) - min(lefts) < 2 else set()
 
 
 def with_initials(blocks):
