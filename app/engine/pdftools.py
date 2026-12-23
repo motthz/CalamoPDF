@@ -1780,6 +1780,10 @@ class PdfToolsMixin:
                         at = end[0] + natural[k] + own * text.count(" ")
                     else:
                         css += ";word-spacing:0"
+                    if text.strip() and not look[2]:            # (as wide as on the page also in a font this computer does not have)
+                        css += f";display:inline-block;width:{max(end[1] - end[0], 0):.2f}pt"
+                        at = end[1]
+                    elif not text.strip():
                         at += natural[k]
                 css += ";position:relative;top:-0.45em" if script == "super" else ";position:relative;top:0.2em" if script == "sub" else ""
                 spans.append(f'<span style="{css}">{_xmp_escape(text)}</span>')

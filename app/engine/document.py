@@ -1027,7 +1027,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         pictures = None
         for b in some:
             q, say = b["bbox"], ["".join(s["text"] for s in l["spans"]).strip() for l in b["lines"]]
-            if len(say) > 4 or any(cut_word(x, y) for x, y in zip(say, say[1:])):
+            if len(say) > 24 or any(cut_word(x, y) for x, y in zip(say, say[1:])):
                 continue
             # who a letter is for, on the right, or what is written in the middle of its top: far from as wide as what is under it
             around = [t["bbox"] for t in texts if t is not b and len(t["lines"]) > 1 and t["bbox"][2] - t["bbox"][0] > 25 * b["lines"][0]["spans"][0]["size"] and t["bbox"][0] < q[0] + 2 and t["bbox"][2] > q[2] - 2] if b["lines"][0]["spans"] else []
@@ -1035,12 +1035,16 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             mids = [(l["bbox"][0] + l["bbox"][2]) / 2 for l in b["lines"]]
             if max(mids) - min(mids) < 1.5 and max(l["bbox"][0] for l in b["lines"]) > q[0] + 2:
                 room = max((2 * min(mids[0] - o[0], o[2] - mids[0]) for o in around), default=0)
-            elif q[0] < page.rect.width * 0.45:
-                room = 0
+            elif q[0] < page.rect.width * 0.45:             # (or some verses, set in)
+                verses = max(l["bbox"][0] for l in b["lines"]) < q[0] + 2 and len(say) > 2 and any(o[0] < q[0] - 10 and not LIST_MARK.match(say[0]) for o in around)
+                room = room if verses and not any(r[0] < q[2] + 250 and r[2] > q[0] + 2 and r[1] < q[3] and r[3] > q[1] for r in [d["bbox"] for d in PG.pictures(page)] + [
+                    tuple(d["rect"]) for d in PG.drawings(page) if d["rect"].height > 14]) else 0
             under = not any(t is not b and t["bbox"][2] < q[0] and t["bbox"][1] < q[3] - 2 and t["bbox"][3] > q[1] + 2 for t in texts) and all(m["bbox"][1] > (l["bbox"][1] + l["bbox"][3]) / 2 for l, m in zip(b["lines"], b["lines"][1:]))
             if room and under and all(l["bbox"][2] - l["bbox"][0] + (len(y.split()[0]) + 1) * (l["bbox"][2] - l["bbox"][0]) / max(len(x), 1) < room * 0.72 for l, x, y in zip(b["lines"], say, say[1:]) if x and y):
                 for l in b["lines"][1:]:
                     l["item"] = True
+                continue
+            if len(say) > 4:
                 continue
             if not any(o is not b and len(o["lines"]) > 1 and abs(o["bbox"][0] - q[0]) < 2 and o["bbox"][2] - o["bbox"][0] > 2.2 * (q[2] - q[0])
                        and abs(o["lines"][0]["spans"][0]["size"] - b["lines"][0]["spans"][0]["size"]) < 1.5 for o in texts if o["lines"][0]["spans"] and b["lines"][0]["spans"]):
@@ -1650,7 +1654,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if cells:
                 lh = min([b - a for a, b in zip(rows, rows[1:]) if b - a > first["size"]], default=first["size"] * 1.22) * size_ratio
             sets, frames = {}, []
-            if (single or cells) and not style.get("align") and not LIST_MARK.match(lines[0]["text"]):
+            if (single or cells) and not style.get("align") and (not LIST_MARK.match(lines[0]["text"]) or single and brect.x0 > page.rect.width * 0.5 and lines[0]["text"].strip()[0] in "\u2013\u2014-"):
                 texts = [_shown(page, l["bbox"]) for o in self._text_blocks(page) if o.get("type") == 0 for l in o["lines"]]
                 sets = {part[0]: self._how_set(page, part[3]["ink"], texts) for part in parts}
                 if single and sets[parts[0][0]] in ("center", "right"):

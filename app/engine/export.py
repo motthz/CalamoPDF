@@ -1356,6 +1356,10 @@ def _layout_rows(page, ink_lines):
         hidden = _hidden_rects(page)
         words = [w for w in words if not _inside(fitz.Rect(w[:4]), hidden)]
     items = [(w[0], w[1], w[2], w[3], w[4]) for w in words]
+    for w in [w for w in items if len(w[4]) == 1 and w[4].isupper()]:       # the big first letter of an article, and the rest of its word
+        rest = next((q for q in items if q[4][:1].islower() and 0 <= q[0] - w[2] < (w[3] - w[1]) * 0.35 and w[3] - w[1] > (q[3] - q[1]) * 1.6 and w[1] - 2 < (q[1] + q[3]) / 2 < (w[1] + w[3]) / 2 + 2), None)
+        if rest:
+            items = [q for q in items if q is not w and q is not rest] + [(w[0], rest[1], *rest[2:4], w[4] + rest[4])]
     for l in ink_lines:
         items.append((l["bbox"][0], l["bbox"][1], l["bbox"][2], l["bbox"][3], l["text"]))
     if not items:
