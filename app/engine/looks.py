@@ -124,7 +124,7 @@ def page_lines(page):
                      if s.get("alpha", 255) > 0 for c in s["chars"]]
             if not chars:
                 continue
-            if l["dir"][0] > 0.99 and not page.rotation:
+            if l["dir"][0] > 0.9999 and not page.rotation:
                 _spread(chars)
             size = max(s["size"] for _, _, s, _ in chars)
             near = [(r, t) for r, t, _ in rules if r.y1 > box.y0 and r.y0 < box.y1 + size and t < max(1.6, size * 0.13)
@@ -368,6 +368,37 @@ def table_line(page, box):
             continue
         found[key] = found.get(key, 0) + much
     return max(found, key=found.get) if found else None
+
+
+def side_bars(page, items, panels):
+    """The coloured bar down the left of a title or of a quotation: "bar" of the block of each text beside it,
+    (thickness, colour, how far). panels: the boxes that have their own (zones.panels)."""
+    bars = []
+    for d in PG.drawings(page):
+        r = _shown(page, d["rect"])
+        wide, color = (r.width, d["fill"]) if d.get("fill") and r.width > 0.9 else (d.get("width") or 0, d.get("color")) if d.get("color") and r.width < 0.5 else (0, None)
+        if color and 0.9 < wide < 9 and 9 < r.height < abs(page.rect.height) * 0.7 and min(color) < 0.95 and not any(
+                (p["bbox"] + (-2, -2, 2, 2)).contains(r) for p in panels) and not any(it["kind"] == "table" and fitz.Rect(it["bbox"]).intersects(r + (-3, 0, 3, 0)) for it in items):
+            bars.append((r, wide, color))
+    if len(bars) > 40:
+        return
+    for r, wide, color in bars:
+        own = [it for it in items if it["kind"] == "text" and all(l["dir"][0] > 0.99 for l in it["block"]["lines"]) and 0 < it["bbox"][0] - r.x1 < 24
+               and min(it["bbox"][3], r.y1) - max(it["bbox"][1], r.y0) > (it["bbox"][3] - it["bbox"][1]) * 0.8]
+        # (it is of these texts only: not a line between two columns)
+        if own and max(it["bbox"][3] for it in own) - min(it["bbox"][1] for it in own) > r.height * 0.45 and not any(
+                it["kind"] in ("text", "image") and 0 <= r.x0 - it["bbox"][2] < 60 and it["bbox"][1] < r.y1 and it["bbox"][3] > r.y0 for it in items):
+            for it in own:
+                it["block"] = dict(it["block"], bar=(wide, color, it["bbox"][0] - r.x1))
+
+
+def paper(page):
+    """The colour the whole page is painted with, or None."""
+    out = None
+    for d in PG.drawings(page):
+        if d.get("fill") and _solid(d) and (d.get("fill_opacity") or 1) > 0.98 and abs(_shown(page, d["rect"]) & page.rect) > abs(page.rect) * 0.97:
+            out = tuple(d["fill"])
+    return out if out and min(out) < 0.985 else None
 
 
 def cell_lines(page, cells):

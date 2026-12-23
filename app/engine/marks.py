@@ -315,7 +315,7 @@ def tables(page):
             if again and not odd(again):
                 found = again
                 break
-    return [_columns_again(page, t) for t in found if _closed(t, drawn + more)]
+    return [_entries(page, _columns_again(page, t)) for t in found if _closed(t, drawn + more)]
 
 
 def _closed(t, drawn):
@@ -423,6 +423,39 @@ def _columns_again(page, t):
                 cells[k:last + 1] = new
         rows.append(SimpleNamespace(cells=cells))
     return SimpleNamespace(bbox=t.bbox, rows=rows, row_count=t.row_count, col_count=n)
+
+
+def _entries(page, t):
+    """A table with lines between its columns only (an invoice, a delivery note): the many goods in its one
+    tall row are a row each. A column of quantities or prices tells where each begins."""
+    n, out, words = t.col_count, [], None
+    for row in t.rows:
+        cells = list(row.cells)
+        if n < 3 or not all(cells) or cells[0][3] - cells[0][1] < 24:
+            out.append(row)
+            continue
+        words = words or [w for w in page.get_text("words") if w[4].strip()]
+        cols = []                                   # for each column its lines: [top, bottom, text]
+        for c in cells:
+            lines = []
+            for w in sorted((w for w in words if c[0] < (w[0] + w[2]) / 2 < c[2] and c[1] < (w[1] + w[3]) / 2 < c[3]), key=lambda w: (w[1], w[0])):
+                if lines and w[1] < (lines[-1][0] + lines[-1][1]) / 2:
+                    lines[-1] = [lines[-1][0], max(lines[-1][1], w[3]), lines[-1][2] + " " + w[4]]
+                else:
+                    lines.append([w[1], w[3], w[4]])
+            cols.append(lines)
+        tell = [ls for ls in cols if len(ls) > 1 and all(re.fullmatch(r"[\u20ac+-]?\s*\d[\d.,]*\s*(?:[%\u20ac]|[a-zA-Z]{1,3}\.?)?", q[2]) for q in ls)]
+        first = lambda ls: all(sum(any(abs(o[1] - q[1]) < 2.5 for o in other) for other in cols if other is not ls) > 0 for q in ls)       # noqa: E731
+        key = max((ls for ls in tell if first(ls)), key=len, default=None)
+        # what is written above the first of them, or is not beside any (a header, two amounts for one thing), is something else
+        if not key or min(q[0] for ls in cols for q in ls) < key[0][0] - 3 or any(q[0] - p[0] < (p[1] - p[0]) * 0.9 for p, q in zip(key, key[1:])) \
+                or sum(len(ls) >= len(key) and all(any(abs(o[1] - q[1]) < 2.5 for o in ls) for q in key) for ls in cols) < 2:
+            out.append(row)
+            continue
+        tops = [cells[0][1]] + [q[0] - 1 for q in key[1:]] + [cells[0][3]]
+        for a, b in zip(tops, tops[1:]):
+            out.append(SimpleNamespace(cells=[(c[0], a, c[2], b) for c in cells]))
+    return t if len(out) == len(t.rows) else SimpleNamespace(bbox=t.bbox, rows=out, row_count=len(out), col_count=n)
 
 
 def find(page, lines, flags):

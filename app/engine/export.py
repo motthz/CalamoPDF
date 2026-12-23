@@ -299,6 +299,9 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
                     if para.text.count("\t") == 1:
                         pf.tab_stops.add_tab_stop(Pt(min(x1 - left, usable)), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
                     break
+        if b.get("bar") and mode in ("left", "justify"):
+            _rule(para, b["bar"][0], b["bar"][1], "left", True)
+            para._p.pPr.find(qn("w:pBdr"))[0].set(qn("w:space"), str(round(min(max(b["bar"][2], 1), 31))))
     return tall_
 
 
@@ -344,6 +347,9 @@ def _rule(para, width, color, side="bottom", alone=False):
             between.set(k, v)
         bdr.append(between)
     pr = para._p.get_or_add_pPr()
+    if pr.find(qn("w:pBdr")) is not None:           # (it has a bar on its left)
+        pr.find(qn("w:pBdr")).insert(0 if side in ("top", "left") else len(pr.find(qn("w:pBdr"))), low)
+        return
     # its place among the properties is fixed
     after = [e for e in pr if e.tag in {qn("w:" + t) for t in ("shd", "tabs", "spacing", "ind", "contextualSpacing", "jc", "rPr")}]
     if after:
@@ -470,12 +476,18 @@ def _write_table(word, cells, box, left, line=None):
             if not c["lines"]:
                 if c["text"]:
                     para.add_run(c["text"])
+                    cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
                 continue
 
-            def side(lines):
+            def side(lines, q=q):
                 a, z = min(l[0][1].x0 for l in lines) - q.x0, q.x1 - max(l[-1][1].x1 for l in lines)
                 return "center" if a > 6 and abs(a - z) < 3 else "right" if z <= 12 and a > z + 6 else None
             mode = side(c["lines"])
+            if mode == "center":                    # (as long as its column is wide, but the others begin where it does)
+                x = min(l[0][1].x0 for l in c["lines"])
+                if any(o[ci] and o[ci]["lines"] and o[ci] is not c and abs(min(l[0][1].x0 for l in o[ci]["lines"]) - x) < 1
+                       and side(o[ci]["lines"], o[ci]["bbox"]) is None for o in cells if len(o) > ci):
+                    mode = None
             para.alignment = ALIGN.get(mode)
             # a small name on the left and its amount on the right, under it: a paragraph each
             apart = mode != "center" and "\n" in c["joins"] and " " not in c["joins"] and [side([l]) for l in c["lines"]]
@@ -1199,11 +1211,12 @@ def to_docx(session, path, progress=None):
     sec.top_margin = sec.bottom_margin = Pt(40)
     size = (first.width, first.height)
 
-    n = len(doc)
+    n, papers = len(doc), []
     for pi in range(n):
         if progress:
             progress(pi, n)
         items, info = page_items(session, pi)
+        papers.append(info["paper"])
         held = [fitz.Rect(it["bbox"]) for it in items if it.get("cut")]            # (what is in a picture taken from the scan is seen there)
         items = _printed([it for it in items if it["kind"] != "ink" or not any(
             abs(q & r) > abs(q) * 0.8 for q in [fitz.Rect(it["bbox"])] for r in held)])
@@ -1254,6 +1267,14 @@ def to_docx(session, path, progress=None):
                 _space(word, Pt(1))
             new = word.element.body[written - 1]    # (the last thing of the body is the section)
             next(p for p in word.paragraphs if p._p is new).paragraph_format.page_break_before = True
+    if papers and papers[0] and all(p == papers[0] for p in papers):         # the sheet of a poster is coloured
+        back = OxmlElement("w:background")
+        back.set(qn("w:color"), _hex(papers[0]))
+        word.element.insert(0, back)
+        shown = OxmlElement("w:displayBackgroundShape")
+        first = next((e for e in word.settings.element if e.tag not in {qn("w:" + t) for t in ("writeProtection", "view", "zoom", "removePersonalInformation",
+                                                                                                "removeDateAndTime", "doNotDisplayPageBoundaries")}), None)
+        first.addprevious(shown) if first is not None else word.settings.element.append(shown)
     word.save(path)
     return path
 

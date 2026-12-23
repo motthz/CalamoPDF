@@ -38,6 +38,9 @@
 - **Trova campi**: riconosce le righe vuote sotto i nomi delle colonne ("Cognome e nome", "Rapporto"); i campi non coprono più la linea della riga sopra.
 - **Presentazioni e schemi in Word**: i riquadri con le frecce in mezzo restano una fila di riquadri, le schede affiancate restano alla stessa altezza; le caselle per il codice fiscale e quelle da spuntare in fila restano al loro posto.
 - **Trova campi** riconosce anche le caselle con il nome scritto piccolo in alto ("Cognome", "Data di nascita").
+- **Documenti di trasporto e fatture senza linee tra le righe**: ogni merce è una riga sua in Word, in Excel e nelle modifiche alla tabella.
+- **Word**: il foglio colorato di un manifesto resta colorato, la barra accanto a un titolo o a una citazione resta; un'etichetta con il testo bianco su sfondo scuro in mezzo a una riga non diventa più invisibile.
+- **Testi un po' inclinati e maiuscoletti**: cambiandoli o traducendoli restano inclinati e in maiuscoletto (prima il vecchio titolo in maiuscoletto poteva restare sotto il nuovo); la scritta sotto un cerchio resta centrata.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

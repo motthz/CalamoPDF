@@ -654,6 +654,7 @@ def as_seen(d, page):
     letters drawn one by one (a browser prints so the fonts that change weight) as bold and slanted
     as their font says. d itself, changed."""
     drawn = {}
+    _capitals(d, page)
     for s in (s for b in d["blocks"] for l in b.get("lines", ()) for s in l["spans"]):
         a = s.get("alpha", 255) / 255
         rgb = [s["color"] >> k & 255 for k in (16, 8, 0)]
@@ -664,6 +665,31 @@ def as_seen(d, page):
                 drawn[s["font"]] = _drawn_look(page, s["font"])
             s["flags"] |= drawn[s["font"]]
     return d
+
+
+def _capitals(d, page):
+    """Small capitals as they are drawn: a browser says they are small letters ("ActualText"), and written
+    again they would be."""
+    try:
+        if b"/ActualText" not in page.read_contents():
+            return
+        seen = [(chr(c[0]), c[2]) for s in page.get_texttrace() for c in s["chars"] if c[0] > 0]
+    except (RuntimeError, ValueError):
+        return
+    at = {(round(o[0], 1), round(o[1], 1)): k for k, (_, o) in enumerate(seen)}
+    for s in (s for b in d["blocks"] for l in b.get("lines", ()) for s in l["spans"]):
+        own = s["text"] if "text" in s else "".join(c["c"] for c in s["chars"])
+        first = s["origin"] if "text" in s else s["chars"][0]["origin"] if s["chars"] else None
+        k = at.get((round(first[0], 1), round(first[1], 1))) if first and own != own.upper() else None
+        if k is None:
+            continue
+        caps = "".join(c for c, _ in seen[k:k + len(own)])
+        if caps != own and caps.lower() == own.lower():
+            if "text" in s:
+                s["text"] = caps
+            else:
+                for c, big in zip(s["chars"], caps):
+                    c["c"] = big
 
 
 def _drawn_look(page, font):

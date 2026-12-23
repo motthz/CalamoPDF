@@ -248,7 +248,7 @@ def page_items(session, index, with_background=False):
                     lb = _shown(page, fitz.Rect(l["bbox"]))
                     # line by line: what is right under a table comes in the same block as its rows
                     if not any(LK.in_table(lb, tr) for tr in trects):
-                        chars = looks.get(tuple(round(v, 1) for v in lb))
+                        chars = looks.get(tuple(round(v, 1) for v in lb)) or _piece(written, lb, spans)
                         if chars and l.get("initial"):
                             c = chars[0]
                             chars = [(l["initial"], fitz.Rect(l["from"], c[1].y0, c[1].x0, c[1].y1), *c[2:])] + chars
@@ -400,11 +400,24 @@ def page_items(session, index, with_background=False):
         text_boxes = [it["bbox"] for it in items if it["kind"] in ("ink", "text")]
         text_boxes += [list(b) for b in used_boxes]           # the text of the scanned tables too
         background = _without_text(rgb, text_boxes)
+    if not scan:
+        LK.side_bars(page, items, boxes)
     items = LK.reading_order(items, lambda it: it["bbox"], lambda it: it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"]))
                              or it["kind"] == "read" and LK.tall([(l["bbox"], l["text"]) for l in it["lines"]]))
     items = [p for it in items for p in ([it] if it["kind"] != "read" else
              [{"kind": "ink", "bbox": list(l["bbox"]), "line": l, "row": (id(it), n)} for n, row in enumerate(LK.whole_rows(it["lines"])) for l in row])]
-    return items, {"scan": scan, "background": background, "size": (R.width, R.height), "panels": boxes}
+    return items, {"scan": scan, "background": background, "size": (R.width, R.height), "panels": boxes, "paper": None if scan else LK.paper(page)}
+
+
+def _piece(written, box, spans):
+    """The characters of a line that is a piece of one of the page (a label, and the words after it), or None."""
+    want = "".join("".join(sp["text"] for sp in spans).split())
+    for l in written:
+        if abs(l["bbox"].y0 - box.y0) < 6 and abs(l["bbox"].y1 - box.y1) < 6 and l["bbox"].x0 - 1 < box.x0 and box.x1 < l["bbox"].x1 + 1:
+            chars = [c for c in l["chars"] if box.x0 - 0.5 < (c[1].x0 + c[1].x1) / 2 < box.x1 + 0.5]
+            if "".join("".join(c[0] for c in chars).split()) == want:
+                return chars
+    return None
 
 
 def _held(page, box, said):

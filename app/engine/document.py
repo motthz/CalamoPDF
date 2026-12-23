@@ -122,6 +122,8 @@ def _rows(font, line, size, wide):
     return out + [cur]
 
 
+# what begins a line of its own under a name: the town with its code, the tax number, how to call
+_OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|Codice fiscale|Tel[.:]|PEC[ :]|E-?mail[ :])")
 LIST_MARK = re.compile(r"\s*(\d{1,3}[.)]|[A-Za-z][.)]|[•·▪◦‣●○■\uf0a7\uf0b7–-])\s")
 
 
@@ -956,7 +958,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if spans:
                 box = _shown(page, l["bbox"])
                 lines.append({"bbox": box, "spans": spans, "text": "".join(s["text"] for s in spans), "parts": [box],
-                              "flows": l.get("flows", False), "item": l.get("item", False)})
+                              "slope": fitz.Point(d) * fitz.Matrix(page.rotation), "flows": l.get("flows", False), "item": l.get("item", False)})
         return Session._rows(lines, _shown(page, b["bbox"]))
 
     @staticmethod
@@ -990,7 +992,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 elif k < len(row) - 1 and not l["text"].endswith(" ") and not row[k + 1]["text"].startswith(" "):
                     spans[-1] = dict(spans[-1], text=spans[-1]["text"] + " ", own=spans[-1]["text"])
             out.append({"bbox": row[0]["bbox"] | row[-1]["bbox"], "spans": spans, "text": "".join(s["text"] for s in spans),
-                        "parts": [l["bbox"] for l in row], "flows": row[-1]["flows"], "item": row[0].get("item", False)})
+                        "parts": [l["bbox"] for l in row], "slope": row[0].get("slope"), "flows": row[-1]["flows"], "item": row[0].get("item", False)})
         return out
 
     @staticmethod
@@ -1208,6 +1210,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if not l["flows"] and txt.endswith((".", "!", "?", ")")) and lines[j + 1]["text"].strip()[:1].isupper() and all(slant) \
                     and len(set(slant[0])) == len(set(slant[1])) == 1 and slant[0][0] != slant[1][0] and set(colour[0]).isdisjoint(colour[1]):
                 full = False                        # who speaks, in grey italics, under the title of the talk
+            if not l["flows"] and len(lines) < 5 and lines[j + 1]["text"].strip()[:1].isupper() and not txt.endswith((",", ":", "-")) \
+                    and len(set(slant[0])) == len(set(slant[1])) == 1 and slant[0][0] != slant[1][0]:
+                full = False                        # the lot of the goods, in italics under their name
+            if not l["flows"] and len(lines) < 5 and _OF_ADDRESS.match(lines[j + 1]["text"]):
+                full = False
             q, r = l["bbox"], lines[j + 1]["bbox"]
             if lines[j + 1].get("item") or raised_number(lines[j + 1]["spans"]) or not l["flows"] and r.x0 - q.x1 > high * 1.5 and abs(l["spans"][-1]["origin"][1] - lines[j + 1]["spans"][0]["origin"][1]) < high * 0.35:
                 full = False                        # after a drawn dot, or on the other side of a blank to fill in
@@ -1484,6 +1491,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         by = lambda a, b: abs(a - b) < 0.9                                      # noqa: E731
         near = [r for r in texts if min(r.y1, q.y1) - max(r.y0, q.y0) < q.height * 0.3 and max(r.y0 - q.y1, q.y0 - r.y1) < q.height * 2.5
                 and r.x0 < q.x1 and r.x1 > q.x0]
+        if any(0 <= q.y0 - r.y1 < q.height * 2 and 18 < r.width < page.rect.width * 0.4 and r.height > q.height * 1.5 and abs(r.x0 + r.x1 - q.x0 - q.x1) < 1.2 and abs(r.x0 - q.x0) > 1.5
+               for r in (_shown(page, d["rect"]) for d in PG.drawings(page) if d.get("fill"))):
+            return "center"                                 # what is written under a disc, a symbol
         if q.x0 < min((r.x0 for r in texts), default=0) + 1 or any(by(r.x0, q.x0) for r in texts if max(r.y0 - q.y1, q.y0 - r.y1) < q.height * 5 and (r.y0 > q.y0 + 1 or r.y0 < q.y0 - 1)):
             return "left"
         if any(by(r.x0 + r.x1, q.x0 + q.x1) and abs(r.x0 - q.x0) > 2 for r in near):
@@ -1754,8 +1764,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             tws = []
             for x, y, runs, wider, _ in writers:
                 self._write_runs(page, tws, x, y, runs, style, wider)
+            lean, o = lines[0].get("slope"), first["origin"]     # a label a little on a slant stays so
+            pre = fitz.Matrix(1, 0, 0, 1, -o[0], -o[1]) * fitz.Matrix(lean.x, lean.y, -lean.y, lean.x, 0, 0) * fitz.Matrix(1, 0, 0, 1, *o) \
+                if lean and abs(lean.y) > 2e-3 else None
             for tw in tws:
-                _write_upright(page, tw)
+                _write_upright(page, tw, pre=pre and ~tw.ctm * pre * tw.ctm)
 
             def follow(m):
                 """Where the words of an underline or of a link are now."""

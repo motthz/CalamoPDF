@@ -89,7 +89,7 @@ def _glyphs(page):
 def _same(code, c):
     """Is the letter of the trace the one of the text? ("fi" is one sign in the first, or in both)"""
     plain = lambda x: unicodedata.normalize("NFKD", x)[:1]          # noqa: E731
-    return code in (0xFFFD, 0, ord(c[0])) or plain(chr(code)) == plain(c)
+    return code in (0xFFFD, 0, ord(c[0])) or plain(chr(code)) == plain(c) or chr(code).lower() == c[0].lower()      # (small capitals)
 
 
 def _marked(page, glyphs, boxes, shown, flags):
