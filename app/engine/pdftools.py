@@ -703,7 +703,7 @@ class PdfToolsMixin:
                         if not filled_dark:
                             boxes.append(r)
         # little boxes in a row, one for each letter (a tax code): a single field
-        boxes.sort(key=lambda r: (round(r.y0 / 3), r.x0))
+        boxes = PG.by_rows(boxes, tol=3)
         k = 0
         while k < len(boxes):
             j = k + 1

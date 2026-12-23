@@ -15,6 +15,7 @@ import pymupdf as fitz
 
 from .storage import load_json, save_json
 from . import writers as WR
+from .pages import by_rows
 from .writers import line_features, unread_lines
 
 OCR_DPI = 300
@@ -415,8 +416,7 @@ def read_page(job, learning, lang_tag=None, reader=None, lexicon=None, prefer=No
         l["text"] = text
         if learned:
             l["source"] = "learned"
-    result.sort(key=lambda l: (round(l["bbox"][1] / 6), l["bbox"][0]))
-    return result
+    return by_rows(result, lambda l: l["bbox"], 6)
 
 
 def read_region(job, rects, learning, lang_tag=None, reader=None, lexicon=None, prefer=None, line_h=None):

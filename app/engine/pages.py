@@ -7,6 +7,22 @@ import re
 import pymupdf as fitz
 
 
+def by_rows(items, box=lambda it: it, tol=4):
+    """Items row after row, from side to side. box(item): its rectangle. What starts together, or
+    stands on the same line with letters of another size (a small label, a big value), is a row."""
+    rows = []
+    for it in sorted(items, key=lambda it: (box(it)[1], box(it)[0])):
+        b = box(it)
+        for row in rows[:-4:-1]:
+            a = box(row[0])
+            if b[1] - a[1] < tol or abs(b[3] - a[3]) < tol and a[3] - a[1] < (b[3] - b[1]) * 2.5:
+                row.append(it)
+                break
+        else:
+            rows.append([it])
+    return [it for row in rows for it in sorted(row, key=lambda it: box(it)[0])]
+
+
 def again(page):
     """The page read again from the document. PyMuPDF refuses if something not yet thrown away
     (a deleted field) still holds it."""

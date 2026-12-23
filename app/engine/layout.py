@@ -10,6 +10,7 @@ from PIL import Image
 
 from . import lift as LIFT
 from . import looks as LK
+from . import pages as PG
 from . import writers as WR
 
 ZOOM = 2.0
@@ -162,14 +163,14 @@ def fill_table(t, pieces):
             continue
         r = min(max(sum(1 for y in ys if y <= cy) - 1, 0), R - 1)
         c = min(max(sum(1 for x in xs if x <= cx) - 1, 0), C - 1)
-        cells[r][c].append((bbox[1], bbox[0], text))
+        cells[r][c].append((bbox, text))
         used.append(tuple(bbox))
     out = []
     for r in range(R):
         line = []
         for c in range(C):
-            parts = sorted(cells[r][c], key=lambda p: (round(p[0] / 4), p[1]))
-            line.append(" ".join(p[2] for p in parts if p[2]).strip())
+            parts = PG.by_rows(cells[r][c], lambda p: p[0])
+            line.append(" ".join(p[1] for p in parts if p[1]).strip())
         out.append(line)
     # rows and columns empty everywhere (a doubled border) go
     keep_r = [k for k in range(R) if any(out[k])] or list(range(R))

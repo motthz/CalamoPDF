@@ -215,7 +215,7 @@ def reading_order(items, box, tall):
     """Items in the order they are read: from the top down, and one column after the other
     where the page has columns. box(item): its rectangle; tall(item): is it a paragraph of
     three lines or more? (The words of a form side by side are not columns.)"""
-    items = sorted(items, key=lambda it: (round(box(it)[1] / 4), box(it)[0]))
+    items = PG.by_rows(items, box)
 
     def split(group):
         """(left, right) if a white strip divides the group and there are paragraphs on both sides."""

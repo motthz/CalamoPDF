@@ -153,7 +153,7 @@ class ExtrasMixin:
 
         def col(s):
             return 0 if not cols or s["bbox"].x1 <= mid + 8 else 1
-        segs.sort(key=lambda s: (col(s), round(s["bbox"].y0 / 4), s["bbox"].x0))
+        segs = [s for k in (0, 1) for s in PG.by_rows([s for s in segs if col(s) == k], lambda s: s["bbox"])]
         # consecutive lines of one paragraph are read together
         out = []
         for s in segs:

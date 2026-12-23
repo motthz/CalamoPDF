@@ -1364,7 +1364,7 @@ def _lines_in_order(blocks):
                 (flat if l["dir"][0] > 0.99 else own).append(((min(q[0] for _, q in chars), min(q[1] for _, q in chars), max(q[2] for _, q in chars), max(q[3] for _, q in chars)), chars, n) if l["dir"][0] > 0.99 else chars)
         if own:
             out.append(own)
-    flat.sort(key=lambda l: (round(l[0][3] / 3), l[0][0]))
+    flat = PG.by_rows(flat, lambda l: l[0], 3)
     rows = []                                           # a line may come in pieces
     for r, chars, n in flat:
         last = next((q for q in rows[:-6:-1] if abs(q[0][3] - r[3]) < 2 and -1 <= r[0] - q[0][2] < (r[3] - r[1]) * (5 if n == q[2] else 0.8)), None)
@@ -1396,7 +1396,7 @@ def _lines_in_order(blocks):
 
 def _by_rows(words):
     """[(word, box)] row after row, from side to side."""
-    return sorted(words, key=lambda w: (round(w[1].y0 / 4), w[1].x0))
+    return PG.by_rows(words, lambda w: w[1])
 
 
 def _as_seen(words):
@@ -1428,7 +1428,7 @@ def _as_seen(words):
         elif len(group) > 1 and down[0] > 0:
             todo += [[s for s in group if s[0].y0 >= down[1]], [s for s in group if s[0].y0 < down[1]]]
         else:
-            out += [w for s in sorted(group, key=lambda s: (round(s[0].y0 / 4), s[0].x0)) for w in s[1]]
+            out += [w for s in PG.by_rows(group, lambda s: s[0]) for w in s[1]]
     return out
 
 
