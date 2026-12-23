@@ -354,9 +354,26 @@ def _filled_in(items):
     return items
 
 
-def arrange(items, boxes):
+def _two_sides(items, lines):
+    """What is on the left and on the right of a tall line drawn down the page (the columns of a telephone book), as
+    the two parts of a zone. lines: uprights()."""
+    for r, _, _ in lines:
+        x = (r.x0 + r.x1) / 2
+        within = [it for it in items if r.y0 - 4 < (it["bbox"][1] + it["bbox"][3]) / 2 < r.y1 + 4]
+        left, right = [it for it in within if it["bbox"][2] < x + 1], [it for it in within if it["bbox"][0] > x - 1]
+        cols = [left, right]
+        if r.height < 100 or len(left) + len(right) < len(within) or min(sum(it["kind"] == "text" for it in c) for c in cols) < 3 \
+                or min(sum(it["kind"] in ("rule", "table") for it in c) for c in cols) < 2 or _goes_on(cols):
+            continue
+        cells = [{"bbox": _whole(c), "fill": None, "line": None, "items": arrange(_order(c), [])} for c in cols]
+        zone = {"kind": "zone", "bbox": list(_whole(within)), "cells": cells}
+        return _order([it for it in items if not any(it is o for o in within)] + [zone])
+    return items
+
+
+def arrange(items, boxes, lines=()):
     """The items of a page (layout.page_items) with the ones that stand side by side, or in a box, put
-    together: {"kind": "zone", "bbox", "cells": [{"bbox", "items", "fill", "line"}]}."""
+    together: {"kind": "zone", "bbox", "cells": [{"bbox", "items", "fill", "line"}]}. lines: uprights()."""
     items, boxes = _in_boxes(items, boxes), list(boxes)
 
     def sides(q):
@@ -384,6 +401,7 @@ def arrange(items, boxes):
                                                        for l in it["block"]["lines"]])
         items.append({"kind": "zone", "bbox": list(r), "cells": [dict(p, items=arrange(_order(inside), inner))]})
         made = True
+    items = _two_sides(items, lines)
     rows = len(items)
     items = _filled_in(items)
     if len(items) != rows:

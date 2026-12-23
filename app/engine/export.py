@@ -1590,7 +1590,7 @@ def to_docx(session, path, progress=None):
                     _write_running(getattr(sec, part), copy.deepcopy(_one_row(_side_by_side(away.get(side, [])))), v, pi, W, left, W - left - right)
         written = len(word.element.body)
         placed = []
-        _write_items(word, divided(arrange(items, info["panels"]), info["uprights"]) if not info["scan"] else items, W, left, W - left - right, high, placed=placed,
+        _write_items(word, divided(arrange(items, info["panels"], info["uprights"]), info["uprights"]) if not info["scan"] else items, W, left, W - left - right, high, placed=placed,
                      roomy=max((it["bbox"][3] for it in items), default=H) < H * 0.75)
         if across and len(word.element.body) == written:
             _space(word, Pt(1))
@@ -1724,6 +1724,9 @@ def _layout_rows(page, ink_lines):
 
     amount = lambda w: re.fullmatch(r"[-+\u2212]?[€£$]?\d+([.,]\d+)*[€%]?", w[4])           # noqa: E731
 
+    # (a telephone number, in letters all as wide)
+    phone = lambda p, w: re.fullmatch(r"(\+\d\d|0\d{1,3}|3\d\d)", p[4]) and re.fullmatch(r"\d{5,8}", w[4]) and w[0] - p[2] < 0.7 * max(w[3] - w[1], 4)            # noqa: E731
+
     def divide(row, starts=(), cuts=()):
         gaps = [q[0] - p[2] for p, q in zip(row, row[1:])]
         if len(row) > 4 and max(gaps) < min(gaps) * 1.15 and sum(w[4].islower() for w in row) > len(row) * 0.6:
@@ -1733,7 +1736,9 @@ def _layout_rows(page, ink_lines):
         for k, w in enumerate(row[1:]):
             h, gap = max(w[3] - w[1], 4), w[0] - cells[-1][-1][2]
             # (a narrow gap too, where other rows begin a cell)
-            if gap > h * 1.2 or gap > h * 0.4 and not (prose and all(gap * 0.65 < q for q in gaps[max(k - 1, 0):k] * (len(cells[-1]) > 1) + gaps[k + 1:k + 2]) and gap < 1.3 * max([gaps[max(k - 1, 0)], *gaps[k + 1:k + 2]])) and sum(abs(x - w[0]) < 1.5 for x in starts) > 1 \
+            if phone(cells[-1][-1], w):
+                cells[-1].append(w)
+            elif gap > h * 1.2 or gap > h * 0.4 and not (prose and all(gap * 0.65 < q for q in gaps[max(k - 1, 0):k] * (len(cells[-1]) > 1) + gaps[k + 1:k + 2]) and gap < 1.3 * max([gaps[max(k - 1, 0)], *gaps[k + 1:k + 2]])) and sum(abs(x - w[0]) < 1.5 for x in starts) > 1 \
                     or gap > h * 0.4 and (amount(w) and amount(cells[-1][-1]) or sum(cells[-1][-1][2] < x < w[0] for x in cuts) > 1):
                 cells.append([w])
             else:

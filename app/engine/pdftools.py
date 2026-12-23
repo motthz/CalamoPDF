@@ -41,6 +41,12 @@ PDFA_RGB = "sRGB IEC61966-2.1"
 HIDDEN = fitz.PDF_ANNOT_IS_HIDDEN | fitz.PDF_ANNOT_IS_NO_VIEW
 
 
+def _mostly_written(rows, letters):
+    """rows: the cells of a table; letters: where its letters are."""
+    cells = [fitz.Rect(c) for r in rows for c in r if c]
+    return sum(any(p in c for p in letters) for c in cells) > 0.55 * len(cells)
+
+
 def _size(name, w=None, h=None):
     if name in SIZES:
         return SIZES[name]
@@ -860,7 +866,11 @@ class PdfToolsMixin:
                 del boxes[k:j]
             else:
                 k = j
+        # a table of data, mostly written (a time sheet): its empty cells, with a colour of their own, ask for nothing
+        full = [t["bbox"] for t in self._find_tables(index) if len(t["rows"]) > 6 and len(t["rows"][0]) > 4 and _mostly_written(t["rows"], chars)] if boxes and not real.rotation else []
         for r in boxes:
+            if r.height <= 34 and any((fitz.Rect(q) + (-2, -2, 2, 2)).contains(r) for q in full):
+                continue
             if 6 <= r.width <= 20 and 6 <= r.height <= 20 and abs(r.width - r.height) < 3:
                 cands.append(("checkbox", fitz.Rect(r), label_box(r)))
             elif r.width >= 60 and 12 <= r.height <= 300:

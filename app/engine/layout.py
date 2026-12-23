@@ -293,6 +293,8 @@ def page_items(session, index, with_background=False):
                 box = tuple(l["bbox"])
                 blocks.append((l["bbox"], {"type": 0, "bbox": box, "lines": [{"bbox": box, "dir": (1.0, 0.0), "chars": l["chars"], "spans": [l["chars"][0][2]]}]}))
         for r, span in gaps:
+            if not span["text"]:
+                continue
             line = {"bbox": tuple(r), "spans": [span], "dir": (1.0, 0.0), "chars": None}
             for n, (q, b) in enumerate(blocks):
                 at = [k for k, l in enumerate(b["lines"]) if abs(l["bbox"][3] - r.y1) < r.height * 0.4]

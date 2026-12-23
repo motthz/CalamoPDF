@@ -1233,6 +1233,12 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         la, lb = self._line_list(a, page), self._line_list(b, page)
         if not la or not lb:
             return False
+        row = [l for l in la if min(l["bbox"].y1, la[-1]["bbox"].y1) - max(l["bbox"].y0, la[-1]["bbox"].y0) > la[-1]["bbox"].height * 0.7]
+        if len(row) > 1 and lb[0]["text"][:1].islower() and row[-1]["bbox"].x1 - row[0]["bbox"].x0 > 30 * row[-1]["spans"][-1]["size"] \
+                and all(0 <= m["bbox"].x0 - l["bbox"].x1 < 4 * l["spans"][-1]["size"] for l, m in zip(row, row[1:])):
+            # a line in some pieces: there are blanks in it, filled in
+            whole = fitz.Rect(row[0]["bbox"].tl, row[-1]["bbox"].br)
+            la = la[:-len(row)] + [dict(row[-1], bbox=whole, text=" ".join(l["text"].strip() for l in row), spans=[s for l in row for s in l["spans"]])]
         last, first = la[-1], lb[0]
         sa, sb = last["spans"][-1], first["spans"][0]
         text, size = last["text"].rstrip(), sa["size"]

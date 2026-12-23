@@ -295,10 +295,12 @@ def blanks(page, lines, taken):
                     for k in range(min(own), max(own) + 1):
                         c = l["chars"][k]
                         l["chars"][k] = (*c[:3], (True, *c[3][1:]), *c[4:])
-                if a - r.x0 > size * 0.6:
+                if a - r.x0 > size * 1.1:
                     out.append(signs(on[0][0], r.x0, a))
-                if r.x1 - b > size * 0.6:
+                if r.x1 - b > size * 1.1:
                     out.append(signs(on[-1][0], b, r.x1))
+                if a - r.x0 <= size * 1.1 >= r.x1 - b:      # (all of it is under the words)
+                    out.append((fitz.Rect(r), {"text": "", "rule": fitz.Rect(r)}))
                 continue
         row = [l for l in lines if l["bbox"].y0 + l["bbox"].height * 0.6 < r.y0 < l["bbox"].y1 + 2 and any(c[0].strip() for c in l["chars"][:3])]
         words = [[c[1] for c in l["chars"] if not c[0].isspace()] for l in row]
@@ -375,7 +377,9 @@ def _cell_joins(lines, box):
         if not same and (made or max(big, other) > min(big, other) * 1.15):
             out.append("\n")                        # a name and what is written small under it
             continue
-        out.append(" " if same or cut_word("".join(c[0] for c in k), text) or not (fits or MARK.match(text)) else "\n")
+        said = "".join(c[0] for c in k).strip()
+        closed = len(lines) < 4 and re.search(r"(\)|\d\s?(k?g|m?l|cl|hg|%|\u20ac|pz|cm|mm))$", said) and said.count("(") == said.count(")") and said[:1].isupper() and word[:1].isupper() and max(len(said.split()), len(text.split())) < 7     # ("Frittata (2 uova)", "Bieta 200 g")
+        out.append(" " if same or cut_word("".join(c[0] for c in k), text) or not (fits or closed or MARK.match(text)) else "\n")
     return out
 
 
