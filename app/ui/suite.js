@@ -975,11 +975,12 @@ $("#batchGo").onclick = () => guarded(async () => {
 const _save = COMMANDS.save;
 COMMANDS.save = async () => {
   await commitPending();
+  if (S.doc && S.doc.dirty && !S.props) try { S.props = await call("properties"); } catch (e) { /* later */ }
   if (S.doc && S.doc.dirty && S.props && S.props.signatures) {
     const r = await modal("Il documento è firmato digitalmente", "Salvando le modifiche sullo stesso file le firme non saranno più valide. Ti conviene salvare una copia con un altro nome.",
       [["Annulla", null, "ghost"], ["Salva comunque", "save", "ghost"], ["Salva una copia…", "copy", "primary"]]);
-    if (r === "copy") return cmd("saveAs");
-    if (r !== "save") return;
+    if (r === "copy") return saveAs();
+    if (r !== "save") return null;
   }
   return _save();
 };

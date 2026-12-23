@@ -309,7 +309,7 @@ async function confirmDiscard() {
   if (!S.doc || !S.doc.dirty) return true;
   const r = await modal("Modifiche non salvate", `Vuoi salvare le modifiche a “${S.doc.name}”?`,
     [["Annulla", null, "ghost"], ["Non salvare", "discard", "ghost"], ["Salva", "save", "primary"]]);
-  if (r === "save") return !!(await save());
+  if (r === "save") return !!(await COMMANDS.save());      // (it asks what it has to: see suite.js)
   return r === "discard";
 }
 
@@ -1750,12 +1750,30 @@ $("#replaceInput").addEventListener("keydown", e => {
 async function save() {
   await commitPending();
   return guarded(async () => {
-    const info = await call("save");
+    let info = await call("save");
+    if (info && info.changedOutside) {
+      busy(false);
+      const r = await modal("Il file è cambiato", `Un altro programma ha modificato “${S.doc.name}” dopo che l'hai aperto. Se lo salvi qui, quelle modifiche si perdono.`,
+        [["Annulla", null, "ghost"], ["Sovrascrivi", "over", "ghost"], ["Salva una copia…", "copy", "primary"]]);
+      if (!r) return null;
+      if (r === "copy") return saveAs();
+      busy("Salvataggio…");
+      info = await call("save", true);
+    }
     if (!info) return null;
     updateInfo(info);
     toast("Documento salvato", "ok");
     return info;
   }, "Salvataggio…");
+}
+async function saveAs() {
+  $("#exportMenu").hidden = true;
+  await commitPending();
+  return guarded(async () => {
+    const info = await call("save_as");
+    if (info) { updateInfo(info); toast("Copia salvata", "ok"); }
+    return info;
+  });
 }
 // scanned pages read on the way (an export reads them first): show what was read
 function pagesRead() {
@@ -1779,7 +1797,7 @@ const COMMANDS = {
   togglePanel: () => setPanel(document.body.classList.contains("panel-closed"), true),
   open: openDialog, newDoc,
   save: () => save(),
-  saveAs: async () => { $("#exportMenu").hidden = true; await commitPending(); await guarded(async () => { const i = await call("save_as"); if (i) { updateInfo(i); toast("Copia salvata", "ok"); } }); },
+  saveAs: () => saveAs(),
   undo: () => guarded(async () => { if (dropTyped()) return; closeEditor(false); closePop(); S.sel = null; S.multi = []; await afterChange(await call("undo")); updateObjButtons(); updateMulti(); }),
   redo: () => guarded(async () => { closeEditor(false); closePop(); S.sel = null; S.multi = []; await afterChange(await call("redo")); updateObjButtons(); updateMulti(); }),
   zoomIn: () => setZoom(S.zoom * 1.2), zoomOut: () => setZoom(S.zoom / 1.2), zoomFit,

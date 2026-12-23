@@ -414,6 +414,15 @@ class NoRoom(RuntimeError):
     """A text longer than its place (Session.edit_block)."""
 
 
+def _stamp(path):
+    """When a file was written and how long it is, None if it is not there."""
+    try:
+        st = os.stat(path)
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
+
+
 class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     MAX_UNDO = 40
     MAX_UNDO_BYTES = 400 * 1024 * 1024
@@ -470,6 +479,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 doc, self.lost = PG.mend(doc)
                 password = None if self.lost else password    # (a new document, without it)
             self.doc, self.path = doc, path
+            self._stamp = _stamp(path)
             self._password = password
             self.dirty = False
             self.undo_stack, self.redo_stack = [], []
@@ -555,9 +565,15 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             # the saved file instead.
             self._reload(target)
             self.path = target
+            self._stamp = _stamp(target)
             self.repaired = False
             self.dirty = False
             return self.info()
+
+    def changed_outside(self):
+        """Someone else wrote the file since it was opened or saved here."""
+        now = _stamp(self.path) if self.path else None
+        return now is not None and now != getattr(self, "_stamp", now)
 
     def _reload(self, path):
         with open(path, "rb") as f:

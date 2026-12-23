@@ -394,7 +394,7 @@ class Api:
         for k, t in enumerate(self._tabs):
             if t.path and t.doc and os.path.normcase(os.path.abspath(t.path)) == os.path.normcase(os.path.abspath(path)):
                 self._ti = k
-                if reload:
+                if reload or (not t.dirty and t.changed_outside()):
                     t.open(path, password)
                     self._remember(path)
                 return t.info()
@@ -423,9 +423,11 @@ class Api:
         return self._s.info()
 
     @safe
-    def save(self):
+    def save(self, over=False):
         if not self._s.path:
             return self._save_as()
+        if self._s.dirty and not over and self._s.changed_outside():
+            return {"changedOutside": True}
         return self._s.save()
 
     def _save_as(self):

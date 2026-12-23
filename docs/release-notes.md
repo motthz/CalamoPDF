@@ -63,6 +63,7 @@
 - **Senza connessione**: aggiornamenti e download del lettore dicono in italiano che manca Internet; un download interrotto a metà non passa più per buono.
 - **Firma digitale**: un certificato scaduto viene detto prima di firmare; indirizzi email sbagliati e marca temporale irraggiungibile hanno un messaggio chiaro.
 - **Trascinare i file**: sulla finestra Unisci, Dividi o Più file finiscono nel suo elenco; Word, immagini e testi si convertono con un clic; sotto una domanda o durante un lavoro non cambia più il documento aperto.
+- **Salvare senza sorprese**: se un altro programma ha cambiato il file nel frattempo, Calamo lo dice prima di sovrascriverlo; un documento firmato avverte anche quando si salva chiudendo la scheda.
 - **Tasto destro dove si scrive**: *Taglia, Copia, Incolla, Seleziona tutto* nei campi e nel testo della pagina che si sta modificando (prima nei campi non succedeva nulla, e nel testo si apriva il menu della pagina).
 - **Ctrl + rotellina** sulle miniature e sui pannelli non ingrandisce più tutta la finestra.
 - **Note su più righe**: scrivendo o correggendo un commento gli a capo restano (*Maiusc+Invio*); prima correggere una nota di più righe le incollava in una sola.
