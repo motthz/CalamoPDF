@@ -170,7 +170,7 @@ def _write_runs(para, pieces):
         elif script == "sub":
             run.font.subscript = True
         run.font.size = Pt(round(size * 2) / 2)
-        run.font.name = F.css_family(sp["font"], sp["flags"])
+        run.font.name = F.css_family(sp["font"], sp["flags"]) if "☑" not in text else "Segoe UI Symbol"        # (else Word takes the coloured one of the faces)
         c = sp["color"]
         run.font.color.rgb = RGBColor((c >> 16) & 255, (c >> 8) & 255, c & 255)
         if sp.get("spread"):
@@ -269,6 +269,8 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             text_x = lines[1][1]["bbox"][0]
             pf.left_indent = Pt(max(text_x - left, 6))
             pf.first_line_indent = Pt(min(x0 - text_x, 0))
+            if _line_text(lines[0][1]).strip() in ("☐", "☑", "■") and text_x - x0 < max(sp["size"] for sp in lines[0][1]["spans"]) * 1.2:
+                lines = [lines[0], (" ", lines[1][1]), *lines[2:]]          # (too near for a tab: it would go to the next stop)
         elif sign and not (len(boxes) > 1 and abs(boxes[1][0] - x0) < 2):         # its sign and its text on one line
             k, text_x = sign
             pf.left_indent = Pt(max(text_x - left, 6))
@@ -633,7 +635,7 @@ def _narrow(cells):
     """The room at the two sides of the text of a table: that of Word (5.4 points), or less where the
     longest text of a column would not fit any more on its line."""
     room = [(c["bbox"].width - (max(ch[1].x1 for ch in l) - min(ch[1].x0 for ch in l)) - 1) / 2 for c in cells for l in c["lines"] if l]
-    return min(max(min(room, default=5.4), 1), 5.4)
+    return min(max(min(room, default=5.4), 0.4), 5.4)
 
 
 def _tallest(part):
@@ -1220,7 +1222,7 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                 if x0 - 3 < bb[0] and bb[2] < x1 + 3:
                     bb, text_to = [bb[0] - x0 + left, bb[1], bb[2] - x0 + left, bb[3]], text_to - x0 + left if text_to > x0 else text_to
                     break
-            if text_below is not None and bb[1] - text_below < 14 and bb[0] < text_to + 20 and it["width"] < 3 and not (text_to > bb[2] + 12 and bb[2] - bb[0] < usable * 0.6) and word.paragraphs and not (
+            if text_below is not None and bb[1] - text_below < 14 and bb[0] < text_to + 20 and it["width"] < 3 and not (before is not None and bb[0] > max(before["bbox"][0], left) + 12) and not (text_to > bb[2] + 12 and bb[2] - bb[0] < usable * 0.6) and word.paragraphs and not (
                     word.paragraphs[-1].paragraph_format.left_indent and word.paragraphs[-1].paragraph_format.left_indent.pt > bb[0] - left + 25):
                 para = word.paragraphs[-1]
                 if bb[2] > left + usable + 1 and not para.alignment:
@@ -1567,6 +1569,12 @@ def _layout_rows(page, ink_lines):
         rest = next((q for q in items if q[4][:1].islower() and 0 <= q[0] - w[2] < (w[3] - w[1]) * 0.35 and w[3] - w[1] > (q[3] - q[1]) * 1.6 and w[1] - 2 < (q[1] + q[3]) / 2 < (w[1] + w[3]) / 2 + 2), None)
         if rest:
             items = [q for q in items if q is not w and q is not rest] + [(w[0], rest[1], *rest[2:4], w[4] + rest[4])]
+    for r, sign, q in LK.ticks(page):               # (a box to tick with its word)
+        k = next((k for k, w in enumerate(items) if q and abs(w[0] - q.x0) < 0.5 and w[1] < (q.y0 + q.y1) / 2 < w[3]), None)
+        if k is not None:
+            items[k] = (r.x0, *items[k][1:4], sign + " " + items[k][4])
+        else:
+            items.append((*r, sign))
     for l in ink_lines:
         items.append((l["bbox"][0], l["bbox"][1], l["bbox"][2], l["bbox"][3], l["text"]))
     if not items:
@@ -1591,6 +1599,9 @@ def _layout_rows(page, ink_lines):
     amount = lambda w: re.fullmatch(r"[-+\u2212]?[€£$]?\d+([.,]\d+)*[€%]?", w[4])           # noqa: E731
 
     def divide(row, starts=(), cuts=()):
+        gaps = [q[0] - p[2] for p, q in zip(row, row[1:])]
+        if len(row) > 4 and max(gaps) < min(gaps) * 1.15 and sum(w[4].islower() for w in row) > len(row) * 0.6:
+            return [row]                            # (a line of a justified paragraph, its spaces wide)
         cells = [[row[0]]]
         for w in row[1:]:
             h, gap = max(w[3] - w[1], 4), w[0] - cells[-1][-1][2]
@@ -1603,7 +1614,7 @@ def _layout_rows(page, ink_lines):
         return cells
     starts = [c[0][0] for row in rows for c in divide(row)]
     cuts = [(p[-1][2] + q[0][0]) / 2 for row in rows for c in [divide(row)] for p, q in zip(c, c[1:]) if amount(p[-1]) and amount(q[0])]       # between two columns of numbers
-    grid = [[(c[0][0], c[-1][2], " ".join(x[4] for x in c)) for c in divide(row, starts, cuts)] for row in rows]
+    grid = [[(c[0][0], c[-1][2], LK.shown(" ".join(x[4] for x in c))) for c in divide(row, starts, cuts)] for row in rows]
     # the columns, from the rows with more cells: what is over or under a cell, however it is lined
     # up (12,50 under 1.212,50), is in its column
     columns, place = [], {}

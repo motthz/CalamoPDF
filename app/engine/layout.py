@@ -225,7 +225,7 @@ def page_items(session, index, with_background=False):
         for t, tr in zip(dtables, trects):
             cells = LK.cells_of(LK.with_signs(written, dots) + spaces, [row.cells for row in t.rows])
             for c in (c for r in cells for c in r if c and not c["text"]):
-                r, c["text"] = next(((r, sign) for r, sign in dots if sign in "☐○" and fitz.Rect(c["bbox"]).contains(r)), (None, ""))     # a box to tick
+                r, c["text"] = next(((r, sign) for r, sign in dots if sign in "☐☑○●" and fitz.Rect(c["bbox"]).contains(r)), (None, ""))     # a box to tick
                 c["middle"] = bool(r) and abs(r.x0 + r.x1 - c["bbox"][0] - c["bbox"][2]) < 6
             LK.cell_lines(page, cells)
             items.append({"kind": "table", "bbox": list(tr), "cells": cells, "line": LK.table_line(page, tr), "rows": [[c["text"] if c else "" for c in r] for r in cells]})
@@ -269,7 +269,7 @@ def page_items(session, index, with_background=False):
         for r, sign in dots:                        # the circles to tick in a row, one after the other
             high = r.height
             row = [l for _, b in blocks for l in b["lines"] if l["bbox"][1] < (r.y0 + r.y1) / 2 < l["bbox"][3] and l["dir"][0] > 0.99]
-            if sign in "☐○" and row and not any(t.intersects(r) for t in trects) and not any(l["bbox"][0] < r.x1 and l["bbox"][2] > r.x0 for l in row) \
+            if sign in "☐☑○●" and row and not any(t.intersects(r) for t in trects) and not any(l["bbox"][0] < r.x1 and l["bbox"][2] > r.x0 for l in row) \
                     and sum(q != r and abs(q.y0 - r.y0) < 1 for q, _ in dots) and min(max(r.x0 - l["bbox"][2], l["bbox"][0] - r.x1) for l in row) > high * 0.7:
                 like = next((sp for sp in row[0]["spans"] if sp["text"].strip()), row[0]["spans"][0])
                 box = (r.x0, row[0]["bbox"][1], r.x1, row[0]["bbox"][3])

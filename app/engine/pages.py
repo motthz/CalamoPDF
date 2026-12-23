@@ -685,7 +685,7 @@ def together(d, page=None, flags=None):
     return d
 
 
-_ITEM = re.compile(r"\s*(\d{1,3}[.)]|[a-zA-Z][.)]|[•◦▪■●○‣–])\s*")
+_ITEM = re.compile(r"\s*(\d{1,3}[.)]|\[\d{1,3}\]|[a-zA-Z][.)]|[•◦▪■●○‣–])\s*")
 
 
 def _marks_in_place(d, of):

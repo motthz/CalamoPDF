@@ -125,7 +125,7 @@ def _rows(font, line, size, wide):
 
 # what begins a line of its own under a name: the town with its code, the tax number, how to call
 _OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|Codice fiscale|Tel[.:]|PEC[ :]|[Ee]-?mail[ :])")
-LIST_MARK = re.compile(r"\s*(\d{1,3}[.)]|[A-Za-z][.)]|[•·▪◦‣●○■\uf0a7\uf0b7–-])\s")
+LIST_MARK = re.compile(r"\s*(\d{1,3}[.)]|\[\d{1,3}\]|[A-Za-z][.)]|[•·▪◦‣●○■\uf0a7\uf0b7–-])\s")
 
 
 def risen(spans):
@@ -1923,7 +1923,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 ends = [(x, y, x + self._measure(page, runs, style)) for x, y, runs, _, _ in writers]
                 # the boxes to tick drawn between one word and the next
                 from .looks import drawn_bullets
-                ticks = [r for r, sign in drawn_bullets(page) if sign in "☐○"] if cells else []
+                ticks = [r for r, sign in drawn_bullets(page) if sign in "☐☑○●"] if cells else []
                 last = [x + self._measure(page, [(t.rstrip(), *more) if q == len(runs) - 1 else (t, *more) for q, (t, *more) in enumerate(runs)], style) for x, _, runs, _, _ in writers] if ticks else []
                 if any(x < r.x0 < e + 1.5 and y - first["size"] < (r.y0 + r.y1) / 2 < y for (x, y, _), e in zip(ends, last) for r in ticks):
                     raise NoRoom("Il testo non entra nel suo spazio.")

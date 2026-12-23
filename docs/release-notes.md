@@ -78,6 +78,7 @@
 - **PDF fatti con altri programmi**: un bordo sotto il titolo non diventa più una fascia di colore che lo copre, i numeri
   di un elenco stanno accanto alla loro voce, un grafico con la griglia non è più preso per una tabella.
 - **Faccine e simboli matematici** scritti nel PDF si cercano e si copiano come sono (prima uscivano altri segni).
+- **Caselle spuntate**: nei moduli compilati le caselle spuntate e le scelte fatte restano tali anche in Word, Excel e testo.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

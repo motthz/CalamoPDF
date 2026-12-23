@@ -18,14 +18,21 @@ SIGNS = {"\uf0b7": "•", "\uf0a7": "▪", "\uf0d8": "➢", "\uf0fc": "✓", "\u
          "\uf076": "❖", "\uf0e0": "→", "\uf0e8": "➔", "\uf06e": "■", "\uf06c": "●", "\uf02d": "−", "\uf0fe": "☑", "\uf0fb": "✗"}
 BLANK = re.compile(r"[^\W_].*_{6,}\s*$")          # a line that ends with a blank to fill in
 LED = re.compile(r"[^\s.]\s*(\.{6,}|(\. ){5,})\s*(\w{1,5}|[€$]?\s*-?\d[\d.,]*\s*[€$%]?)\s*$")           # a line of an index, or of a price list: dots, and a number at the end
-MARK = re.compile(r"^\s*([☐•◦▪■●○‣∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
+MARK = re.compile(r"^\s*([☐☑•◦▪■●○‣∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|\[\d{1,3}\]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
 _control = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 
 def plain(text):
     """The text as it is written: no joined letters, signs that every font has."""
     text = _control.sub("", text)
-    return "".join(LIGATURES.get(c) or SIGNS.get(c) or c for c in text)
+    text = "".join(LIGATURES.get(c) or SIGNS.get(c) or c for c in text)
+    return shown(text[:-1]) + text[-1:]
+
+
+def shown(text):
+    """A hyphen for the one that some programs write at the end of a line, or inside a word: it is seen on
+    the page, but as a letter it would not be (join puts the word together)."""
+    return text.replace("\xad", "-")
 
 
 def _drawn(page):
@@ -405,7 +412,7 @@ def table_line(page, box):
     found = {}
     for d in PG.seen(page):
         r = _shown(page, d["rect"])
-        if r.x0 < box.x0 - 4 or r.y0 < box.y0 - 4 or r.x1 > box.x1 + 4 or r.y1 > box.y1 + 4:
+        if r.x0 < box.x0 - 4 or r.y0 < box.y0 - 4 or r.x1 > box.x1 + 4 or r.y1 > box.y1 + 4 or 3 < min(r.width, r.height) and max(r.width, r.height) < 15:       # (a box to tick)
             continue
         if d.get("color") and d["type"] != "f":
             key, much = (round(d.get("width") or 0.5, 1), tuple(d["color"])), sum(abs(i[2].x - i[1].x) + abs(i[2].y - i[1].y) if i[0] == "l" else r.width + r.height for i in d["items"])
@@ -575,7 +582,40 @@ def drawn_bullets(page):
             out.append((r, "•" if d["items"][0][0] == "c" and d.get("fill") else "◦" if d["items"][0][0] == "c" else "▪"))
         elif d["type"] == "s" and 7 < r.width < 15 and abs(r.width - r.height) < 1 and d["items"]:
             out.append((r, "○" if all(i[0] == "c" for i in d["items"]) else "☐"))
-    return out if len(out) < 400 else []
+    return _ticked(page, out) if len(out) < 400 else []
+
+
+def _ticked(page, dots):
+    """The dots of drawn_bullets, where a box or a circle with something drawn inside is one already ticked (☑, ●)."""
+    boxes = [(r, sign) for r, sign in dots if sign in "☐○■" and r.width > 6.5]
+    if not boxes:
+        return dots
+    light = lambda c: 1.0 if not c else sum(k * v for k, v in zip((0.3, 0.59, 0.11), c)) if len(c) == 3 else c[0]
+    drawn = [(d, _shown(page, d["rect"])) for d in PG.seen(page, True)]
+    drawn = [(d, q) for d, q in drawn if 2 < q.width < 18 and 2 < q.height < 18]
+    out, gone = [], []
+    for r, sign in sorted(boxes, key=lambda b: -b[0].width):
+        if any(g.contains(r) for g in gone):
+            continue
+        near = r + (-1, -1, 1, 1)
+        ground = next((light(d["fill"]) for d, q in drawn[::-1] if d.get("fill") and q.width > r.width * 0.92 and near.contains(q) and q.contains(r + (1.2, 1.2, -1.2, -1.2))), 1.0)
+        marks = []
+        for d, q in drawn:
+            plain = d["items"][0][0] == "re" or all(i[0] == "l" and (abs(i[1].x - i[2].x) < 0.3 or abs(i[1].y - i[2].y) < 0.3) for i in d["items"])
+            if not r.width * 0.25 < q.width < r.width * 1.1 or not (r + (-1.5, -2.5, 2.5, 1.5)).contains(q) or not r.contains(fitz.Point((q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2)):
+                continue
+            if q.width > r.width * 0.85 and (plain or sum(i[0] == "c" for i in d["items"]) > 3 and abs(q.width - q.height) < 0.5):
+                continue                            # (the box itself, its border)
+            if abs(light(d.get("fill") or d.get("color")) - ground) > 0.35:
+                marks.append(q)
+        bordered = any(d["type"] == "s" and near.contains(q) and q.width > r.width * 0.85 for d, q in drawn)
+        if marks:
+            out.append((r, "●" if sign == "○" else "☑"))
+            gone.append(near)
+        elif sign == "■" and ground > 0.6 and bordered:
+            out.append((r, "☐"))                   # (an empty one, slightly coloured)
+            gone.append(near)
+    return out + [(r, sign) for r, sign in dots if not any(g.contains(r) for g in gone)]
 
 
 def combs(page, lines):
@@ -611,7 +651,7 @@ def with_bullets(lines, dots):
     for l in lines:
         q = l["bbox"]
         high = q[3] - q[1]
-        dot = next(((r, c) for r, c in dots if 0 < q[0] - r.x1 < high * 1.6 and q[1] + high * 0.2 < (r.y0 + r.y1) / 2 < q[3] - high * 0.1), None)
+        dot = next(((r, c) for r, c in dots if (0 if c in "•◦▪" else -0.6) < q[0] - r.x1 < high * 1.6 and q[1] + high * 0.2 < (r.y0 + r.y1) / 2 < q[3] - high * 0.1), None)
         if dot and l["dir"][0] > 0.99 and not MARK.match("".join(s["text"] for s in l["spans"])):
             out.append(dict(l, spans=[dict(l["spans"][0], text=dot[1])], bbox=(dot[0].x0, q[1], dot[0].x1, q[3]), chars=None))
         out.append(l)
@@ -620,12 +660,12 @@ def with_bullets(lines, dots):
 
 def with_signs(lines, dots):
     """The lines of page_lines with the boxes to tick drawn before their words as letters (in a table)."""
-    dots = [(r, sign) for r, sign in dots if sign in "☐○■"]
+    dots = [(r, sign) for r, sign in dots if sign in "☐☑○●■"]
     out = []
     for l in lines if dots else ():
         chars = []
         for c in l["chars"]:
-            q, last = c[1], chars[-1][1].x1 if chars else l["bbox"].x0 - 40
+            q, last = c[1], next((k[1].x1 for k in chars[::-1] if not k[0].isspace()), l["bbox"].x0 - 40)
             dot = None if c[0].isspace() else next((d for d in dots if q.y0 < (d[0].y0 + d[0].y1) / 2 < q.y1 and 0 <= q.x0 - d[0].x1 + 1 < q.height
                                                     and d[0].x1 > last), None)
             if dot:
@@ -1110,16 +1150,39 @@ def _grids(page):
     return out
 
 
+def ticks(page):
+    """The boxes and circles to tick drawn on the page, each with the word right after it (or None)."""
+    boxes = [(r, sign) for r, sign in drawn_bullets(page) if sign in "☐☑○●" and r.width > 5.5]
+    words = [(_shown(page, w[:4]), w[4]) for w in page.get_text("words")] if boxes else []
+    out = []
+    for r, sign in boxes:
+        y = (r.y0 + r.y1) / 2
+        if any(r.contains(fitz.Point((q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2)) for q, _ in words):
+            continue                                # (ticked with a letter, "X")
+        after = [q for q, _ in words if q.y0 < y < q.y1 and -1 < q.x0 - r.x1 < max(r.width, q.height) * 1.6]
+        out.append((r, sign, min(after, key=lambda q: q.x0) if after else None))
+    return out
+
+
 def page_text(page):
     """The text of a page in the order it is read, a row of the page on a line: what is far
     apart on the row (the cells of a table, the sign of a list and its item) after a tab."""
-    blocks, turn = [], fitz.Matrix(page.rotation)
+    blocks, turn, signs = [], fitz.Matrix(page.rotation), ticks(page)
     for b in with_initials(PG.close_cells(page, PG.as_seen(PG.together(page.get_text("dict", flags=FLAGS), page, FLAGS), page)["blocks"], FLAGS)):      # (get_text(sort=True) is 16 times slower)
         lines = []
         for l in b.get("lines", []):
             text = plain("".join(s["text"] for s in l["spans"])).strip()
             if text:
-                lines.append((_shown(page, l["bbox"]), text, (fitz.Point(l["dir"]) * turn).x > 0.99))
+                box = _shown(page, l["bbox"])
+                text = shown(text)
+                own = [s for s in signs if s[2] and fitz.Point((s[2].x0 + s[2].x1) / 2, (s[2].y0 + s[2].y1) / 2) in box]
+                if own:                             # ("☑ yes ☐ no")
+                    at = sorted(_shown(page, w[:4]).x0 for w in page.get_text("words", clip=l["bbox"]))
+                    each = text.split(" ")
+                    for _, sign, q in sorted(own, key=lambda s: -s[2].x0):
+                        each.insert(min(sum(x < q.x0 - 0.5 for x in at), len(each)), sign)
+                    text = " ".join(each)
+                lines.append((box, text, (fitz.Point(l["dir"]) * turn).x > 0.99))
         if all(l[2] for l in lines):
             lines = stretched(lines, lambda l: l[0], lambda row: (row[0][0] | row[-1][0], " ".join(l[1] for l in row), True))
         for part in apart(lines, lambda l: l[0], lambda l: l[1]) if all(l[2] for l in lines) else [lines]:
@@ -1127,6 +1190,7 @@ def page_text(page):
             for r, _, _ in part:
                 box |= r
             blocks.append((box, part))
+    blocks += [(r, [(r, sign, True)]) for r, sign, q in signs if not q]
     for box, part in list(blocks):                  # a big title and, far from it on its row, one of some small lines: that goes with the others
         a, b = part[0], part[-1]
         if len(part) == 2 and a[2] and b[2] and b[0].x0 - a[0].x1 > box.width * 0.3 and a[0].height > b[0].height * 1.4 and any(

@@ -299,6 +299,11 @@ def tables(page):
                 less.add(k)
             elif hug and not any(not h and q[2] == fill and abs(q[1].y0 - r.y0) < 1 and abs(q[1].y1 - r.y1) < 1 for q, h in zip(fills, hugs)):
                 less.add(k)
+    # nor the boxes to tick in the cells: their sides are not the ones of the cells
+    small = [(k, d["rect"]) for k, d in enumerate(drawn) if 4 < d["rect"].width < 15 and abs(d["rect"].width - d["rect"].height) < 1]
+    if len(small) < 400:
+        less |= {k for k, r in small if any(i[0] == "c" for i in drawn[k]["items"])
+                 or not any(q != r and abs(q.width - r.width) < 1 and q.intersects(r + (-2, -2, 2, 2)) and not (abs(q.x0 - r.x0) < 2 and abs(q.y0 - r.y0) < 2) for _, q in small)}
     more = _stripes(page, [q for q in fills if q[0] not in less], drawn)
     kw = {"paths": [d for k, d in enumerate(drawn) if k not in less] + more} if less or more else {}
 
