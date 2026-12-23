@@ -1036,7 +1036,7 @@ class PdfToolsMixin:
     def _embed_missing_fonts(self, doc, progress=None):
         """Rewrite the text set in fonts that are not in the file with installed fonts that
         get embedded, at the same place, size and width. Returns the pages changed."""
-        from .document import REDACT_KW, _redact
+        from .document import REDACT_KW, _redact, fonts_of, plain_marks
         changed = []
         resolver = F.FontResolver(doc)
         from .document import text_width as length
@@ -1089,6 +1089,7 @@ class PdfToolsMixin:
                     r = fitz.Rect(r.x0 + r.width * 0.18, r.y0, r.x1 - r.width * 0.18, r.y1)
                 page.add_redact_annot(r)
             _redact(page, **REDACT_KW)
+            before = fonts_of(page)
             for l in todo:
                 dx, dy = l["dir"]
                 angle = -math.degrees(math.atan2(dy, dx))
@@ -1120,6 +1121,7 @@ class PdfToolsMixin:
                         tw.write_text(page)
                     else:
                         tw.write_text(page, morph=(o, m))
+            plain_marks(page, before)
             page.clean_contents()                  # the fonts no longer used leave the resources
             self._page_back(page, aside, cut, rot)
             changed.append(i)

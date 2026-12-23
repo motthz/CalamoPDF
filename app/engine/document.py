@@ -135,7 +135,39 @@ def _redact(page, keep_links=True, **kw):
             MK.show_links(page, links)
 
 
+_BF = re.compile(rb"(<[0-9a-f]{4}>\s*<)(00a0|00ad)(?=>)", re.I)
+
+
+def fonts_of(page):
+    return {f[0] for f in page.parent.get_page_fonts(page.number)}
+
+
+def plain_marks(page, before):
+    """Windows fonts draw the hyphen and the invisible one of the end of a line with the same
+    glyph (the space and the no-break space, too), and MuPDF records the wrong one: copied from
+    the PDF "e-mail" would be "email". The fonts just added to the page are told the common ones."""
+    doc = page.parent
+    for f in fonts_of(page) - before:
+        kind, val = doc.xref_get_key(f, "ToUnicode") if f else ("null", "")
+        if kind != "xref":
+            continue
+        x = int(val.split()[0])
+        data = doc.xref_stream(x) or b""
+        plain = {b"00a0": b"0020", b"00ad": b"002d"}
+        # (a font with a glyph for each says so already)
+        has = {k: re.search(rb"> ?<%s>\s*[\r\n]" % v, data, re.I) for k, v in plain.items()}
+        new = _BF.sub(lambda m: m.group() if has[m.group(2).lower()] else m.group(1) + plain[m.group(2).lower()], data)
+        if new != data:
+            doc.update_stream(x, new)
+
+
 def _write_upright(page, tw, opacity=-1, pre=None):
+    before = fonts_of(page)
+    _lay(page, tw, opacity, pre)
+    plain_marks(page, before)
+
+
+def _lay(page, tw, opacity=-1, pre=None):
     """Write a TextWriter filled in displayed coordinates so the text lands exactly there,
     reading horizontally, whatever the page rotation and cropbox.
 
@@ -158,6 +190,12 @@ def _write_upright(page, tw, opacity=-1, pre=None):
 
 
 def _write_hidden(page, tw):
+    before = fonts_of(page)
+    _lay_hidden(page, tw)
+    plain_marks(page, before)
+
+
+def _lay_hidden(page, tw):
     """Invisible (searchable) text, placed in displayed coordinates like _write_upright."""
     if not page.rotation and not bool(page.cropbox_position) and page.mediabox.y0 == 0:
         return tw.write_text(page, render_mode=3)
@@ -709,7 +747,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             # not something the user sees, so it is not offered for editing
             # the space and the no-break space are one glyph in the fonts of Windows, and come out
             # as the second: a line would be a single word that never wraps
-            spans = [dict(s, origin=tuple(fitz.Point(s["origin"]) * page.rotation_matrix), text=s["text"].replace("\xa0", " "))
+            spans = [dict(s, origin=tuple(fitz.Point(s["origin"]) * page.rotation_matrix), text=s["text"].replace("\xa0", " ").replace("\xad", "-"))
                      for s in l["spans"] if s["text"] and s.get("alpha", 255) > 0]
             if spans:
                 box = _shown(page, l["bbox"])
