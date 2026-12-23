@@ -115,11 +115,11 @@ def _paragraphs(b, upright):
             room = wide - (p[2] - p[0]) if middle else right - p[2]
             if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= p[2] - 2:       # the same row of the page
                 out[-1].append(("\t" if alone or q[0] - p[2] > h * 0.9 else " ", l))
-            elif own or _mark.match(text) or out[-1][-1][0] == "\t" and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
+            elif own or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
                 out[-1].append((" ", l))
-        prev, alone = l, bool(_mark.fullmatch(text.strip() + " ") or _mark.fullmatch(text.strip()))
+        prev, alone = l, l.get("sign") or bool(_mark.fullmatch(text.strip() + " ") or _mark.fullmatch(text.strip()))
     return out
 
 
@@ -187,6 +187,7 @@ def _set_in(lines):
 
 def _write_text(word, b, bb, gap, W, left, usable, edges=()):
     """A block of digital text: its paragraphs, with the font, size and colour of every piece."""
+    tall_ = 0.0
     upright = all(l["dir"][0] > 0.99 for l in b["lines"])
     whole = _set([l["bbox"] for l in b["lines"]]) if upright and len(b["lines"]) > 1 else "left"
     parts = _paragraphs(b, upright)
@@ -204,7 +205,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         first_in = _set_in(boxes) if upright and mode in ("left", "justify") and not any(j == "\t" for j, _ in lines) else 0
         if mode == "left" and len(boxes) > 1 and any(all(abs(q[2] - e) < 0.7 for q in boxes[:-1]) for e in edges):
             mode = "justify"                        # two lines say little alone: as the other paragraphs of the page
-        hang = len(lines) > 1 and lines[1][0] == "\t" and _mark.match(_line_text(lines[0][1]))
+        hang = len(lines) > 1 and lines[1][0] == "\t" and (lines[0][1].get("sign") or _mark.match(_line_text(lines[0][1])))
         indent = x0 - left
         if mode in ALIGN:
             para.alignment = ALIGN[mode]
@@ -236,6 +237,8 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             size = max(sp["size"] for sp in lines[0][1]["spans"])
             if size * 1.02 < step < size * 2 and all(len(q) == 1 for q in parts):
                 pf.line_spacing = Pt(step)
+        rows = sum(1 for k, (j, _) in enumerate(lines) if not k or j != "\t")
+        tall_ += rows * (pf.line_spacing.pt if isinstance(pf.line_spacing, Pt) or hasattr(pf.line_spacing, "pt") else 1.2 * max(sp["size"] for _, l in lines for sp in l["spans"]))
         for li, (join, l) in enumerate(lines):
             if join == "\t" and not hang and l["bbox"][0] - left > 1:            # side by side: where it was
                 if li == len(lines) - 1 and boxes[li][2] - left > usable * 0.95:       # up to the margin: it would not fit
@@ -256,6 +259,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
                     if para.text.count("\t") == 1:
                         pf.tab_stops.add_tab_stop(Pt(min(x1 - left, usable)), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
                     break
+    return tall_
 
 
 def _goes_on(one, two):
@@ -437,6 +441,81 @@ def _one_row(items):
     return out
 
 
+def _printed(items):
+    """The printed lines read on a scan as blocks of text, like those of a digital page: lines one
+    under the other, of the same size, are a paragraph. Their size is the one that makes them as
+    wide as they are on the page (the height of a box the OCR drew changes from line to line)."""
+    items, before = [], items
+    for it in before:                               # the pieces of a justified row
+        last = items[-1] if items else None
+        if it["kind"] == "ink" and it["line"].get("kind") == "print" and last and last.get("row") == it["row"]:
+            p, q = last["bbox"], it["bbox"]
+            items[-1] = dict(last, bbox=[p[0], min(p[1], q[1]), q[2], max(p[3], q[3])], wide=True,
+                             line=dict(last["line"], text=last["line"]["text"].strip() + " " + it["line"]["text"].strip()))
+        else:
+            items.append(it)
+    ink = [it for it in items if it["kind"] == "ink" and it["line"].get("kind") == "print"]
+    if not ink:
+        return items
+    font = fitz.Font("helv")
+    size = {}
+    for it in ink:
+        text, (x0, y0, x1, y1) = it["line"]["text"].strip(), it["bbox"]
+        size[id(it)] = min(max((x1 - x0) / max(font.text_length(text, 1) * 0.93, 0.1), (y1 - y0) * 0.6), (y1 - y0) * 1.15)
+    for part in {it["row"][0]: 0 for it in ink}:   # one paragraph, one size
+        own = [it for it in ink if it["row"][0] == part]
+        tell = [it for it in own if len(it["line"]["text"]) > 12 and not it.get("wide")]
+        if tell:
+            k = sorted(size[id(it)] for it in tell)[len(tell) // 2]
+            size.update({id(it): k for it in own})
+    order = sorted(ink, key=lambda it: size[id(it)])
+    groups = [[order[0]]] if order else []
+    for it in order[1:]:                            # sizes nearly the same are the same
+        if size[id(it)] < size[id(groups[-1][0])] * 1.18:
+            groups[-1].append(it)
+        else:
+            groups.append([it])
+    for group in groups:
+        long = [it for it in group if len(it["line"]["text"]) > 12] or group
+        own = sorted(size[id(it)] for it in long)[len(long) // 2]
+        for it in group:
+            size[id(it)] = round(min(max(own, 6), 40) * 2) / 2
+    same = lambda a, b: min(a[3], b[3]) - max(a[1], b[1]) > 0.5 * min(a[3] - a[1], b[3] - b[1])         # noqa: E731
+    for it in ink:                                  # a sign or two say little: as what follows on their row
+        if len(it["line"]["text"].strip()) < 4:
+            after = [o for o in ink if o["bbox"][0] >= it["bbox"][2] - 2 and len(o["line"]["text"]) > 3 and same(o["bbox"], it["bbox"])]
+            if after:
+                size[id(it)] = size[id(min(after, key=lambda o: o["bbox"][0]))]
+    out = []
+    for it in items:
+        if id(it) not in size:
+            out.append(it)
+            continue
+        q, k = [float(v) for v in it["bbox"]], size[id(it)]
+        mid = (q[1] + q[3]) / 2                     # as tall as a line of this size, not as its letters
+        q[1], q[3] = mid - k * 0.6, mid + k * 0.6
+        color = it["line"].get("feat", {}).get("ink")
+        color = (0, 0, 0) if color is None else [float(c) for c in color]
+        color = sum(int(min(max(c * 0.8, 0), 255)) << s for c, s in zip(color, (16, 8, 0))) if max(color) - min(color) > 22 else 0x1A1B20
+        span = {"text": it["line"]["text"].strip(), "font": "Calibri", "flags": 0, "size": k, "color": color, "origin": (q[0], q[3] - k * 0.2)}
+        line = {"bbox": tuple(q), "dir": (1.0, 0.0), "spans": [span], "chars": None, "sign": bool(re.fullmatch(r"\d{1,2}|[a-z]", span["text"]))}
+        last = out[-1] if out and out[-1].get("read") else None
+        if last:
+            above = last["block"]["lines"][-1]
+            p, step = above["bbox"], q[3] - above["bbox"][3]
+            before = last.get("step")
+            row = min(p[3], q[3]) - max(p[1], q[1]) > 0.5 * min(p[3] - p[1], q[3] - q[1]) and q[0] >= p[2] - 2
+            if row or above["spans"][0]["size"] == k and above["spans"][0]["color"] == color and 0.6 * k < step < 1.75 * k and (
+                    not before or abs(step - before) < k * 0.35) and it["row"][0] == last["part"] and min(p[2], q[2]) - max(p[0], q[0]) > 0:
+                last["block"]["lines"].append(line)
+                last["bbox"] = [min(last["bbox"][0], q[0]), min(last["bbox"][1], q[1]), max(last["bbox"][2], q[2]), max(last["bbox"][3], q[3])]
+                if not row:
+                    last["step"] = step
+                continue
+        out.append({"kind": "text", "bbox": q, "read": True, "part": it["row"][0], "block": {"type": 0, "lines": [line]}})
+    return out
+
+
 def _margins(session, first, run=None):
     """(left, top, right, bottom): the least room around what is written on the pages of a section,
     from this one to the last of the same size. (A cover does not decide for the pages after it.)"""
@@ -473,10 +552,19 @@ def _running(session, first):
         page = doc[pi]
         if abs(page.rect.width - size.width) > 1 or abs(page.rect.height - size.height) > 1:
             break
-        if session.ink.get(pi) or session._is_scan(page):
+        ink, rows = session.ink.get(pi), []
+        if ink:                                     # the lines read on a scan, a word after the other
+            words = []
+            for l in ink:
+                x0, y0, x1, y1 = (float(v) for v in l["bbox"])
+                text, far = l["text"].strip(), 0
+                for w in text.split():
+                    words.append((x0 + (x1 - x0) * far / len(text), y0, x0 + (x1 - x0) * (far + len(w)) / len(text), y1, w))
+                    far += len(w) + 1
+        elif session._is_scan(page):
             return {}
-        rows = []
-        words = [(*_on_page(page, w[:4]), w[4]) for w in page.get_text("words", flags=LK.FLAGS)]
+        else:
+            words = [(*_on_page(page, w[:4]), w[4]) for w in page.get_text("words", flags=LK.FLAGS)]
         for w in PG.by_rows(words, lambda w: w):
             if rows and min(rows[-1][0][3], w[3]) - max(rows[-1][0][1], w[1]) > 0.5 * min(rows[-1][0][3] - rows[-1][0][1], w[3] - w[1]):
                 rows[-1].append(w)
@@ -489,10 +577,15 @@ def _running(session, first):
     def alike(some, k):
         """Is the row k (from the top; negative, from the foot) the same in these pages? None, or what they say."""
         rows = [(pi, r[k]) for pi, r in some if len(r) >= (k + 1 if k >= 0 else -k)]
+        if session.ink and len(rows) == len(some):  # read on a scan: a dash or a number may be missing here and there
+            bare = {re.sub(r"[^a-zà-ÿ]", "", "".join(w[4] for w in r).lower()) for _, r in rows}
+            if len({tuple(w[4] for w in r) for _, r in rows}) > 1 and len(bare) == 1 and len(bare.pop()) > 8 and len({len(r) for _, r in rows}) > 1:
+                box = (min(w[1] for _, r in rows for w in r), max(w[3] for _, r in rows for w in r))
+                return {"number": None, "at": {}, "box": box} if (box[1] < size.height * 0.14 if k >= 0 else box[0] > size.height * 0.84) else None
         if len(rows) < len(some) or len({len(r) for _, r in rows}) != 1:
             return None
         edge = [min(w[1] for w in r) for _, r in rows]
-        if max(edge) - min(edge) > 2 or not (edge[0] < size.height * 0.14 if k >= 0 else edge[0] > size.height * 0.84):
+        if max(edge) - min(edge) > (6 if session.ink else 2) or not (edge[0] < size.height * 0.14 if k >= 0 else edge[0] > size.height * 0.84):
             return None
         number, at = None, {}
         for j, w in enumerate(rows[0][1]):
@@ -551,7 +644,7 @@ def _take_out(items, pi, run, first):
             away.setdefault(side, []).append(it)
             continue
         v, lines = run[side], it["block"]["lines"]
-        own = [l for l in lines if (l["bbox"][3] <= v["high"] + 1 if side == "top" else l["bbox"][1] >= v["high"] - 1)]
+        own = [l for l in lines if (l["bbox"][1] + l["bbox"][3] < v["high"] * 2 if side == "top" else l["bbox"][1] + l["bbox"][3] > v["high"] * 2)]
         others = [l for l in lines if l not in own]
         for some, to in ((own, away.setdefault(side, [])), (others, rest)):
             if some:
@@ -586,6 +679,10 @@ def _write_running(part, items, v, pi, W, left, usable, first=0.0):
     last = None
     for it in items:
         if it["kind"] == "text":
+            if v and v["number"] is not None:
+                for l in it["block"]["lines"]:
+                    if not l.get("chars") and l["bbox"][1] < v["at"][pi][3] and l["bbox"][3] > v["at"][pi][1]:
+                        l["spans"][0]["text"] = re.sub(rf"(?<!\d){pi + v['number']}(?!\d)", PAGE, l["spans"][0]["text"], count=1)
             _write_text(part, it["block"], it["bbox"], Pt(max(it["bbox"][1] - last, 0) if last else first), W, left, usable)
         else:
             para = part.paragraphs[-1] if last else part.add_paragraph()
@@ -668,6 +765,9 @@ def to_docx(session, path, progress=None):
         if progress:
             progress(pi, n)
         items, info = page_items(session, pi)
+        held = [fitz.Rect(it["bbox"]) for it in items if it.get("cut")]            # (what is in a picture taken from the scan is seen there)
+        items = _printed([it for it in items if it["kind"] != "ink" or not any(
+            abs(q & r) > abs(q) * 0.8 for q in [fitz.Rect(it["bbox"])] for r in held)])
         W, H = info["size"]
         if pi and (abs(W - size[0]) > 1 or abs(H - size[1]) > 1):
             sec = word.add_section(WD_SECTION.NEW_PAGE)          # a page of another size, or turned sideways
@@ -678,44 +778,46 @@ def to_docx(session, path, progress=None):
         size = (W, H)
         # the margins of the page are those of its text (Word has one for all the pages of a section)
         if pi == 0 or sec is not known:
-            run, began = _running(session, pi), pi
-            left, high, right, low = _margins(session, pi, run)
+            running, began = _running(session, pi), pi
+            left, high, right, low = _margins(session, pi, running)
             sec.top_margin, sec.bottom_margin = Pt(high), Pt(min(max(low * 0.5, 14), 40))
             sec.left_margin, sec.right_margin, known = Pt(left), Pt(right), sec
-            _number_from(sec, next((pi + v["number"] for v in run.values() if v["number"] is not None), pi + 1), pi)
-            sec.different_first_page_header_footer = any(not v["all"] for v in run.values())
+            _number_from(sec, next((pi + v["number"] for v in running.values() if v["number"] is not None), pi + 1), pi)
+            sec.different_first_page_header_footer = any(not v["all"] for v in running.values())
             if pi:
                 sec.header.is_linked_to_previous = sec.footer.is_linked_to_previous = False
-            if "top" in run:
-                sec.header_distance = Pt(run["top"]["far"])
-            if "foot" in run:
-                sec.footer_distance = Pt(max(H - run["foot"]["far"], 10))
-                sec.bottom_margin = Pt(H - run["foot"]["high"] + 2)
-        items, away = _take_out(items, pi, run, began)
-        for side, v in run.items():
+            if "top" in running:
+                sec.header_distance = Pt(running["top"]["far"])
+            if "foot" in running:
+                sec.footer_distance = Pt(max(H - running["foot"]["far"], 10))
+                sec.bottom_margin = Pt(H - running["foot"]["high"] + 2)
+        items, away = _take_out(items, pi, running, began)
+        for side, v in running.items():
             which = "header" if side == "top" else "footer"
             for part, page in ((which, began if v["all"] else began + 1), ("first_page_" + which, began)):
                 if pi == page and (part == which or v["all"] and sec.different_first_page_header_footer):
-                    _write_running(getattr(sec, part), copy.deepcopy(_one_row(away.get(side, []))), v, pi, W, left, W - left - right)
+                    _write_running(getattr(sec, part), copy.deepcopy(_one_row(_side_by_side(away.get(side, [])))), v, pi, W, left, W - left - right)
         items = _one_row(_side_by_side(items))
         usable = W - left - right
         columns = [(q[0], q[2]) for q in (it["bbox"] for it in items if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"])))
                    if q[0] - left > 20 and q[2] - q[0] < usable * 0.6]
         edges = [q[0][2] for q in (_ends(it["block"]["lines"]) for it in items if it["kind"] == "text") if len(q) > 2 and _set(q) == "justify"]
-        last_bottom = high
+        last_bottom, late = high, 0.0               # late: how much lower than on the page Word is by now
         row_para, row_bottom = None, None
         written = len(word.element.body)
         before = None                               # the text just written, if the last thing is text
         text_below, text_to = None, 0               # where the text just written ends, if the last thing is text
         for it in items:
             kind, bb = it["kind"], it["bbox"]
-            space = bb[1] - last_bottom             # (a little less where it is wide: the page must not spill over)
+            space = max(bb[1] - last_bottom, 0)
+            late, space = max(late - space, 0), max(space - late, 0)            # (a little less where it is wide: the page must not spill over)
             gap = Pt(max(0, min(space, 40), space - 12 - bb[1] * 0.06))
             if kind == "text":
                 # in a column what is set in is so from the side of the column, that becomes the margin
                 k = len(word.element.body) - 1      # (the last thing of the body is the section)
                 goes_on = before is not None and _goes_on(before, it)
-                _write_text(word, it["block"], bb, gap, W, max((a for a, b in columns if a - 3 <= bb[0] < b), default=left), usable, edges)
+                tall_ = _write_text(word, it["block"], bb, gap, W, max((a for a, b in columns if a - 3 <= bb[0] < b), default=left), usable, edges)
+                late = max(late + tall_ - bb[3] + bb[1], 0) if not goes_on else 0.0
                 if goes_on:
                     _put_together(word, k)
                 before = it
@@ -737,6 +839,7 @@ def to_docx(session, path, progress=None):
                     indent = bb[0] - left
                     if indent > 6:
                         para.paragraph_format.left_indent = Pt(min(indent, usable * 0.6))
+                    para.paragraph_format.line_spacing = Pt(max(bb[3] - bb[1], _font_size(l) * 1.1))       # (fonts of handwriting are very tall)
                 run = para.add_run(l["text"])
                 run.font.name = "Calibri" if printed else HAND_FONT
                 run.font.size = Pt(_font_size(l))
@@ -777,7 +880,7 @@ def to_docx(session, path, progress=None):
                     for ci, val in enumerate(row):
                         cell = tbl.cell(ri, ci)
                         cell.text = (val or "").replace("\n", " ")
-                        if ri == 0:
+                        if ri == 0 and len(rows) > 1:
                             for p in cell.paragraphs:
                                 for run in p.runs:
                                     run.bold = True
@@ -792,7 +895,7 @@ def to_docx(session, path, progress=None):
                                                      WD_ALIGN_PARAGRAPH.RIGHT if side > 0.65 else WD_ALIGN_PARAGRAPH.CENTER)
                 except Exception:
                     pass
-                last_bottom, row_para = bb[3], None
+                last_bottom, row_para, late = max(last_bottom, bb[3]), None, late + 4
             text_below = before = None
         if start:                                   # (a break in a paragraph of its own would leave an empty page after a full one)
             if len(word.element.body) == written:

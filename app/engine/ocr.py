@@ -985,10 +985,13 @@ def hand_score(rgb, text=""):
         res = np.abs(v - (k * xs + q))
         return float(np.percentile(res, 60)) / ref
 
-    base = float(np.clip((spread(bots) - 0.035) / 0.09, 0, 1))      # baseline drift
+    drift = spread(bots)
+    base = float(np.clip((drift - 0.035) / 0.09, 0, 1))             # baseline drift
     top = float(np.clip((spread(tops) - 0.10) / 0.18, 0, 1))        # x-height irregularity
     # cursive writing joins letters: many characters per connected column block
     per_seg = n_chars / len(segs)
     joined = float(np.clip((per_seg - 1.35) / 1.2, 0, 1))
     shape = 0.5 * base + 0.25 * top + 0.25 * joined
+    if not joined and drift < (0.065 if len(segs) > 9 else 0.03) and len(segs) > 6:
+        return min(shape, PRINT_BELOW - 0.01)                       # a coloured title: no pen writes this straight
     return float(max(shape, 0.85 * joined, colour))

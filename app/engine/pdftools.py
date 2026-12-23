@@ -1546,12 +1546,17 @@ class PdfToolsMixin:
                     # a read scan: its tables as rows (cells separated by tabs), the rest in order
                     from .layout import page_items
                     items, _ = page_items(self, i)
-                    out = []
+                    out, last, row = [], None, None
                     for it in items:
-                        if it["kind"] == "table":
+                        q, beside = it["bbox"], last
+                        last = q if it["kind"] == "ink" else None
+                        if last and beside and q[0] >= beside[2] - 2 and min(q[3], beside[3]) - max(q[1], beside[1]) > 0.5 * min(q[3] - q[1], beside[3] - beside[1]):
+                            out[-1] += (" " if it["row"] == row else "\t") + it["line"]["text"].strip()        # side by side on one row (the number and its item)
+                        elif it["kind"] == "table":
                             out += ["\t".join(c.replace("\n", " ") for c in row) for row in it["rows"]]
                         elif it["kind"] == "ink":
                             out.append(it["line"]["text"].strip())
+                            row = it["row"]
                         elif it["kind"] == "text":
                             out.append(" ".join("".join(sp["text"] for sp in l["spans"]).strip() for l in it["block"]["lines"]))
                     t = "\n".join(x for x in out if x.strip())

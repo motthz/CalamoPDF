@@ -390,6 +390,89 @@ def by_hand(rows):
     return True
 
 
+def gather(lines):
+    """The lines read on a scan (dictionaries with "bbox", "text", "kind", "feat") put together by
+    what they are part of, a paragraph or a column: [[line]], each in the order it is read. Two
+    columns stay apart where the white strip between them goes on for some rows."""
+    mid = lambda q: (q[1] + q[3]) / 2                                           # noqa: E731
+    lines = sorted(lines, key=lambda l: mid(l["bbox"]))
+    strips = []                                     # [x0, x1, y0, y1, rows]: white between two pieces of a row
+    for k, l in enumerate(lines):
+        a = l["bbox"]
+        beside = [m["bbox"] for m in lines[max(k - 10, 0):k + 11] if m is not l and _same_row(a, m["bbox"]) and m["bbox"][0] > a[2] - 1]
+        if not beside or len(l["text"].strip()) < 4:        # (the number of an item is no column)
+            continue
+        b = min(beside, key=lambda q: q[0])
+        high = min(a[3] - a[1], b[3] - b[1])
+        for s in strips:
+            x0, x1 = max(s[0], a[2]), min(s[1], b[0])
+            if x1 - x0 > high * 0.6 and a[1] - s[3] < high * 2.2:
+                s[:] = [x0, x1, s[2], max(a[3], b[3]), s[4] + 1]
+                break
+        else:
+            if b[0] - a[2] > high * 0.6:
+                strips.append([a[2], b[0], min(a[1], b[1]), max(a[3], b[3]), 1])
+    strips = [s for s in strips if s[4] > 3]
+    groups = []                                     # [[x0, y0, x1, y1], lines]
+
+    def fits(g, l):
+        """Is this line the next one of the paragraph, or one more piece of its last row?"""
+        (x0, _, x1, _), q, last = g[0], l["bbox"], g[1][-1]
+        p = last["bbox"]
+        high, was = q[3] - q[1], p[3] - p[1]
+        if l.get("kind") != last.get("kind") or not 0.5 < high / max(was, 0.1) < 2:
+            return False
+        row = [m["bbox"] for m in g[1][-12:] if _same_row(m["bbox"], q)]
+        if row:
+            if any(max(q[0], r[0]) < min(q[2], r[2]) - 1 for r in row) or max(q[0] - x1, x0 - q[2]) > high * 4:
+                return False
+        elif not 0 < mid(q) - mid(p) < max(high, was) * 1.9 or q[0] < x0 - high * 3 or q[0] > x1 - high * 0.5 or q[2] > x1 + high * (40 if len(g[1]) == 1 else 4):
+            return False
+        a, b = (m.get("feat", {}).get("ink") for m in (l, last))
+        if a is not None and b is not None and sum((float(v) - float(w)) ** 2 for v, w in zip(a, b)) ** 0.5 > 60:
+            return False
+        return not any(s[2] - 2 < mid(q) < s[3] + 2 and min(x0, q[0]) < (s[0] + s[1]) / 2 < max(x1, q[2]) for s in strips)
+    for l in lines:
+        q = l["bbox"]
+        g = next((g for g in groups[:-13:-1] if fits(g, l)), None)
+        if g:
+            g[1].append(l)
+            g[0] = [min(g[0][0], q[0]), min(g[0][1], q[1]), max(g[0][2], q[2]), max(g[0][3], q[3])]
+        else:
+            groups.append([list(q), [l]])
+    out = []
+    for _, group in groups:
+        rows = []
+        for l in group:
+            if rows and _same_row(rows[-1][-1]["bbox"], l["bbox"]):
+                rows[-1].append(l)
+            else:
+                rows.append([l])
+        out.append([l for row in rows for l in sorted(row, key=lambda l: l["bbox"][0])])
+    return out
+
+
+def whole_rows(group):
+    """The rows of a paragraph read on a scan, [[line]]: the pieces of a row (a justified one, with
+    wide spaces) are together if they go from side to side of the paragraph."""
+    x0, x1 = min(l["bbox"][0] for l in group), max(l["bbox"][2] for l in group)
+    rows = []
+    for l in group:
+        if rows and _same_row(rows[-1][-1]["bbox"], l["bbox"]) and l["bbox"][0] > rows[-1][-1]["bbox"][2] - 1:
+            rows[-1].append(l)
+        else:
+            rows.append([l])
+    out = []
+    for row in rows:
+        high = row[0]["bbox"][3] - row[0]["bbox"][1]
+        if len(row) > 1 and len(rows) > 2 and row[0]["bbox"][0] < x0 + high * 3 and row[-1]["bbox"][2] > x1 - high * 1.2 \
+                and max(b["bbox"][0] - a["bbox"][2] for a, b in zip(row, row[1:])) < high * 6 and len(row[0]["text"].strip()) > 2:
+            out.append(row)
+        else:
+            out += [[l] for l in row]
+    return out
+
+
 def tall(rows):
     """Is this text, [(box, line)], a paragraph? (Where there are some side by side the page has columns.)"""
     return sum(1 for (p, _), (q, _) in zip(rows, rows[1:]) if not _same_row(p, q)) > 1 and not by_hand(rows)

@@ -68,14 +68,29 @@ def _fit_lines(lab, stats, horizontal, min_len):
     return merged
 
 
-def scan_tables(rgb, zoom=ZOOM):
+def _thin(g, k, axis):
+    """How much darker every pixel is than what is beside it, for lines up to k px thick across axis:
+    a coloured cell is not a line, the line at its side is."""
+    def spread(a, how):
+        out = a.copy()
+        for d in range(1, k // 2 + 1):
+            fore, back = ([slice(d, None), slice(None, -d)] if axis == 0 else [(slice(None), slice(d, None)), (slice(None), slice(None, -d))])
+            how(out[fore], a[back], out=out[fore])
+            how(out[back], a[fore], out=out[back])
+        return out
+    return spread(spread(g, np.maximum), np.minimum) - g
+
+
+def scan_tables(rgb, zoom=ZOOM, boxes=False):
     """Tables ruled on a scanned page (printed, or drawn by hand and slanting):
     [{'bbox': [x0, y0, x1, y1] (points), 'h': [_Line], 'v': [_Line]}] with the lines in px
-    of the image, sorted; R rows have R + 1 horizontal lines, borders included."""
+    of the image, sorted; R rows have R + 1 horizontal lines, borders included.
+    boxes: also a frame around some text, and a single row of cells."""
     from .handwriting import HandwritingLibrary
     from .letters import _gray, paper
     g = _gray(rgb)
-    mask = (paper(g, int(10 * zoom)) - g > 35) & (g < 225)     # also light grey borders
+    dark = (paper(g, int(10 * zoom)) - g > 35) & (g < 225)     # also light grey borders
+    mask = dark & ((_thin(g, int(6 * zoom), 1) > 25) | (_thin(g, int(6 * zoom), 0) > 25))
     band = max(int(10 * zoom), 4)
     # a wavy line (crumpled paper, a hand-drawn border) drifts across rows: thickened
     # across its length, its pieces still fill the strips the line detector looks at
@@ -87,7 +102,7 @@ def scan_tables(rgb, zoom=ZOOM):
         thick_v[:, :-k] |= mask[:, k:]
     vert = WR.rules(thick_v, band, chain=3, fill=0.6, axes=(0,)) & mask
     horiz = WR.rules(thick_h, band, chain=3, chain_h=4, fill=0.6, axes=(1,)) & mask
-    H, W = mask.shape
+    H, W = dark.shape
     edge = 6 * zoom
     hs = [l for l in _fit_lines(*HandwritingLibrary._strokes(horiz), True, 50 * zoom)
           if edge < l.at((l.lo + l.hi) / 2) < H - edge]
@@ -123,7 +138,7 @@ def scan_tables(rgb, zoom=ZOOM):
             continue
         x0, x1 = min(h.lo for h in th), max(h.hi for h in th)
         y0, y1 = min(v.lo for v in tv), max(v.hi for v in tv)
-        if x1 - x0 < 80 * zoom or y1 - y0 < 30 * zoom:
+        if x1 - x0 < 80 * zoom or y1 - y0 < (14 if boxes else 30) * zoom:
             continue
         # rows: the lines across most of the table; columns: the lines down most of it
         th = [h for h in th if h.hi - h.lo >= (x1 - x0) * 0.4]
@@ -140,7 +155,7 @@ def scan_tables(rgb, zoom=ZOOM):
             tv.insert(0, _Line(0.0, x0, y0, y1))
         if tv[-1].at(cy) < x1 - tol:
             tv.append(_Line(0.0, x1, y0, y1))
-        if len(th) < 3 or len(tv) < 3:
+        if (len(th) < 3 or len(tv) < 3) and not (boxes and (x1 - x0) * (y1 - y0) < H * W * 0.3):
             continue                          # a box, not a table
         tables.append({"bbox": [x0 / zoom, y0 / zoom, x1 / zoom, y1 / zoom], "h": th, "v": tv, "zoom": zoom})
     return tables
@@ -267,7 +282,7 @@ def page_items(session, index, with_background=False):
     stables = []
     if scan and rgb is not None:
         try:
-            stables = scan_tables(rgb)
+            stables = scan_tables(rgb, boxes=True)
         except Exception:
             stables = []
         # text inside a scanned table: Calamo's lines, else the scanner's words
@@ -283,9 +298,9 @@ def page_items(session, index, with_background=False):
     for r, b in blocks:
         if tuple(r) not in used_boxes:
             items.append({"kind": "text", "bbox": list(r), "block": b})
-    for l in ink:
-        if tuple(l["bbox"]) not in used_boxes:
-            items.append({"kind": "ink", "bbox": list(l["bbox"]), "line": l})
+    for g in LK.gather([l for l in ink if tuple(l["bbox"]) not in used_boxes]):       # (in order also where there are columns)
+        q = [l["bbox"] for l in g]
+        items.append({"kind": "read", "bbox": [min(b[0] for b in q), min(b[1] for b in q), max(b[2] for b in q), max(b[3] for b in q)], "lines": g})
     if rgb is not None:
         pictures += [(r, png) for r, png in ((r, _cut(rgb, r)) for r in drawings) if png is not None]
     for r, png in pictures:
@@ -300,9 +315,11 @@ def page_items(session, index, with_background=False):
                 b = fitz.Rect(g["bbox"])
                 if any(abs(b & fitz.Rect(t["bbox"])) > abs(b) * 0.5 for t in stables):
                     continue
+                if sum(abs(q & b) for q in (fitz.Rect(l["bbox"]) + (-1, -1, 1, 1) for l in ink if l["text"].strip()) if q.intersects(b)) > abs(b) * 0.6:
+                    continue                        # words, that are there as text
                 img = _cut(rgb, b)
                 if img is not None:
-                    items.append({"kind": "image", "bbox": list(b), "png": img})
+                    items.append({"kind": "image", "bbox": list(b), "png": img, "cut": True})
         else:
             # nothing to read (a photo): the page stays a picture
             items.append({"kind": "image", "bbox": list(R), "png": _png(Image.fromarray(rgb))})
@@ -311,7 +328,10 @@ def page_items(session, index, with_background=False):
         text_boxes = [it["bbox"] for it in items if it["kind"] in ("ink", "text")]
         text_boxes += [list(b) for b in used_boxes]           # the text of the scanned tables too
         background = _without_text(rgb, text_boxes)
-    items = LK.reading_order(items, lambda it: it["bbox"], lambda it: it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"])))
+    items = LK.reading_order(items, lambda it: it["bbox"], lambda it: it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"]))
+                             or it["kind"] == "read" and LK.tall([(l["bbox"], l["text"]) for l in it["lines"]]))
+    items = [p for it in items for p in ([it] if it["kind"] != "read" else
+             [{"kind": "ink", "bbox": list(l["bbox"]), "line": l, "row": (id(it), n)} for n, row in enumerate(LK.whole_rows(it["lines"])) for l in row])]
     return items, {"scan": scan, "background": background, "size": (R.width, R.height)}
 
 
