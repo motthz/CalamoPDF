@@ -624,6 +624,12 @@ class PdfToolsMixin:
                 x = w[2]
             return " ".join(out).strip(" :;,.")[:40]
 
+        def label_box(r):
+            """After a box to tick, just before it, or what its row begins with (in a table)."""
+            row = sorted([w for w in words if w[2] <= r.x0 and min(w[3], r.y1) - max(w[1], r.y0) > 0.4 * (w[3] - w[1])], key=lambda w: w[0])
+            n = next((k for k in range(1, len(row)) if row[k][0] - row[k - 1][2] > 8), len(row))
+            return label_right(r) or label_left(r, 15) or " ".join(w[4] for w in row[:n]).strip(" :;,.")[:40]
+
         def label_above(r):
             above = [w for w in words if w[3] <= r.y0 + 2 and r.y0 - w[3] < 18 and w[0] < r.x1 and w[2] > r.x0]
             above.sort(key=lambda w: (-w[3], w[0]))
@@ -662,7 +668,7 @@ class PdfToolsMixin:
                             side = min(r.width, r.height, size) * 0.85
                             cx, cy = (r.x0 + r.x1) / 2, base - size * 0.35
                             box = fitz.Rect(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
-                            cands.append(("checkbox", box, label_right(box)))
+                            cands.append(("checkbox", box, label_box(box)))
                             k += 1
                             continue
                         if c in "_.…":
@@ -670,6 +676,9 @@ class PdfToolsMixin:
                             while j < len(chars) and chars[j]["c"] == c:
                                 j += 1
                             n = j - k
+                            if c != "_" and re.fullmatch(r"[\s.\u2026]*[\divxlc]{1,5}\s*", "".join(q["c"] for q in chars[j:])):
+                                k = j                   # an index: the dots go to the number of a page
+                                continue
                             within = k and chars[k - 1]["c"] == "(" and j < len(chars) and chars[j]["c"] == ")"
                             if (c == "_" and (n >= 4 or n >= 2 and within)) or (c == "." and n >= 6) or (c == "…" and n >= 2):
                                 r = fitz.Rect(chars[k]["bbox"])
@@ -677,7 +686,7 @@ class PdfToolsMixin:
                                     r |= fitz.Rect(ch["bbox"])
                                 if r.width >= (10 if within else 24):
                                     box = fitz.Rect(r.x0, base - size * 1.05, r.x1, base + size * 0.3)
-                                    cands.append(("text", box, label_left(box)))
+                                    cands.append(("text", box, label_left(box) or (label_above(box) if c == "_" else "")))
                             k = j
                             continue
                         k += 1
@@ -693,6 +702,16 @@ class PdfToolsMixin:
         except Exception:
             drawings = []
         for d in drawings:
+            r = fitz.Rect(d["rect"])
+            if d["type"] == "s" and 7 < r.width < 20 and abs(r.width - r.height) < 1 and any(i[0] == "c" for i in d["items"]):
+                cands.append(("checkbox", r, label_box(r)))       # a box with round corners, or a circle
+                continue
+            if len(d["items"]) > 3 and any(i[0] in ("c", "qu") or i[0] == "l" and min(abs(i[1].x - i[2].x), abs(i[1].y - i[2].y)) > 1 for i in d["items"]):
+                # a shape: its sides are not lines to write on; one with round corners may be a box
+                straight = sum(max(abs(i[1].x - i[2].x), abs(i[1].y - i[2].y)) for i in d["items"] if i[0] == "l")
+                if "s" in d["type"] and straight > (r.width + r.height) * 1.5 and any(i[0] == "c" for i in d["items"]) and not (d.get("fill") and sum(d["fill"][:3]) < 2.4):
+                    boxes.append(r)
+                continue
             for it in _sides_as_box(d["items"]):
                 if it[0] == "l":
                     p, q = it[1], it[2]
@@ -728,13 +747,19 @@ class PdfToolsMixin:
                 k = j
         for r in boxes:
             if 6 <= r.width <= 20 and 6 <= r.height <= 20 and abs(r.width - r.height) < 3:
-                cands.append(("checkbox", fitz.Rect(r), label_right(r)))
+                cands.append(("checkbox", fitz.Rect(r), label_box(r)))
             elif r.width >= 60 and 12 <= r.height <= 300:
                 inner = fitz.Rect(r.x0 + 2, r.y0 + 2, r.x1 - 2, r.y1 - 2)
                 if not any(_overlaps(t, inner, 0.2) for t in text_boxes) and (r.height <= 60 or label(r) and r.width > 150 and not any(
                         r.intersects(q) for q in pictures) and not any(q != r and q in r for q in boxes)):
                     cands.append(("area" if r.height > 34 else "text", inner, label(r)))
-        for x0, x1, y in hlines:
+        whole = []                                      # (the row of a table may be drawn a cell at a time)
+        for x0, x1, y in sorted(hlines, key=lambda h: (round(h[2]), h[0])):
+            if whole and abs(whole[-1][2] - y) < 0.8 and x0 - whole[-1][1] < 1:
+                whole[-1] = (whole[-1][0], max(x1, whole[-1][1]), y)
+            else:
+                whole.append((x0, x1, y))
+        for x0, x1, y in whole:
             # a line of a table (with vertical lines at its ends) is not a line to write on
             if any(abs(vx - x0) < 2.5 or abs(vx - x1) < 2.5 for vx, vy0, vy1 in vlines if vy0 - 2 <= y <= vy1 + 2):
                 continue
@@ -742,6 +767,10 @@ class PdfToolsMixin:
             # a line under some text is an underline: the place is taken
             if any(_overlaps(t, box, 0.25) for t in text_boxes):
                 continue
+            if x1 - x0 > page.rect.width * 0.7 and not label_left(box) \
+                    and not any(abs(h[0] - x0) < 3 and abs(h[1] - x1) < 3 and 8 < abs(h[2] - y) < 45 for h in whole) \
+                    and not any(w[4].endswith(":") and 0 <= y - w[3] < 30 for w in words):
+                continue                                # from side to side, alone: it divides the page
             cands.append(("text", box, label(box)))
 
         cands += [("text", r, label_left(r, 160)) for r in cells]
@@ -970,7 +999,7 @@ class PdfToolsMixin:
                 for b in d["blocks"]:
                     if b.get("type") != 0:
                         continue
-                    blines = b["lines"]
+                    blines = LK.stretched(b["lines"], lambda l: l["bbox"], LK.one_line) if all(l["dir"][0] > 0.99 for l in b["lines"]) else b["lines"]
                     for l in blines:
                         if fields and any(f.contains(fitz.Point((l["bbox"][0] + l["bbox"][2]) / 2, (l["bbox"][1] + l["bbox"][3]) / 2)) for f in fields):
                             continue
@@ -999,13 +1028,21 @@ class PdfToolsMixin:
             repeated = Counter(t for _, _, t, _, _, _ in lines)
             npages = len(self.doc)
             cands = []
-            for i, box, text, size, bold, nb in lines:
+            last = None
+            for at, (i, box, text, size, bold, nb) in enumerate(lines):
                 if len(text) < 3 or len(text) > 90 or re.fullmatch(r"[\d\s.,/-]+", text):
                     continue
                 if npages > 2 and repeated[text] > max(2, npages * 0.3):
                     continue                          # running headers and footers
                 if size >= body * 1.18 or (bold and size >= body * 0.98 and nb <= 2 and len(text) < 70):
-                    cands.append((i, box, text, size, bold))
+                    if cands and last is lines[at - 1] and last[0] == i and last[3:5] == (size, bold) and -size < box[1] - last[1][3] < size * 0.7 \
+                            and box[1] > last[1][1] + size * 0.5 and min(box[2], last[1][2]) > max(box[0], last[1][0]) and len(cands[-1][2] + text) < 120 \
+                            and (len(last[2]) > 20 and (last[2] + text).isupper() or not LK.by_hand([(last[1], last[2]), (box, text)])):
+                        before, between = LK.join(cands[-1][2], text)       # a title on two lines
+                        cands[-1] = (i, tuple(fitz.Rect(cands[-1][1]) | box), before + between + text, size, bold)
+                    else:
+                        cands.append((i, box, text, size, bold))
+                    last = lines[at]
             if not cands:
                 return []
             # from the top of the page down, whatever the order they were written in; a page in
@@ -1024,11 +1061,12 @@ class PdfToolsMixin:
                     continue
                 r = self._shown(self.doc[i], fitz.Rect(box))
                 out.append({"level": lvl, "title": re.sub(r"\s+", " ", text), "page": i, "to": [0, round(max(r.y0 - 12, 0), 2)]})
-            low = min(o["level"] for o in out)
-            prev = 0
+            above = []                                    # (titles that look the same are on the same level)
             for o in out:
-                o["level"] = max(1, min(o["level"] - low + 1, prev + 1))
-                prev = o["level"]
+                while above and above[-1] >= o["level"]:
+                    above.pop()
+                above.append(o["level"])
+                o["level"] = len(above)
             return out[:300]
 
     # ================================================================== links
