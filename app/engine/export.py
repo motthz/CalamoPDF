@@ -1373,12 +1373,17 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
                 off = next((x0 - left for x0, x1 in columns if not inside and x0 - 12 < bb[0] and bb[2] < x1 + 12), 0)
                 bb = [bb[0] - off, bb[1], bb[2] - off, bb[3]]               # (in the second column of an article)
                 w = min(bb[2] - bb[0], usable)
-                if beside and min(beside[3], bb[3]) - max(beside[1], bb[1]) > (bb[3] - bb[1]) * 0.7 and bb[0] >= beside[2] - 1 and bb[2] - beside[0] < usable + 4:
+                if beside and min(beside[3], bb[3]) - max(beside[1], bb[1]) > (bb[3] - bb[1]) * 0.7 and bb[0] >= beside[2] - 1 and bb[2] - beside[0] < usable + 12:
                     para = word.paragraphs[-1]          # one beside the other
+                    past = bb[2] - left - usable + 1    # (a little wider than the words above: into the margin)
+                    if not inside and 1 < past < 13:
+                        para.paragraph_format.right_indent = Pt(-past)
+                    else:
+                        past = 0
                     if para.alignment in (None, WD_ALIGN_PARAGRAPH.LEFT) and bb[0] - beside[2] > 2:
                         para.add_run("\t").font.size = Pt(4)
                         para.paragraph_format.tab_stops.add_tab_stop(Pt(bb[0] - left))
-                        w = min(w, left + usable - bb[0] - 1)
+                        w = min(w, left + usable + past - bb[0] - 1)
                     else:
                         para.add_run(" " * max(round((bb[0] - beside[2]) / 6), 1)).font.size = Pt(11)
                     _picture(para.add_run(), it["png"], w)

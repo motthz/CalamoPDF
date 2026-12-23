@@ -389,6 +389,42 @@ def _apart(b):
     return out
 
 
+def _whole_rows(page, blocks):
+    """The rows of some amounts beside their names ("VAT 22 %   € 380,39") as a block each: where the words of a row leave
+    no space before the amount, MuPDF takes that row, the amount of the one before and the name of the next for a paragraph."""
+    if page.rotation:
+        return blocks
+    flat = lambda b: b.get("type") == 0 and b["lines"] and all(l["dir"][0] > 0.99 and l["spans"] for l in b["lines"])       # noqa: E731
+    base = lambda l: l["spans"][0]["origin"][1]                 # noqa: E731
+    whole = lambda b, ls: dict(b, lines=ls, bbox=(min(l["bbox"][0] for l in ls), min(l["bbox"][1] for l in ls), max(l["bbox"][2] for l in ls), max(l["bbox"][3] for l in ls)))       # noqa: E731
+    out = list(blocks)
+    for b in blocks:
+        if not flat(b) or not 1 < len(b["lines"]) < 9:
+            continue
+        first, rest = b["lines"][0], b["lines"][1:]
+        size, x0 = first["spans"][0]["size"], min(l["bbox"][0] for l in rest)
+        if first["bbox"][0] - x0 < size * 3 or not re.search(r"\d", "".join(s["text"] for s in first["spans"])):
+            continue
+        near = [o for o in out if o is not b and flat(o) and len(o["lines"]) == 1]
+        mate = next((o for o in near if abs(base(o["lines"][0]) - base(first)) < 1 and abs(o["bbox"][0] - x0) < 2 and o["bbox"][2] < first["bbox"][0] - size * 0.3), None)
+        if mate is None:
+            continue
+        rows, gone = [whole(b, [mate["lines"][0], first])], [mate]
+        for l in rest:
+            if rows and len(rows) > 1 and abs(base(rows[-1]["lines"][-1]) - base(l)) < 1:
+                rows[-1] = whole(b, [*rows[-1]["lines"], l])
+                continue
+            side = next((o for o in near if o is not mate and abs(base(o["lines"][0]) - base(l)) < 1 and o["bbox"][0] > l["bbox"][2] + size * 0.3), None)
+            gone += [side] if side else []
+            rows.append(whole(b, [l, side["lines"][0]] if side else [l]))
+        if len(gone) < 2:                           # (a paragraph after it: it stays one)
+            rows = [rows[0], whole(b, rest)]
+        k = next(k for k, o in enumerate(out) if o is b)
+        out[k:k + 1] = rows
+        out = [o for o in out if not any(o is g for g in gone)]
+    return out
+
+
 def _other_side(page, b):
     """The parts of a text block that are in different places of the page (the number of an invoice
     and the address on the other side: MuPDF puts together what follows in the file)."""
@@ -1166,7 +1202,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         out = [q for b in PG.close_cells(page, read, flags) for q in _apart(b)]
         out = [q for b in out for q in _other_side(page, b)]
         out = [q for b in out for q in _other_cell(page, b)]
-        out = [q for b in out for q in _other_box(page, b)]
+        out = _whole_rows(page, [q for b in out for q in _other_box(page, b)])
         for k, b in enumerate(out):
             if b.get("type") == 0 and len(b["lines"]) > 1:
                 # the first line, written again, comes after the others

@@ -1212,10 +1212,14 @@ def reading_order(items, box, tall):
                     # lines with wide spaces between them, each a paragraph of its own: two lists
                     # side by side, if hardly any row of one is a row of the other
                     few, many = sorted((left, right), key=len)
+                    # (the round portrait or the big title of a card beside them is no row)
+                    usual = sorted(box(i)[3] - box(i)[1] for i in group)[len(group) // 2]
+                    row = [i for i in many if box(i)[3] - box(i)[1] < usual * 1.8]
+                    more, many = len(few) < len(many), row if len(row) > 2 and len(group) < 11 else many
                     off = [min(((box(i)[1] + box(i)[3] - box(j)[1] - box(j)[3]) / 2 for j in many), key=abs) for i in few]
                     apart = sum(all(abs(box(i)[1] - box(j)[1]) > 3 and abs(box(i)[3] - box(j)[3]) > 3 for j in many) for i in few)
                     if (apart > 0.7 * len(few) or sum(abs(v) > 1.8 for v in off) > max(5, 0.6 * len(few)) and max(off) - min(off) > 8) \
-                            and (len(few) < len(many) or max(off) - min(off) > 2):         # (else small names beside large values)
+                            and (more or max(off) - min(off) > 2):         # (else small names beside large values)
                         return left, right
             reach = x1 if reach is None else max(reach, x1)
         return None
