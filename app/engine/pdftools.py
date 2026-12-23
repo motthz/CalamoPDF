@@ -1165,7 +1165,8 @@ class PdfToolsMixin:
                         if tuple(round(v) for v in l["dir"]) != way[0][0]:
                             bold = False            # (the name of a room written upwards)
                         if n == 0 and bold and len(blines) > 2 and not heavy[1] and blines[1]["bbox"][1] > l["bbox"][3] - size * 0.5 and text[-1] not in ".,;:":
-                            heads[len(lines)] = not LK.by_hand(LK.said(blines[1:]))
+                            # (an invoice has its number and its date under its name)
+                            heads[len(lines)] = not LK.by_hand(LK.said(blines[1:])) or all(re.match(r"\s*(n\.|nr\.|del|dal) ?\d", t) for _, t in LK.said(blines[1:]))
                         lines.append((i, l["bbox"], text, round(size, 1), bold, len(blines)))
             if not sizes:
                 return []

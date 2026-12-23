@@ -801,6 +801,10 @@ def find(page, lines, flags):
                 continue
             found.append({"kind": "rule", "rect": r, "d": d, "others": [q for q in rows if q is not r],
                           "thick": max(r.height, (d.get("width") or 0) if d.get("color") else 0)})
+    from .looks import _rows_of_dots
+    for r, thick, color in _rows_of_dots(page, 5):          # (a dotted underline, as the browsers draw it)
+        if area.y0 < r.y0 < area.y1 and r.x0 > area.x0 and r.x1 < area.x1:
+            found.append({"kind": "rule", "rect": r + (0, 0, 0, thick), "d": {"fill": color}, "others": [], "thick": thick, "dots": True})
     for l in page.get_links():
         r = fitz.Rect(l["from"])
         if l.get("xref") and (r & area).is_valid and not (r & area).is_empty:
@@ -940,7 +944,8 @@ def place(page, marks, where, color=None):
         for m, _ in rules if not gone else ():
             r, t = m["rect"], m["thick"] / 2 + 0.4
             mid = (r.y0 + r.y1) / 2
-            page.add_redact_annot(_to_text(page, fitz.Rect(r.x0 - t, mid - t, r.x1 + t, mid + t)), fill=False)
+            by = t + (m["thick"] if m.get("dots") else 0)            # (the last dot may be cut)
+            page.add_redact_annot(_to_text(page, fitz.Rect(r.x0 - by, mid - t, r.x1 + by, mid + t)), fill=False)
         if not gone:
             _redact(page, **NO_TEXT)
         for m, to in rules:
@@ -952,6 +957,13 @@ def place(page, marks, where, color=None):
             for r in to:
                 t = m["thick"] * m.get("k", 1.0)
                 mid = (r.y0 + r.y1) / 2
+                if m.get("dots"):
+                    pen, step = page.new_shape(), max(t * 2, 0.4)
+                    for n in range(max(round((r.width + t) / step), 1)):
+                        pen.draw_rect(_unrot(page, fitz.Rect(r.x0 + n * step, mid - t / 2, r.x0 + n * step + t, mid + t / 2)))
+                        pen.finish(color=None, fill=shade, width=0)
+                    pen.commit()
+                    continue
                 page.draw_rect(_unrot(page, fitz.Rect(r.x0, mid - t / 2, r.x1, mid + t / 2)), color=None, fill=shade,
                                fill_opacity=d.get("fill_opacity") or d.get("stroke_opacity") or 1)
     if any(m["kind"] == "note" for m, _ in todo):

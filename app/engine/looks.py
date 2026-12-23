@@ -92,6 +92,19 @@ def _solid(d):
     return area > abs(fitz.Rect(d["rect"])) * 0.7
 
 
+def _under_words(page, lines):
+    """The rows of little squares the browsers draw under some words, dotted: [(box, thickness, colour)]. Not a longer
+    one, to write on (dotted)."""
+    out = []
+    for box, thick, color in _rows_of_dots(page):
+        for l in lines:
+            b = _shown(page, l["bbox"])
+            if b.x0 - 1 < box.x0 and box.x1 < b.x1 + 1 and b.y1 - b.height * 0.35 < box.y0 < b.y1 + 2:
+                out.append((box, thick, color))
+                break
+    return out
+
+
 def _joined(rules):
     """A line drawn cell by cell is one."""
     out = []
@@ -130,10 +143,21 @@ def rules_apart(page, lines, taken):
 def dotted(page, lines, taken):
     """The lines across the page made of dots, each a little square of its own (as the browsers draw them), to write
     on or between two parts: [(box, thickness, colour)]. Not those between a dish and its price."""
+    out = []
+    for box, thick, color in _rows_of_dots(page):
+        if box.width > 60 and not any(box.x0 < q[2] + 3 and box.x1 > q[0] - 3 and box.y0 < q[3] + 3 and box.y1 > q[1] - 3 for q in taken) \
+                and (any(box.x0 - 3 < l["bbox"].x0 and l["bbox"].x1 < box.x1 + 3 and l["bbox"].y1 - l["bbox"].height * 0.3 < box.y0 < l["bbox"].y1 + 3 and l["bbox"].width < box.width - 6 for l in lines)    # (under what is written on it)
+                     or not any(l["bbox"].y0 < box.y0 < l["bbox"].y1 + 2 and l["bbox"].x0 < box.x1 + 20 and l["bbox"].x1 > box.x0 - 20 for l in lines)):
+            out.append((box, thick, color))
+    return out
+
+
+def _rows_of_dots(page, least=15):
+    """Little squares in a row, more than so many: [(box, thickness, colour)]."""
     rows, out = {}, []
     for d in PG.seen(page, True):
         r = _shown(page, d["rect"])
-        if d.get("fill") and 0.3 < r.height < 2.4 and r.width < 2.4 and abs(r.width - r.height) < 0.4:
+        if d.get("fill") and 0.3 < r.height < 2.4 and r.width < 2.4 and -0.4 < r.width - r.height < max(0.4, r.height * 1.1):
             rows.setdefault((round(r.y0, 1), d["fill"]), []).append(r)
     for (_, color), dots in rows.items():
         dots.sort(key=lambda r: r.x0)
@@ -142,11 +166,8 @@ def dotted(page, lines, taken):
             if r and (not run or r.x0 - run[-1].x1 < max(r.width * 3, 3)):
                 run.append(r)
                 continue
-            box = fitz.Rect(run[0].x0, run[0].y0, run[-1].x1, run[0].y1)
-            if len(run) > 15 and box.width > 60 and not any(box.x0 < q[2] + 3 and box.x1 > q[0] - 3 and box.y0 < q[3] + 3 and box.y1 > q[1] - 3 for q in taken) \
-                    and (any(box.x0 - 3 < l["bbox"].x0 and l["bbox"].x1 < box.x1 + 3 and l["bbox"].y1 - l["bbox"].height * 0.3 < box.y0 < l["bbox"].y1 + 3 for l in lines)    # (under what is written on it)
-                         or not any(l["bbox"].y0 < box.y0 < l["bbox"].y1 and l["bbox"].x0 < box.x1 + 20 and l["bbox"].x1 > box.x0 - 20 for l in lines)):
-                out.append((box, run[0].height, color))
+            if len(run) > least:
+                out.append((fitz.Rect(run[0].x0, run[0].y0, run[-1].x1, run[0].y1), run[0].height, color))
             run = [r] if r else []
     return out
 
@@ -155,8 +176,8 @@ def page_lines(page):
     """The lines of the page: {"bbox", "chars": [(character, box, span, look)]}, displayed
     coordinates; look = (underlined, struck, colour behind or None)."""
     rules, areas = _drawn(page)
-    rules, out, seen = _joined(rules), [], None
     text = PG.as_seen(PG.together(page.get_text("rawdict", flags=FLAGS)), page)["blocks"]
+    rules, out, seen = _joined(rules + _under_words(page, [l for b in text for l in b.get("lines", [])])), [], None
     pale = lambda s: min(s["color"] >> 16, s["color"] >> 8 & 255, s["color"] & 255) > 200      # noqa: E731
     if areas or any(pale(s) for b in text for l in b.get("lines", []) for s in l["spans"]):      # what is really seen: an area may be cut or covered
         pix = page.get_pixmap(dpi=108, alpha=False, colorspace=fitz.csRGB)
@@ -338,6 +359,10 @@ def _cell_joins(lines, box):
     edge = max(min(min(e[0] for e in ends) - box.x0, box.x1 - max(e[1] for e in ends)), 0)
     if len({round(e[0]) for e in ends}) > 1 or edge > box.width * 0.2:      # lines in the middle: the room beside them is no margin
         edge = min(edge, 8)
+    # lines that begin together, the longest as wide as the cell: it was made for them
+    left, right = min(e[0] for e in ends) - box.x0, box.x1 - max(e[1] for e in ends)
+    made = len(ends) > 2 and max(e[0] for e in ends) - min(e[0] for e in ends) < 0.5 and abs(left - right) < 0.5 and all(any(c[0].isspace() for c in l) for l in lines) \
+        and max(e[1] for e in ends) - min(e[1] for e in ends) > 6 and box.width < 150
     out = [""]
     for k, l, p, q in zip(lines, lines[1:], ends, ends[1:]):
         text, high = "".join(c[0] for c in l), min(p[3] - p[2], q[3] - q[2])
@@ -345,7 +370,7 @@ def _cell_joins(lines, box):
         same = min(p[3], q[3]) - max(p[2], q[2]) >= high * 0.5
         fits = (q[1] - q[0]) * (len(word) + 1) / max(len(text), 1) < box.width - 2 * edge - (p[1] - p[0]) - high * 0.5
         big, other = (max((c[2]["size"] for c in t if c[0].strip()), default=1) for t in (k, l))
-        if not same and max(big, other) > min(big, other) * 1.15:
+        if not same and (made or max(big, other) > min(big, other) * 1.15):
             out.append("\n")                        # a name and what is written small under it
             continue
         out.append(" " if same or cut_word("".join(c[0] for c in k), text) or not (fits or MARK.match(text)) else "\n")
@@ -940,7 +965,7 @@ def by_hand(rows):
     if not 0 < len(rows) < 7:
         return False
     right, wide = max(r[2] for r, _ in rows), max(r[2] for r, _ in rows) - min(r[0] for r, _ in rows)
-    if len(rows) > 1 and wide < max(230, 17 * (rows[0][0][3] - rows[0][0][1])) and all(re.match(r"\s*([^\Wa-zà-ÿ_]|\+\d|\S+@|www\.|http|[\w-]+(\.[\w-]+)*\.[a-z]{2,}(/\S*)?\s*$)", t) for _, t in rows):
+    if len(rows) > 1 and wide < max(230, 17 * (rows[0][0][3] - rows[0][0][1])) and all(re.match(r"\s*([^\Wa-zà-ÿ_]|\+\d|(?:del|dal|al|n\.|nr\.|pag\.|rev\.|vers?\.) ?\d|\S+@|www\.|http|[\w-]+(\.[\w-]+)*\.[a-z]{2,}(/\S*)?\s*$)", t) for _, t in rows):
         return True
     for (p, a), (q, b) in zip(rows, rows[1:]):
         word = (b.split() or [""])[0]

@@ -423,6 +423,12 @@ def _other_cell(page, b):
     ls = b.get("lines", []) if b.get("type") == 0 else []
     if not 3 <= len(ls) < 12 or page.rotation or any(l["dir"][0] < 0.99 for l in ls):
         return [b]
+    size = lambda l: max(s["size"] for s in l["spans"])        # noqa: E731
+    n = next((k for k in range(2, len(ls)) if size(ls[k]) * 1.8 < size(ls[0])), 0)
+    if n and all((size(l) * 1.8 < size(ls[0])) == (k >= n) for k, l in enumerate(ls)) and max(l["bbox"][2] for l in ls[:n]) <= min(l["bbox"][0] for l in ls[n:]):
+        # the big numbers of some steps, one under the other, and what is written beside the last
+        return [dict(b, lines=g, bbox=(min(l["bbox"][0] for l in g), min(l["bbox"][1] for l in g), max(l["bbox"][2] for l in g), max(l["bbox"][3] for l in g)))
+                for g in (ls[:n], ls[n:])]
     for own, rest in ((ls[:1], ls[1:]), (ls[:-1], ls[-1:])):
         x0, x1 = max(l["bbox"][2] for l in own), min(l["bbox"][0] for l in rest)
         low, top = max(min(l["bbox"][1] for l in g) for g in (own, rest)), min(max(l["bbox"][3] for l in g) for g in (own, rest))
@@ -1211,6 +1217,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         last, first = la[-1], lb[0]
         sa, sb = last["spans"][-1], first["spans"][0]
         text, size = last["text"].rstrip(), sa["size"]
+        if len(la) > 1 and last["bbox"].width > size * 20 and last["bbox"].x1 > ra.x1 - size and abs(last["bbox"].x0 - first["bbox"].x0) < 1.5:
+            # it goes on with some words in another font (what is written in a form, a code)
+            sb = next((s for s in first["spans"] if s["text"].strip() and abs(s["size"] - size) < 0.1 and F.family_key(s["font"]) == F.family_key(sa["font"]) and s["flags"] & 16 == sa["flags"] & 16), sb)
         hangs = self._hangs(la, lb, written)
         goes = text[-1:] in (":", ";") and first["text"][:1].islower() and min(last["bbox"].width, rb.width) > size * 25 and abs(last["bbox"].x0 - first["bbox"].x0) < 1.5 \
             and last["bbox"].x1 + size * 0.45 * len(first["text"].split()[0]) > max(ra.x1, rb.x1)
@@ -1319,7 +1328,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 full = False
             bold = [{bool(s["flags"] & 16 or "bold" in s["font"].lower()) for s in q["spans"] if s["text"].strip()} for q in (l, lines[j + 1])]
             if not l["flows"] and len(lines) < 5 and len(bold[0]) == 2 and bold[1] == {False} and heavy(dict(l, spans=[s for s in l["spans"] if s["text"].strip()][:1])) \
-                    and re.match(r"\s*\d+ [^\W\d_]", lines[j + 1]["text"]) and txt[-1:].isalpha():
+                    and re.match(r"\s*\d+ [^\W\d_]", lines[j + 1]["text"]) and txt[-1:].isalpha() and not next(s["text"] for s in l["spans"] if s["text"].strip()).rstrip().endswith(":"):
                 full = False                        # a medicine, and under it how to take it ("1 tablet in the evening")
             if not l["flows"] and len(lines) < 7 and bold in ([{True}, {False}], [{False}, {True}]) and max(l["bbox"].width, lines[j + 1]["bbox"].width) < high * 14 \
                     and not re.match(r"\s*(?!(?:via|viale|piazza|corso|largo|contrada|c\.da|vico) [A-Z\d])[a-zà-ÿ]", lines[j + 1]["text"]) and not txt.endswith(("-", "\u2010")):
@@ -1891,6 +1900,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     x = xs[0] + (x - xs[0]) * size_ratio
                 return x, part[2]
 
+            # paragraphs with some room between them: that room stays between them, however many lines each has now
+            within, between = ([b - a for a, b, st in zip(rows, rows[1:], starts[1:]) if (old[st - 1] == "\n") == hard] for hard in (False, True))
+            steps = within and between and not cells and not capped and max(within) - min(within) < 0.6 and max(between) - min(between) < 0.6 and min(between) > max(within) + 0.6
+            y = None
+
             writers, redact, lo, hi = [], [], None, None
             pos = starts[first_dirty]
             j = first_dirty
@@ -1901,7 +1915,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 begun = next(i for i, st in enumerate(starts) if st >= top)
                 below[part_of(top)[0]] = sum(b - a > first["size"] * 0.5 for a, b in zip(rows[begun:first_dirty], rows[begun + 1:first_dirty + 1])) - 1
             while pos < len(new_text) or j == first_dirty:
-                if j < len(lines):
+                if steps and y is not None:
+                    y += (between if new_text[pos - 1] == "\n" else within)[0] * size_ratio
+                elif j < len(lines):
                     L = lines[j]
                     y = first["origin"][1] + (L["base"] - first["origin"][1]) * size_ratio
                 else:

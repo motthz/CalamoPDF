@@ -420,5 +420,38 @@ def arrange(items, boxes):
     return _order(items) if made else items
 
 
+def uprights(page, taken):
+    """The lines down the page, on their own, that divide two columns: [(box, thickness, colour)]. taken: tables and boxes."""
+    from .document import _shown
+    out = []
+    for d in PG.seen(page, True):
+        r, color = _shown(page, d["rect"]), d.get("fill") or d.get("color")
+        thick = max(r.width, (d.get("width") or 0) if d.get("color") else 0)
+        if color and thick < 3 and r.height > 40 and min(color) < 0.95 and not any((fitz.Rect(t) + (-3, -3, 3, 3)).contains(r) for t in taken):
+            out.append((r, thick, color))
+    return out
+
+
+def divided(items, lines):
+    """Notes in the parts side by side (arrange) the line between two of them, "after": (x, thickness, colour)."""
+    for k, it in enumerate(items):
+        if it["kind"] != "zone" or len(it["cells"]) < 2:
+            continue
+        box, cells = fitz.Rect(it["bbox"]), it["cells"]
+        for n, (c, then) in enumerate(zip(cells, cells[1:])):
+            if c["fill"] or c["line"] or then["fill"] or then["line"]:
+                continue
+            for r, thick, color in lines:
+                x = (r.x0 + r.x1) / 2
+                if c["bbox"][2] - 1 < x < then["bbox"][0] + 1 and min(r.y1, box.y1) - max(r.y0, box.y0) > max(box.height * 0.6, 20) and r.y0 > box.y0 - 30:
+                    cells[n] = c = dict(c, after=(x, thick, color))
+                    # as long as it is drawn, down to what comes next
+                    foot = min([r.y1] + [o["bbox"][1] - 4 for o in items if o["bbox"][1] > box.y1 - 2])
+                    if foot > it["bbox"][3]:
+                        it["bbox"][3] = foot
+                    break
+    return items
+
+
 def _near(a, b):
     return max(abs(x - y) for x, y in zip(a, b)) < 0.03

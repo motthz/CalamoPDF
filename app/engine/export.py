@@ -591,7 +591,9 @@ def _write_table(word, cells, box, left, line=None):
             alone = [j == "\n" for j in c["joins"][1:]]
             if mode == "center" and len(alone) > 1 and all(alone) and sum(abs(l[0][1].x0 + l[-1][1].x1 - q.x0 - q.x1) > 8 for l in c["lines"]) > 1:
                 mode = None                         # (the name on one side and the amount on the other: together as wide as the cell)
-            if wide_:
+            starts, ends_ = [l[0][1].x0 for l in c["lines"]], [l[-1][1].x1 for l in c["lines"]]
+            level_ = len(starts) > 1 and max(starts) - min(starts) < 1 and max(ends_) - min(ends_) > 6
+            if wide_ or mode == "center" and level_:                   # (they begin together: the longest fills the cell)
                 mode = None
             elif mode == "center" and "\n" in c["joins"] and side(c["lines"][:1]) is None and side(c["lines"][-1:]) == "right":
                 mode = None
@@ -609,7 +611,7 @@ def _write_table(word, cells, box, left, line=None):
                 if 3 < far < q.width * 0.4 and "".join(ch[0] for ch in c["lines"][0]).strip()[:1].isalpha():
                     para.paragraph_format.left_indent = Pt(far)
             # a small name on the left and its amount on the right, under it: a paragraph each
-            apart = mode != "center" and "\n" in c["joins"] and " " not in c["joins"] and [side([l]) or ("right" if mode is None and l[-1][1].x1 > q.x1 - 18 and l[0][1].x0 > (q.x0 + q.x1) / 2 else None) for l in c["lines"]]
+            apart = mode != "center" and not level_ and "\n" in c["joins"] and " " not in c["joins"] and [side([l]) or ("right" if mode is None and l[-1][1].x1 > q.x1 - 18 and l[0][1].x0 > (q.x0 + q.x1) / 2 else None) for l in c["lines"]]
             if apart and len(set(apart)) > 1:
                 para.alignment = ALIGN.get(apart[0])
             else:
@@ -707,7 +709,12 @@ def _write_zone(word, zone, W, left, usable):
         boxed = [bool(q and (q["fill"] or q["line"])) for q in (c, then)]
         if a - x > 1:
             cols.append((a - x, None))
-        end = b if boxed[0] else max(b, left + usable) if not then else then["bbox"].x0 - (0 if boxed[1] else 4)
+        end = b if boxed[0] else max(b, left + usable) if not then else c["after"][0] if c.get("after") else then["bbox"].x0 - (0 if boxed[1] else 4)
+        if then is None and len(cells) > 1 and not boxed[0]:
+            starts = [round(it["bbox"][0]) for it in c["items"] if it["kind"] == "text"]
+            widest = max((it["bbox"] for it in c["items"]), key=lambda q: q[2])
+            if starts.count(round(widest[0])) > 1 and widest[0] > a + 6:        # (beside their numbers: as wide as the longest)
+                end += 4
         cols.append((end - a, c))
         x = end
     tbl = word.add_table(1, len(cols))
@@ -763,9 +770,10 @@ def _write_zone(word, zone, W, left, usable):
                     e.set(qn("w:" + n), v)
                 bdr.append(e)
             part.append(bdr)
-        elif c.get("bar"):
-            bdr, e = OxmlElement("w:tcBorders"), OxmlElement("w:left")
-            for n, v in (("val", "single"), ("sz", str(min(round(c["bar"][0] * 8), 72))), ("space", "0"), ("color", _hex(c["bar"][1]))):
+        elif c.get("bar") or c.get("after"):        # (its bar, or the line between it and the next)
+            thick, color = c["bar"][:2] if c.get("bar") else c["after"][1:]
+            bdr, e = OxmlElement("w:tcBorders"), OxmlElement("w:left" if c.get("bar") else "w:right")
+            for n, v in (("val", "single"), ("sz", str(min(max(round(thick * 8), 2), 72))), ("space", "0"), ("color", _hex(color))):
                 e.set(qn("w:" + n), v)
             bdr.append(e)
             part.append(bdr)
@@ -783,6 +791,8 @@ def _write_zone(word, zone, W, left, usable):
                 e.set(qn("w:type"), "dxa")
                 mar.append(e)
             part.append(mar)
+        if c.get("after"):
+            tbl.rows[0].height = Pt(min(zone["bbox"][3] - zone["bbox"][1], _tallest(word)))
         if c["fill"] or c["line"]:
             tbl.rows[0].height = Pt(max(min(box.height, W * 1.2 if word.part.document.sections[-1].top_margin else box.height, _tallest(word)), tbl.rows[0].height.pt if tbl.rows[0].height else 0))        # at least
         first._p.getparent().remove(first._p)
@@ -1304,7 +1314,7 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
                     para.paragraph_format.space_before = gap
                 if not inside and bb[2] > left + usable + 12:       # longer than what is written (a label)
                     para.paragraph_format.left_indent, para.paragraph_format.right_indent = Pt(max(bb[0] - left, -40)), Pt(max(left + usable - bb[2], -150))
-                elif bb[2] - bb[0] < usable * 0.9 or bb[0] - left > 5:
+                elif bb[2] - bb[0] < usable * 0.9 or bb[0] - left > 5 or left + usable - bb[2] > 5:
                     para.paragraph_format.left_indent = Pt(max(bb[0] - left, 0))
                     para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0 if inside else -60))
                 pf = para.paragraph_format          # (alike lines one after the other would be drawn together, as a frame)
@@ -1508,7 +1518,7 @@ def to_docx(session, path, progress=None):
     become text, its ruled tables Word tables, its drawings pictures: never the page as
     one picture (unless there is nothing to read on it, like a photo)."""
     from .layout import page_items
-    from .zones import arrange, frame
+    from .zones import arrange, divided, frame
     session = LK.as_read(session)
     doc = session.doc
     word = Document()
@@ -1580,7 +1590,7 @@ def to_docx(session, path, progress=None):
                     _write_running(getattr(sec, part), copy.deepcopy(_one_row(_side_by_side(away.get(side, [])))), v, pi, W, left, W - left - right)
         written = len(word.element.body)
         placed = []
-        _write_items(word, arrange(items, info["panels"]) if not info["scan"] else items, W, left, W - left - right, high, placed=placed,
+        _write_items(word, divided(arrange(items, info["panels"]), info["uprights"]) if not info["scan"] else items, W, left, W - left - right, high, placed=placed,
                      roomy=max((it["bbox"][3] for it in items), default=H) < H * 0.75)
         if across and len(word.element.body) == written:
             _space(word, Pt(1))

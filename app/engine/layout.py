@@ -456,7 +456,7 @@ def page_items(session, index, with_background=False):
                              or it["kind"] == "read" and LK.tall([(l["bbox"], l["text"]) for l in it["lines"]]))
     items = [p for it in items for p in ([it] if it["kind"] != "read" else
              [{"kind": "ink", "bbox": list(l["bbox"]), "line": l, "row": (id(it), n)} for n, row in enumerate(LK.whole_rows(it["lines"])) for l in row])]
-    return items, {"scan": scan, "background": background, "size": (R.width, R.height), "panels": boxes, "paper": None if scan else LK.paper(page)}
+    return items, {"scan": scan, "background": background, "size": (R.width, R.height), "panels": boxes, "uprights": [] if scan else ZN.uprights(page, trects + [p["bbox"] for p in boxes]), "paper": None if scan else LK.paper(page)}
 
 
 def _piece(written, box, spans):
