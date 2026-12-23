@@ -616,6 +616,10 @@ class PdfToolsMixin:
             """The words just after a checkbox: what it means."""
             row = sorted([w for w in words if w[0] >= r.x1 - 1 and min(w[3], r.y1 + 3) - max(w[1], r.y0 - 3) > 0
                           and w[0] - r.x1 < 200], key=lambda w: w[0])
+            on = [w for w in row if w[1] + (w[3] - w[1]) * 0.15 < (r.y0 + r.y1) / 2 < w[3] - (w[3] - w[1]) * 0.1]
+            if on and on[0][0] - r.x1 < 20:         # (not the small words above it or below)
+                near = on[0]
+                row = [w for w in row if abs((w[1] + w[3]) - (near[1] + near[3])) < near[3] - near[1]]
             out, x = [], r.x1
             for w in row:
                 if w[0] - x > (20 if not out else 8) or len(out) >= 5:
@@ -701,6 +705,7 @@ class PdfToolsMixin:
             drawings = page.get_drawings()
         except Exception:
             drawings = []
+        solid = [fitz.Rect(d["rect"]) for d in drawings if d.get("fill") and min(d["fill"][:3]) < 0.95]
         for d in drawings:
             r = fitz.Rect(d["rect"])
             if d["type"] == "s" and 7 < r.width < 20 and abs(r.width - r.height) < 1 and any(i[0] == "c" for i in d["items"]):
@@ -772,6 +777,9 @@ class PdfToolsMixin:
             if any(abs(vx - x0) < 2.5 or abs(vx - x1) < 2.5 for vx, vy0, vy1 in vlines if vy0 - 2 <= y <= vy1 + 2):
                 continue
             box = fitz.Rect(x0, y - 15, x1, y - 0.6)
+            # the foot of a chart: its bars stand on it
+            if sum(abs(q.y1 - y) < 1.5 and q.height > 5 and x0 - 1 < q.x0 and q.x1 < x1 + 1 and q.width < (x1 - x0) / 2 for q in solid) > 1:
+                continue
             # a line under some text is an underline: the place is taken
             if any(_overlaps(t, box, 0.25) for t in text_boxes):
                 continue
@@ -1023,7 +1031,7 @@ class PdfToolsMixin:
             if not sizes:
                 return []
             # a paragraph all in bold may be written line by line: its last, short line is not a title
-            run = 1
+            run, runs = 1, []                       # (how many lines alike in a row, for each line)
             for k in range(1, len(lines) + 1):
                 a, b = lines[k - 1], lines[k] if k < len(lines) else None
                 if b and a[0] == b[0] and a[3:5] == b[3:5] and abs(a[1][0] - b[1][0]) < a[3] * 2 and 0 < b[1][1] - a[1][1] < a[3] * 1.7:
@@ -1031,8 +1039,19 @@ class PdfToolsMixin:
                     continue
                 for j in range(k - run, k):
                     lines[j] = (*lines[j][:5], max(lines[j][5], run))
+                    runs.append(run)
                 run = 1
             body = sizes.most_common(1)[0][0]
+            # the rows of a table and the lines of an address, bigger than small print, are not titles
+            rows, looks = Counter((i, round((q[1] + q[3]) / 6), z, h) for i, q, _, z, h, _ in lines), {}
+            for (i, q, _, z, h, _), nb in zip(lines, runs):
+                n = max(rows[i, round((q[1] + q[3]) / 6) + d, z, h] for d in (-1, 0, 1))
+                looks.setdefault((z, h), []).append(n > 2 or not h and (nb > 2 or n > 1))
+            # (some names in bold side by side, row after row, are the cards of a catalogue)
+            deep = {}
+            for (i, _, z, h), n in rows.items():
+                deep.setdefault((z, h), []).append(n)
+            common = {k for k, some in looks.items() if sum(some) > len(some) * 0.5 and not (k[1] and len(deep[k]) > 2 and len(set(deep[k])) == 1)}
             repeated = Counter(t for _, _, t, _, _, _ in lines)
             npages = len(self.doc)
             cands = []
@@ -1042,6 +1061,8 @@ class PdfToolsMixin:
                     continue
                 if npages > 2 and repeated[text] > max(2, npages * 0.3):
                     continue                          # running headers and footers
+                if (size, bold) in common and size < body * 1.7:
+                    continue
                 if size >= body * 1.18 or (bold and size >= body * 0.98 and nb <= 2 and len(text) < 70):
                     if cands and last is lines[at - 1] and last[0] == i and last[3:5] == (size, bold) and -size < box[1] - last[1][3] < size * 0.7 \
                             and box[1] > last[1][1] + size * 0.5 and min(box[2], last[1][2]) > max(box[0], last[1][0]) and len(cands[-1][2] + text) < 120 \

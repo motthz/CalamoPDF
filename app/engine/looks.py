@@ -685,6 +685,34 @@ def reading_order(items, box, tall):
     return order(items)
 
 
+def by_cards(page, items, box, tall):
+    """reading_order(), but what is in a box drawn on the page (the cards of a catalogue, side by
+    side) is read before the next box. Not the cells of a table, that touch each other, nor a
+    coloured column of it, whose rows go on outside."""
+    from .zones import panels
+    if page.rotation or len(items) < 4:
+        return reading_order(items, box, tall)
+    mid = lambda it: fitz.Point((box(it)[0] + box(it)[2]) / 2, (box(it)[1] + box(it)[3]) / 2)       # noqa: E731
+    boxes = panels(page, [])
+    cards = []
+    for p in boxes:
+        r = p["bbox"]
+        if r.height > 24 and not any(q["bbox"] is not r and (r + (-2, -2, 2, 2)).intersects(q["bbox"]) and not r.contains(q["bbox"]) for q in boxes) \
+                and not any(c.contains(r) for c, _ in cards):
+            own = [it for it in items if mid(it) in r]
+            if own:
+                cards.append((r, own))
+    held = {id(it) for _, own in cards for it in own}
+    rows = [box(it) for it in items if id(it) not in held]
+    cards = [(r, own) for r, own in cards if sum(any(abs(box(it)[3] - q[3]) < 1.5 for q in rows) for it in own) < 2]
+    held = {id(it) for _, own in cards for it in own}
+    if not any(len(own) > 1 for _, own in cards):
+        return reading_order(items, box, tall)
+    whole = [(tuple(r), own) for r, own in cards] + [(tuple(box(it)), [it]) for it in items if id(it) not in held]
+    out = reading_order(whole, lambda w: w[0], lambda w: len(w[1]) == 1 and tall(w[1][0]))
+    return [it for _, own in out for it in (reading_order(own, box, tall) if len(own) > 1 else own)]
+
+
 def reading_turn(page, box=None):
     """How far the page (or what is in box, as displayed) must be turned for its text to read
     straight: 0 unless nearly all of it goes another way. (A line or two may just be a title
@@ -738,7 +766,7 @@ def page_text(page):
             for r, _, _ in part:
                 box |= r
             blocks.append((box, part))
-    blocks = reading_order(blocks, lambda b: b[0], lambda b: tall([l[:2] for l in b[1]]))
+    blocks = by_cards(page, blocks, lambda b: b[0], lambda b: tall([l[:2] for l in b[1]]))
     out, last, bars = [], None, None
     def parted(a, b):
         """True if a line of a table is drawn between two texts of a row."""

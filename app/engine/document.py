@@ -1116,6 +1116,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         chars, styles, starts = [], [], []
         # an address: its lines are near to the same length, but they do not go on
         own = len(lines) > 2 and not any(l["flows"] for l in lines) and by_hand([(l["bbox"], l["text"]) for l in lines])
+        if len(lines) == 2 and not lines[0]["flows"] and max(len(l["text"].strip()) for l in lines) < 31:       # two short things, not a title that goes on
+            own = by_hand([(l["bbox"], l["text"]) for l in lines]) and not re.search(r"(?:^|\s)(?:[a-zà-ÿ]{1,3}|[a-z]{2,3}l[aeo]|degli|dagli|negli|sugli|agli)\s*$", lines[0]["text"])
+        heavy = lambda q: all(s["flags"] & 16 or "bold" in s["font"].lower() for s in q["spans"] if s["text"].strip())      # noqa: E731
         for j, l in enumerate(lines):
             starts.append(len(chars))
             for s in l["spans"]:
@@ -1129,6 +1132,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             high, low = (max((s["size"] for s in q["spans"] if s["text"].strip()), default=1) for q in (l, lines[j + 1]))
             if not l["flows"] and max(high, low) > min(high, low) * 1.25:
                 full = False                        # a title and what is under it
+            if not l["flows"] and heavy(l) and not heavy(lines[j + 1]) and lines[j + 1]["text"].strip()[:1].isupper() and not txt.endswith((":", ",")):
+                full = False
             if LIST_MARK.match(lines[0]["text"]):
                 if LIST_MARK.match(lines[j + 1]["text"]):
                     full = False                    # the next item of a list
@@ -1393,6 +1398,21 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             return False
         return self._edit_table(index, tid, changes, checkpoint)
 
+    def _how_set(self, page, q, texts):
+        """How a line alone (its box q) is set, from what is above and below it: "left", "center",
+        "right" or None. texts: the boxes of the lines of the page."""
+        by = lambda a, b: abs(a - b) < 0.9                                      # noqa: E731
+        near = [r for r in texts if min(r.y1, q.y1) - max(r.y0, q.y0) < q.height * 0.3 and max(r.y0 - q.y1, q.y0 - r.y1) < q.height * 2.5
+                and r.x0 < q.x1 and r.x1 > q.x0]
+        if q.x0 < min((r.x0 for r in texts), default=0) + 1 or any(by(r.x0, q.x0) for r in texts if max(r.y0 - q.y1, q.y0 - r.y1) < q.height * 5 and (r.y0 > q.y0 + 1 or r.y0 < q.y0 - 1)):
+            return "left"
+        if any(by(r.x0 + r.x1, q.x0 + q.x1) and abs(r.x0 - q.x0) > 2 for r in near):
+            return "center"
+        if any(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in near):
+            return "right"
+        W = page.rect.width
+        return "center" if abs(q.x0 + q.x1 - W) < 2 and q.x0 > W * 0.12 and not any(by(r.x0, q.x0) and r != q for r in texts) else None
+
     def edit_block(self, index, block_ref, new_text, style=None, checkpoint=True, room=None, was=None):
         """Replace the text of a block like a word processor: only the lines that
         change are rewritten, inline styles are preserved, paragraphs re-wrap.
@@ -1510,6 +1530,13 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             cells = any(abs(b - a) < first["size"] * 0.5 for a, b in zip(rows, rows[1:]))
             if cells:
                 lh = min([b - a for a, b in zip(rows, rows[1:]) if b - a > first["size"]], default=first["size"] * 1.22) * size_ratio
+            sets, frames = {}, []
+            if (single or cells) and not style.get("align") and not LIST_MARK.match(lines[0]["text"]):
+                texts = [_shown(page, l["bbox"]) for o in self._text_blocks(page) if o.get("type") == 0 for l in o["lines"]]
+                sets = {part[0]: self._how_set(page, part[3]["ink"], texts) for part in parts}
+                if single and sets[parts[0][0]] in ("center", "right"):
+                    common = sets[parts[0][0]]
+                    frames = [r for r in (_shown(page, d["rect"]) for d in PG.drawings(page)) if r.contains(brect) and r.height > brect.height]
             pieces = [0] + [k + 1 for k, c in enumerate(new_text) if c == "\n"]
             below = {}                                          # lines added under each piece
 
@@ -1573,13 +1600,17 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 if cells:
                     part = part_of(top)
                     # an amount keeps its end in place, words their beginning
-                    align = align if align == "right" and re.fullmatch(r"[\s\d.,%€$£+-]+", part[3]["text"]) else "left"
+                    align = align if align == "right" and re.fullmatch(r"[\s\d.,%€$£+-]+", part[3]["text"]) else sets.get(part[0]) or "left"
                     low = below[part[0]] = below.get(part[0], -1) + 1
                     y = first["origin"][1] + (part[3]["base"] - first["origin"][1]) * size_ratio + lh * low
                 align = style.get("align") or common or align
                 if align != "left":
                     x = brect.x0
                 limit = max(page.rect.x1 - 36 - x, brect.x1 - x + 1.5) if loose or cells else (edge - x + 1.5)
+                if single and common and not style.get("align"):        # as much room on both sides, in the box it is in
+                    lo, hi = max([page.rect.x0 + 18] + [r.x0 + 1 for r in frames]), min([page.rect.x1 - 18] + [r.x1 - 1 for r in frames])
+                    middle = (brect.x0 + brect.x1) / 2
+                    limit = max(2 * min(middle - lo, hi - middle) if common == "center" else brect.x1 - lo, brect.width + 1.5)
                 limit = max(limit, 30)
                 end, nxt = self._take_line(page, new_text, styles, pos, limit, style)
                 # re-synchronised with the original layout? keep the rest untouched
@@ -1590,10 +1621,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 if j < len(lines):
                     redact.append(lines[j]["bbox"])
                 w = self._measure(page, runs, style)
+                own = part[3]["ink"] if cells else brect
                 if align == "center":
-                    x = brect.x0 + (brect.width - w) / 2
+                    x = own.x0 + (own.width - w) / 2
                 elif align == "right":
-                    x = brect.x1 - w
+                    x = own.x1 - w
                 wider = 0.0
                 if any(edges[max(j - 1, 0):j + 1] or edges[-2:]) and nxt < len(new_text) and new_text[nxt - 1] != "\n":
                     gaps = sum(t.count(" ") for t, _ in runs)

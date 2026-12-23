@@ -1034,7 +1034,7 @@ function positionPop() {
   placeToasts();
 }
 // its pictures arrive later and make it taller: it must not leave the window
-if (window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(positionPop)).observe($("#inkPop"));
+if (window.ResizeObserver) new ResizeObserver(positionPop).observe($("#inkPop"));
 function closePop() {
   if (!S.pop) return;
   // give the keyboard back to the page, so the shortcuts work again
