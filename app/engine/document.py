@@ -1021,7 +1021,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         in the middle of a sentence, and takes every line of a centred one for a paragraph:
         the parts are put together again. comments: also what fields and text boxes say."""
         flags = self.TEXT_FLAGS if flags is None and not comments else flags
-        read = (PG.together(page.get_text("dict", flags=flags), page, flags) if comments else PG.text(page, "dict", flags))["blocks"]
+        read = (PG.as_seen(PG.together(page.get_text("dict", flags=flags), page, flags), page) if comments else PG.text(page, "dict", flags))["blocks"]
         out = [q for b in PG.close_cells(page, read, flags) for q in _apart(b)]
         out = [q for b in out for q in _other_side(page, b)]
         for k, b in enumerate(out):

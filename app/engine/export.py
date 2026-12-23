@@ -2,16 +2,19 @@
 plus the recognised handwriting."""
 import copy
 import io
+import math
 import re
+from xml.sax.saxutils import escape
 
 import pymupdf as fitz
 from docx import Document
 from docx.enum.section import WD_ORIENT, WD_SECTION
 from docx.enum.table import WD_ALIGN_VERTICAL
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
-from docx.oxml import OxmlElement
+from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
+from docx.text.paragraph import Paragraph
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -116,7 +119,7 @@ def _paragraphs(b, upright):
             first = (q[2] - q[0]) * (len(word) + 1) / max(len(text), 1)
             room = wide - (p[2] - p[0]) if middle else right - p[2]
             if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= p[2] - 2:       # the same row of the page
-                out[-1].append(("\t" if alone or q[0] - p[2] > h * 0.9 else " ", l))
+                out[-1].append(("\t" if alone or q[0] - p[2] > h * (0.5 if LK.odd(prev, l) else 0.9) else " ", l))
             elif own or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
@@ -153,6 +156,10 @@ def _write_runs(para, pieces):
         run.font.name = F.css_family(sp["font"], sp["flags"])
         c = sp["color"]
         run.font.color.rgb = RGBColor((c >> 16) & 255, (c >> 8) & 255, c & 255)
+        if sp.get("spread"):
+            wide = OxmlElement("w:spacing")
+            wide.set(qn("w:val"), str(round(sp["spread"] * 20)))
+            run._r.rPr.find(qn("w:color")).addnext(wide)
         if look[0]:
             run.underline = True
         if look[1]:
@@ -569,14 +576,23 @@ def _side_by_side(items):
     """The short texts one beside the other at the top of a letter or an invoice (who writes, to
     whom, the number and the date), line by line, so that each row of the page stays a row."""
     def loose(it):
-        """Is every line of this text a line of its own (an address)?"""
+        """Is every line of this text a line of its own (an address), or are they all on one row (some amounts)?"""
         lines = it["block"]["lines"] if it["kind"] == "text" else ()
-        return 0 < len(lines) < 7 and all(l["dir"][0] > 0.99 for l in lines) and len(_paragraphs(it["block"], True)) == len(lines)
+        if not 0 < len(lines) < 7 or any(l["dir"][0] < 0.99 for l in lines):
+            return False
+        return len(_paragraphs(it["block"], True)) == len(lines) or level(lines)
+
+    def level(lines):
+        return min(l["bbox"][3] for l in lines) - max(l["bbox"][1] for l in lines) > 0.6 * min(l["bbox"][3] - l["bbox"][1] for l in lines)
+
+    def rows(it):
+        return [it["block"]["lines"]] if level(it["block"]["lines"]) else [[l] for l in it["block"]["lines"]]
     out, run = [], []
 
     def close():
         beside = [any(o is not it and min(o["bbox"][3], it["bbox"][3]) - max(o["bbox"][1], it["bbox"][1]) > 2 for o in run) for it in run]
-        cut = [dict(it, bbox=list(l["bbox"]), block=dict(it["block"], lines=[l])) for it, b in zip(run, beside) if b for l in it["block"]["lines"]]
+        cut = [dict(it, bbox=[f(l["bbox"][k] for l in ls) for k, f in enumerate((min, min, max, max))], block=dict(it["block"], lines=ls))
+               for it, b in zip(run, beside) if b for ls in rows(it)]
         whole = [it for it, b in zip(run, beside) if not b]
         out.extend(PG.by_rows(cut + whole, lambda it: it["bbox"]) if cut else run)
         run.clear()
@@ -697,7 +713,9 @@ def _margins(session, first, run=None):
         W, H = page.rect.width, page.rect.height
         if abs(W - size.width) > 1 or abs(H - size.height) > 1:
             break
-        boxes = [_on_page(page, b[:4]) for b in page.get_text("blocks", flags=LK.FLAGS) if b[4].strip()]
+        turn = fitz.Matrix(page.rotation)           # (what is written upwards or across the page has its own place)
+        boxes = [_on_page(page, b["bbox"]) for b in page.get_text("dict", flags=LK.FLAGS)["blocks"] if b.get("type") == 0
+                 and any(s["text"].strip() for l in b["lines"] for s in l["spans"]) and any((fitz.Point(l["dir"]) * turn).x > 0.99 for l in b["lines"])]
         for side, v in (run or {}).items():         # (what is in the head and in the foot of the page has its own place)
             if v["all"] or pi != first:
                 boxes = [q for q in boxes if (q[3] > v["high"] + 1 if side == "top" else q[1] < v["high"] - 1)]
@@ -952,7 +970,8 @@ def _write_items(word, items, W, left, usable, top, inside=False):
             row_para, row_bottom = para, list(bb)
             last_bottom = max(last_bottom or 0, bb[3])
         elif kind == "rule":
-            if text_below is not None and bb[1] - text_below < 14 and word.paragraphs:
+            if text_below is not None and bb[1] - text_below < 14 and word.paragraphs and not (
+                    word.paragraphs[-1].paragraph_format.left_indent and word.paragraphs[-1].paragraph_format.left_indent.pt > bb[0] - left + 25):
                 para = word.paragraphs[-1]
                 if bb[2] > left + usable + 1 and not para.alignment:
                     para.paragraph_format.right_indent = Pt(left + usable - bb[2])
@@ -966,7 +985,7 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                 para.add_run(" ").font.size = Pt(1)
                 if gap is not None:
                     para.paragraph_format.space_before = gap
-                if bb[2] - bb[0] < usable * 0.9:
+                if bb[2] - bb[0] < usable * 0.9 or bb[0] - left > 12:
                     para.paragraph_format.left_indent = Pt(max(bb[0] - left, 0))
                     para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0))
                 pf = para.paragraph_format          # (alike lines one after the other would be drawn together, as a frame)
@@ -1033,6 +1052,72 @@ def _write_items(word, items, W, left, usable, top, inside=False):
             last_bottom, row_para, late = max(last_bottom, bb[3]), None, late + 4
         text_below = before = None
         beside = beside if kind == "image" else None
+
+
+def _written_across(items):
+    """(the items, what is written upwards or across the page: [(line, is it under other text?)])."""
+    flat, out = [], []
+    for it in items:
+        lines = it["block"]["lines"] if it["kind"] == "text" else ()
+        if not lines or any(l["dir"][0] > 0.99 for l in lines):
+            flat.append(it)
+            continue
+        for l in lines:
+            r = fitz.Rect(l["bbox"])
+            out.append((l, any(o is not it and o["kind"] in ("text", "table") and r.intersects(o["bbox"]) for o in items)))
+    return flat, out
+
+
+_FLOAT = """<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+ xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+ xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+ xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+ xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>
+<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{n}" behindDoc="{under}" locked="0" layoutInCell="0" allowOverlap="1">
+<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>{x}</wp:posOffset></wp:positionH>
+<wp:positionV relativeFrom="page"><wp:posOffset>{y}</wp:posOffset></wp:positionV><wp:extent cx="{w}" cy="{h}"/><wp:wrapNone/>
+<wp:docPr id="{n}" name="Testo {n}"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+<wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm>
+<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>
+<wps:txbx><w:txbxContent><w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:jc w:val="center"/></w:pPr></w:p></w:txbxContent></wps:txbx>
+<wps:bodyPr vert="{turn}" wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"><a:noAutofit/></wps:bodyPr></wps:wsp>
+</a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice></mc:AlternateContent></w:r>"""
+
+
+_SLANTING = """<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml"
+ xmlns:o="urn:schemas-microsoft-com:office:office"><w:pict><v:shapetype id="_x0000_t136" coordsize="21600,21600" o:spt="136" adj="10800"
+ path="m@7,l@8,m@5,21600l@6,21600e"><v:formulas><v:f eqn="sum #0 0 10800"/><v:f eqn="prod #0 2 1"/><v:f eqn="sum 21600 0 @1"/><v:f eqn="sum 0 0 @2"/>
+<v:f eqn="sum 21600 0 @3"/><v:f eqn="if @0 @3 0"/><v:f eqn="if @0 21600 @1"/><v:f eqn="if @0 0 @2"/><v:f eqn="if @0 @4 21600"/><v:f eqn="mid @5 @6"/>
+<v:f eqn="mid @8 @5"/><v:f eqn="mid @7 @8"/><v:f eqn="mid @6 @7"/><v:f eqn="sum @6 0 @5"/></v:formulas><v:path textpathok="t" o:connecttype="custom"
+ o:connectlocs="@9,0;@10,10800;@11,21600;@12,10800" o:connectangles="270,180,90,0"/><v:textpath on="t" fitshape="t"/></v:shapetype>
+<v:shape id="Testo{n}" type="#_x0000_t136" style="position:absolute;margin-left:{x}pt;margin-top:{y}pt;width:{w}pt;height:{h}pt;rotation:{turn};z-index:{z};mso-position-horizontal-relative:page;mso-position-vertical-relative:page"
+ fillcolor="#{color}" stroked="f"><v:textpath style="{style}" string="{text}"/></v:shape></w:pict></w:r>"""
+
+
+def _float_text(p, l, under):
+    """A line written upwards or across the page, where it was, in a box of its own held by the paragraph p."""
+    r, (dx, dy) = fitz.Rect(l["bbox"]), l["dir"]
+    high = max(s["size"] for s in l["spans"]) * (1.25 if abs(l["dir"][0]) < 0.01 else 0.95)
+    c, s = abs(dx), abs(dy)
+    wide = (r.width - high * s) / c if c > s else (r.height - high * c) / s
+    wide = max(wide * 1.06, high)
+    n = 1000 + sum(1 for e in p.getroottree().iter() if str(e.tag).endswith(("}docPr", "}textpath")))
+    pieces = LK.runs(l["chars"]) if l.get("chars") else [(s["text"], s, (False, False, None)) for s in l["spans"]]
+    if c > 0.01:                                    # slanting: as Word itself writes "Bozza" across the sheet
+        sp = pieces[0][1]
+        bold, italic, _, _ = F.style_from(F.clean_name(sp["font"]), sp["flags"])
+        run = parse_xml(_SLANTING.format(
+            n=n, x=round((r.x0 + r.x1 - wide) / 2, 1), y=round((r.y0 + r.y1 - high) / 2, 1), w=round(wide, 1), h=round(high, 1), z=("-" if under else "") + str(251650000 + n),
+            turn=round(math.degrees(math.atan2(dy, dx)) % 360, 1), color=f"{sp['color']:06X}",
+            style=escape(f'font-family:"{F.css_family(sp["font"], sp["flags"])}";font-size:1pt' + ";font-weight:bold" * bold + ";font-style:italic" * italic, {'"': "&quot;"}),
+            text=escape("".join(t for t, _, _ in pieces).strip(), {'"': "&quot;"})))
+        p.append(run)
+        return
+    emu = lambda v: round(v * 12700)                                            # noqa: E731
+    run = parse_xml(_FLOAT.format(n=n, under=int(under), x=emu((r.x0 + r.x1 - high) / 2), y=emu((r.y0 + r.y1 - wide) / 2),
+                                  w=emu(high), h=emu(wide), turn="vert" if dy > 0 else "vert270"))
+    p.append(run)
+    _write_runs(Paragraph(next(run.iter(qn("w:txbxContent")))[0], None), pieces)
 
 
 def _tuck(word):
@@ -1106,6 +1191,7 @@ def to_docx(session, path, progress=None):
                 sec.footer_distance = Pt(max(H - running["foot"]["far"], 10))
                 sec.bottom_margin = Pt(H - running["foot"]["high"] + 2)
         items, away = _take_out(items, pi, running, began)
+        items, across = _written_across(items) if not info["scan"] else (items, [])
         for side, v in running.items():
             which = "header" if side == "top" else "footer"
             for part, page in ((which, began if v["all"] else began + 1), ("first_page_" + which, began)):
@@ -1113,6 +1199,13 @@ def to_docx(session, path, progress=None):
                     _write_running(getattr(sec, part), copy.deepcopy(_one_row(_side_by_side(away.get(side, [])))), v, pi, W, left, W - left - right)
         written = len(word.element.body)
         _write_items(word, arrange(items, info["panels"]) if not info["scan"] else items, W, left, W - left - right, high)
+        if across and len(word.element.body) == written:
+            _space(word, Pt(1))
+        for l, under in across:                     # (held by the first paragraph of the page)
+            new = word.element.body[written - 1]
+            while new.tag != qn("w:p"):
+                new = new.find(".//" + qn("w:p"))
+            _float_text(new, l, under)
         if start:                                   # (a break in a paragraph of its own would leave an empty page after a full one)
             if len(word.element.body) == written:
                 _space(word, Pt(1))

@@ -12,13 +12,13 @@ def panels(page, tables):
     or None}], in displayed coordinates, the largest first. tables: their boxes, that are not panels."""
     from .document import _shown
     out, area = [], abs(page.rect)
-    for d in PG.drawings(page):
+    for d in PG.drawings(page) + _four_sides(page):
         r = _shown(page, d["rect"]) & page.rect
         if r.is_empty or r.width < 30 or r.height < 14 or r.height < 24 and r.width < 150 or r.width < 60 and not d.get("color") or abs(r) > area * 0.6:
             continue
         if any(abs(r & t) > abs(r) * 0.5 or abs(r & t) > 0 and not (r + (-1, -1, 1, 1)).contains(t) for t in tables):
             continue
-        fill, line = _box(d)
+        fill, line = _box(d) if "side" not in d else (None, d["side"])
         if fill is None and line is None:
             continue
         same = next((p for p in out if max(abs(a - b) for a, b in zip(p["bbox"], r)) < 3), None)
@@ -32,6 +32,28 @@ def panels(page, tables):
             if d.get("fill") and 1.5 <= r.width <= 9 and abs(r.x0 - p["bbox"].x0) < 1.5 and abs(r.y0 - p["bbox"].y0) < 1.5 and abs(r.y1 - p["bbox"].y1) < 1.5 and d["fill"] != p["fill"]:
                 p["bar"] = (r.width, d["fill"])
     return sorted((p for p in out if p["line"] or p["fill"] and min(p["fill"]) < 0.985), key=lambda p: -abs(p["bbox"]))
+
+
+def _four_sides(page):
+    """The boxes drawn as four lines, one a side (dashed ones, a coupon): [{"rect", "side": (thickness, colour)}]."""
+    flat, up = [], []
+    for d in PG.drawings(page):
+        r, color = d["rect"], d.get("fill") or d.get("color")
+        if color and r.height < 3 and r.width > 30:
+            flat.append((r, color, max(r.height, (d.get("width") or 0) if d.get("color") else 0)))
+        elif color and r.width < 3 and r.height > 14:
+            up.append(r)
+    out = []
+    if len(flat) < 2 or len(up) < 2 or len(flat) > 400:
+        return out
+    flat.sort(key=lambda f: f[0].y0)
+    for n, (a, color, t) in enumerate(flat):
+        for b, _, _ in flat[n + 1:]:
+            if abs(a.x0 - b.x0) < 2 and abs(a.x1 - b.x1) < 2 and b.y0 - a.y1 > 10:
+                if all(any(abs(u.x0 - x) < 2.5 and abs(u.y0 - a.y0) < 3 and abs(u.y1 - b.y1) < 3 for u in up) for x in (a.x0, a.x1)):
+                    out.append({"rect": fitz.Rect(a.x0, a.y0, b.x1, b.y1), "side": (t or 0.5, color)})
+                break
+    return out
 
 
 def frame(page):
@@ -155,9 +177,23 @@ def _apart(cols):
     if None in said:
         return any(it["kind"] != "rule" for c, s in zip(cols, said) if s is None for it in c)
     most = max(said, key=len)
-    foot = lambda l: l["bbox"][3]                                               # noqa: E731
+    foot = lambda l: l["bbox"][3] - l["spans"][0]["size"] * 0.21                # noqa: E731
     odd = [sum(all(abs(foot(l) - foot(m)) > 2.5 for m in most) for l in s) for s in said if s is not most]
-    return any(odd) and sum(map(len, said)) > len(said)
+    # what goes on for some lines beside something else (the thing sold and its price)
+    from .export import _paragraphs
+    flows = any(it["block"].get("lines") and len(_rows(it["block"]["lines"])) > len(_paragraphs(it["block"], True)) for c in cols for it in c)
+    return (any(odd) or flows) and sum(map(len, said)) > len(said)
+
+
+def _rows(lines):
+    """The rows of the page some lines are on: [[line]]."""
+    out = []
+    for l in lines:
+        if out and l["bbox"][1] < (out[-1][-1]["bbox"][1] + out[-1][-1]["bbox"][3]) / 2 < l["bbox"][3]:
+            out[-1].append(l)
+        else:
+            out.append([l])
+    return out
 
 
 def _whole(items):
@@ -186,6 +222,8 @@ def arrange(items, boxes):
         inner = [q for q in boxes if (r + (-2, -2, 2, 2)).contains(q["bbox"])]
         boxes = [q for q in boxes if not any(q is i for i in inner)]
         items = [it for it in items if not any(it is i for i in inside)]
+        if p["line"]:                               # (its sides are not lines to write on)
+            inside = [it for it in inside if it["kind"] != "rule" or min(it["bbox"][1] - r.y0, r.y1 - it["bbox"][3]) > 1.5 or it["bbox"][2] - it["bbox"][0] < r.width * 0.9]
         for it in inside:
             if it["kind"] == "text" and p["fill"]:
                 it["block"] = dict(it["block"], lines=[dict(l, chars=[(c, q, s, (k[0], k[1], None if k[2] and _near(k[2], p["fill"]) else k[2])) for c, q, s, k in l["chars"]]) if l.get("chars") else l

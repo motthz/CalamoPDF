@@ -1666,7 +1666,7 @@ class PdfToolsMixin:
         p1 = one[0]
         written = LK.page_lines(p1)
         looks = {tuple(round(v, 1) for v in l["bbox"]): l["chars"] for l in written}
-        lines = [l for b in PG.close_cells(p1, PG.together(p1.get_text("dict", flags=LK.FLAGS), p1, LK.FLAGS)["blocks"], LK.FLAGS) if b.get("type") == 0 for l in b["lines"]
+        lines = [l for b in PG.close_cells(p1, PG.as_seen(PG.together(p1.get_text("dict", flags=LK.FLAGS), p1, LK.FLAGS), p1)["blocks"], LK.FLAGS) if b.get("type") == 0 for l in b["lines"]
                  if "".join(s["text"] for s in l["spans"]).strip()]
         for l in lines:
             l["hidden"] = all(s.get("alpha", 255) == 0 for s in l["spans"] if s["text"].strip())
@@ -1715,6 +1715,8 @@ class PdfToolsMixin:
                     l["runs"][k] = (t, sp, (look[0], look[1], None))
             out.append({"x": cx - w / 2, "y": cy - h / 2, "w": w, "h": h, "angle": angle, "runs": l["runs"], "ends": l["ends"],
                         "hidden": l["hidden"]})
+        # what lets the rest through ("COPIA" across the page) goes under it: here its colour is a solid one
+        out.sort(key=lambda o: not all(0 < s.get("alpha", 255) < 255 for t, s, _ in o["runs"] if t.strip()))
         return pix.tobytes("png") if arr.size and arr.min() < 245 else None, out
 
     def _page_html(self, i):
@@ -1728,7 +1730,7 @@ class PdfToolsMixin:
             spans = []
             gaps, wide = sum(t.count(" ") for t, _, _ in l["runs"]), 0.0
             fonts = [F.system_font(s["font"], *F.style_from(F.clean_name(s["font"]), s["flags"]))[0] for _, s, _ in l["runs"]]
-            length = lambda t, s, font: font.text_length(t, fontsize=s["size"]) if all(font.has_glyph(ord(c)) for c in t) else None       # noqa: E731
+            length = lambda t, s, font: font.text_length(t, fontsize=s["size"]) + len(t) * s.get("spread", 0) if all(font.has_glyph(ord(c)) for c in t) else None       # noqa: E731
             natural = [length(t, s, font) for (t, s, _), font in zip(l["runs"], fonts)]
             if gaps and not l["hidden"] and None not in natural:            # a justified line: its spaces are wider
                 wide = (l["w"] - sum(natural)) / gaps
@@ -1738,6 +1740,7 @@ class PdfToolsMixin:
                 bold, italic, serif, mono = F.style_from(F.clean_name(s["font"]), s["flags"])
                 css = f"font-family:'{F.css_family(s['font'], s['flags'])}',{'monospace' if mono else 'serif' if serif else 'sans-serif'};" \
                       f"font-size:{s['size']:.1f}pt;color:" + ("transparent" if l["hidden"] else f"#{s['color'] & 0xffffff:06x}")
+                css += f";letter-spacing:{s['spread']:.2f}pt" if s.get("spread") else ""
                 css += (";font-weight:bold" if bold else "") + (";font-style:italic" if italic else "")
                 css += ";text-decoration:" + " ".join(["underline"] * look[0] + ["line-through"] * look[1]) if look[0] or look[1] else ""
                 css += f";background:#{''.join(f'{round(v * 255):02x}' for v in look[2])}" if look[2] else ""
@@ -1851,8 +1854,8 @@ class PdfToolsMixin:
                         run.text = text
                         f = run.font
                         f.size = Pt(max(1, round(size * k * 2) / 2))
-                        if more:
-                            run._r.get_or_add_rPr().set("spc", str(round(more * k * 100)))
+                        if more or s.get("spread"):
+                            run._r.get_or_add_rPr().set("spc", str(round((more or s["spread"]) * k * 100)))
                         if script:
                             run._r.get_or_add_rPr().set("baseline", "30000" if script == "super" else "-25000")
                         bold, italic, _, _ = F.style_from(F.clean_name(s["font"]), s["flags"])

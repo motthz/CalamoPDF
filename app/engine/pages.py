@@ -621,7 +621,7 @@ def text(page, kind, flags):
     text boxes come with those of the page, even in the same line as the label beside them."""
     if page.first_annot is None and page.first_widget is None:
         d = page.get_text(kind, flags=flags)
-        return together(d, *(() if kind == "rawdict" else (page, flags))) if kind in ("dict", "rawdict") else d
+        return as_seen(together(d, *(() if kind == "rawdict" else (page, flags))), page) if kind in ("dict", "rawdict") else d
     from pymupdf import mupdf
     rot = page.rotation
     if rot:
@@ -638,7 +638,41 @@ def text(page, kind, flags):
     tp = fitz.TextPage(tp)
     tp.parent = page
     d = page.get_text(kind, textpage=tp)
-    return together(d, *(() if kind == "rawdict" else (page, tp))) if kind in ("dict", "rawdict") else d
+    return as_seen(together(d, *(() if kind == "rawdict" else (page, tp))), page) if kind in ("dict", "rawdict") else d
+
+
+def as_seen(d, page):
+    """The text of a page with its colours as they look on paper where one lets it through, and the
+    letters drawn one by one (a browser prints so the fonts that change weight) as bold and slanted
+    as their font says. d itself, changed."""
+    drawn = {}
+    for s in (s for b in d["blocks"] for l in b.get("lines", ()) for s in l["spans"]):
+        a = s.get("alpha", 255) / 255
+        rgb = [s["color"] >> k & 255 for k in (16, 8, 0)]
+        if 0 < a < 1 and sum(rgb) < 460:            # (a light one is written on something dark)
+            s["color"] = sum(round(255 - (255 - v) * a) << k for v, k in zip(rgb, (16, 8, 0)))
+        if s["font"].startswith("Type3"):
+            if s["font"] not in drawn:
+                drawn[s["font"]] = _drawn_look(page, s["font"])
+            s["flags"] |= drawn[s["font"]]
+    return d
+
+
+def _drawn_look(page, font):
+    """The flags (bold 16, italic 2, serif 4, all as wide 8) of a font made of drawings, "Type3 (12 0 R)"."""
+    try:
+        doc, xref = page.parent, int(re.search(r"\((\d+) ", font)[1])
+        kind, own = doc.xref_get_key(xref, "FontDescriptor")
+        if kind != "xref":
+            return 0
+        own = int(own.split()[0])
+        key = lambda k: doc.xref_get_key(own, k)[1]                             # noqa: E731
+        num = lambda v: float(v) if re.fullmatch(r"-?[\d.]+", v) else 0         # noqa: E731
+        flags, name = int(num(key("Flags"))), key("FontName").lower()
+        return (16 if num(key("FontWeight")) >= 600 or "bold" in name else 0) | (2 if num(key("ItalicAngle")) or flags & 64 else 0) \
+            | (4 if flags & 2 else 0) | (8 if flags & 1 else 0)
+    except (TypeError, ValueError, RuntimeError):
+        return 0
 
 
 def wide_words(page, term):

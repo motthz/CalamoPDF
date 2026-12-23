@@ -110,7 +110,7 @@ def page_lines(page):
     coordinates; look = (underlined, struck, colour behind or None)."""
     rules, areas = _drawn(page)
     out, seen = [], None
-    text = PG.together(page.get_text("rawdict", flags=FLAGS))["blocks"]
+    text = PG.as_seen(PG.together(page.get_text("rawdict", flags=FLAGS)), page)["blocks"]
     pale = lambda s: min(s["color"] >> 16, s["color"] >> 8 & 255, s["color"] & 255) > 200      # noqa: E731
     if areas or any(pale(s) for b in text for l in b.get("lines", []) for s in l["spans"]):      # what is really seen: an area may be cut or covered
         pix = page.get_pixmap(dpi=108, alpha=False, colorspace=fitz.csRGB)
@@ -123,6 +123,8 @@ def page_lines(page):
                      if s.get("alpha", 255) > 0 for c in s["chars"]]
             if not chars:
                 continue
+            if l["dir"][0] > 0.99 and not page.rotation:
+                _spread(chars)
             size = max(s["size"] for _, _, s, _ in chars)
             near = [(r, t) for r, t, _ in rules if r.y1 > box.y0 and r.y0 < box.y1 + size and t < max(1.6, size * 0.13)
                     and r.x0 > box.x0 - size * 0.6 and r.x1 < box.x1 + size * 0.6]
@@ -144,14 +146,31 @@ def page_lines(page):
     return out
 
 
+def _spread(chars):
+    """Letters set wide, or tight, on purpose (a title): how much more there is after each, noted in their span as "spread"."""
+    far = {}
+    for a, b in zip(chars, chars[1:]):
+        if a[2] is b[2] and not a[0].isspace() and not b[0].isspace():
+            far.setdefault(id(a[2]), (a[2], [], a[1].height))[1].append(b[1].x0 - a[1].x1)
+    for s, gaps, high in far.values():
+        mid = sorted(gaps)[len(gaps) // 2]
+        if len(gaps) > 2 and -0.3 < mid / max(high, 1) < -0.17 and sum(abs(g - mid) < high * 0.04 for g in gaps) > len(gaps) * 0.8:
+            s["flags"] |= 2                         # upright letters made to slant by the browser: each box covers the next
+        if len(gaps) > 2 and s["font"][:5] != "Type3" and s["size"] * 0.04 < abs(mid) and mid > s["size"] * -0.09 and sum(abs(g - mid) < s["size"] * 0.05 for g in gaps) > len(gaps) * 0.8:
+            s["spread"] = mid
+
+
 def runs(chars):
     """Characters in a row put together: [(text, span, look)]; the spaces at the end go."""
     chars = list(chars)
     while chars and chars[-1][0].isspace():
         chars.pop()
     out = []
+    # (a font whose letters are drawings comes in pieces, some letters each)
+    alike = lambda p, q: p is q or p["font"][:5] == q["font"][:5] == "Type3" and abs(p["origin"][1] - q["origin"][1]) < 0.1 \
+        and all(p[k] == q[k] for k in ("size", "color", "flags"))               # noqa: E731
     for c, _, s, look in chars:
-        if out and out[-1][1] is s and out[-1][2] == look:
+        if out and alike(out[-1][1], s) and out[-1][2] == look:
             out[-1][0] += c
         else:
             out.append([c, s, look])
@@ -337,7 +356,8 @@ def odd(a, b):
         return False
     big, other = max(sp["size"] for sp in p), max(sp["size"] for sp in q)
     italic = [{bool(sp["flags"] & 2) for sp in x} for x in (p, q)]
-    return max(big, other) > min(big, other) * (1.08 if italic in ([{True}, {False}], [{False}, {True}]) else 1.25)
+    apart = {sp["color"] for sp in p}.isdisjoint(sp["color"] for sp in q)
+    return max(big, other) > min(big, other) * (1.08 if italic in ([{True}, {False}], [{False}, {True}]) else 1.12 if apart else 1.25)
 
 
 def with_initials(blocks):
@@ -472,7 +492,9 @@ def apart(lines, box=lambda l: l["bbox"], text=lambda l: "".join(s["text"] for s
             rows[-1].append(part[0])
         else:
             rows.append(part)
-    return rows
+    # (from the left, also where a price on the right is the first in the file)
+    return [sorted(part, key=lambda l: box(l)[0]) if all(_same_row(box(a), box(b)) and (box(a)[2] <= box(b)[0] + 1 or box(b)[2] <= box(a)[0] + 1)
+                                                         for a, b in zip(part, part[1:])) else part for part in rows]
 
 
 def stretched(lines, box, one):
@@ -828,7 +850,7 @@ def page_text(page):
     """The text of a page in the order it is read, a row of the page on a line: what is far
     apart on the row (the cells of a table, the sign of a list and its item) after a tab."""
     blocks, turn = [], fitz.Matrix(page.rotation)
-    for b in with_initials(PG.close_cells(page, PG.together(page.get_text("dict", flags=FLAGS), page, FLAGS)["blocks"], FLAGS)):      # (get_text(sort=True) is 16 times slower)
+    for b in with_initials(PG.close_cells(page, PG.as_seen(PG.together(page.get_text("dict", flags=FLAGS), page, FLAGS), page)["blocks"], FLAGS)):      # (get_text(sort=True) is 16 times slower)
         lines = []
         for l in b.get("lines", []):
             text = plain("".join(s["text"] for s in l["spans"])).strip()
