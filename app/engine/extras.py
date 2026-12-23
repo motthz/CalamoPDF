@@ -252,6 +252,67 @@ class ExtrasMixin:
         lines = sorted(self._cell_lines(spans, cell), key=lambda l: (round(l["bbox"].y0), l["bbox"].x0))
         return "\n".join("".join(s["text"] for s in l["spans"]).strip() for l in lines)
 
+    def _cell_words(self, spans, cell):
+        """(text of a cell, the span each character is of, its lines as marks.find wants them,
+        where each begins in the text)."""
+        text, looks, lines, starts = "", [], [], []
+        for l in sorted(self._cell_lines(spans, cell), key=lambda l: (round(l["bbox"].y0), l["bbox"].x0)):
+            chars = list(l["chars"])
+            while chars and not chars[0][0].strip():
+                chars.pop(0)
+            while chars and not chars[-1][0].strip():
+                chars.pop()
+            if not chars:
+                continue
+            own = [next((s for s in l["spans"] if s["of"] is c[2]), l["spans"][0]) for c in chars]
+            if text:
+                text += "\n"
+                looks.append(own[0])
+            starts.append(len(text))
+            words = "".join(c[0] for c in chars)
+            text += words
+            looks += own
+            lines.append({"bbox": l["bbox"], "spans": l["spans"], "text": words, "at": [(c[1].x0, c[1].x1, c[3].x) for c in chars]})
+        return text, looks, lines, starts
+
+    def _change_cell(self, page, spans, cell, new, st):
+        """New text in a cell: the words that stay keep their look, their underlines and links."""
+        old, looks, lines, starts = self._cell_words(spans, cell)
+        new = new.strip()
+        p = 0
+        while p < min(len(old), len(new)) and old[p] == new[p]:
+            p += 1
+        q = 0
+        while q < min(len(old), len(new)) - p and old[-1 - q] == new[-1 - q]:
+            q += 1
+        if old:
+            near = looks[p] if p < len(old) and (p == 0 or old[p - 1] == "\n" or old[p - 1] == " " and p + q < len(old)) else looks[p - 1]
+            st = dict(st, looks=looks[:p] + [near] * (len(new) - p - q) + looks[len(old) - q:])
+        marks = MK.find(page, lines, fitz.TEXT_PRESERVE_WHITESPACE)
+        end, shift = len(old) - q, len(new) - len(old)
+
+        def write():
+            put = self._write_cell(page, cell, new, st) or []
+
+            def follow(m):
+                at = starts[m["line"]]
+                a, b = at + m["first"], at + m["last"]
+                a = a if a < p or a == p < end else a + shift if a >= end else p
+                b = b if b <= p else b + shift if b >= end else p + len(new) - p - q
+                out = []
+                for x, y, start, words, k, width in put:
+                    i, e = max(a - start, 0), min(b - start, len(words))
+                    while i < e and words[i] == " ":
+                        i += 1
+                    while i < e and words[e - 1] == " ":
+                        e -= 1
+                    if i < e:
+                        r = m["rect"]
+                        out.append((x + width(i) + m["left"], y + (r.y0 - m["base"]) * k, x + width(e) + m["right"], y + (r.y1 - m["base"]) * k))
+                return out
+            MK.place(page, marks, follow)
+        return write
+
     def _cell_style(self, spans, cell, t):
         """Font, size, colour and alignment of the text of a cell (or of its column)."""
         lines = self._cell_lines(spans, cell)
@@ -301,33 +362,44 @@ class ExtrasMixin:
         text = (text or "").strip()
         if not text:
             return
-        s = st["span"]
+        s, looks = st["span"], st.get("looks")
+        if looks and len(looks) != len(text):
+            looks = None
         if s is not None:
-            size = s["size"]
-            measure = lambda l, sz: self._measure(page, [(l, s)], {"size": sz})
+            looks = looks or [s] * len(text)
+            size = max(x["size"] for x in looks) if looks else s["size"]
+            top, scaled = size, {}
+
+            def runs(i, e, sz):
+                """The characters from i to e, at sz where the biggest was top."""
+                own = [scaled.setdefault((id(x), sz), dict(x, size=x["size"] * sz / top)) for x in looks[i:e]]
+                return self._runs(text[i:e], own)
+            measure = lambda i, e, sz: self._measure(page, runs(i, e, sz), {})
         else:
             font, _ = F.system_font("Arial")
-            size = min(10.0, cell.height * 0.6)
-            measure = lambda l, sz: font.text_length(l, fontsize=sz)
+            size = top = min(10.0, cell.height * 0.6)
+            measure = lambda i, e, sz: font.text_length(text[i:e], fontsize=sz)
         pad = st["pad"]
         width = max(cell.width - 2 * pad, 6)
 
         def wrap(sz):
-            out = []
+            """The lines, as (start, end) in the text."""
+            out, at = [], 0
             for para in text.split("\n"):
-                line = ""
-                for w in para.split(" "):
-                    t = (line + " " + w).strip()
-                    if line and measure(t, sz) > width:
-                        out.append(line)
-                        line = w
-                    else:
-                        line = t
-                out.append(line)
+                a = b = at
+                for w in re.finditer(r"[^ ]+", para):
+                    if b > a and measure(a, at + w.end(), sz) > width:
+                        out.append((a, b))
+                        a = at + w.start()
+                    elif b == a:
+                        a = at + w.start()
+                    b = at + w.end()
+                out.append((a, b))
+                at += len(para) + 1
             return out
         lines = wrap(size)
         for _ in range(12):
-            too_wide = any(measure(l, size) > width for l in lines)
+            too_wide = any(measure(a, b, size) > width for a, b in lines)
             if len(lines) * size * 1.18 <= cell.height - 1 and not too_wide or size < 5:
                 break
             size *= 0.92
@@ -337,17 +409,19 @@ class ExtrasMixin:
             y = cell.y0 + st["base"]
         else:
             y = cell.y0 + (cell.height - lh * len(lines)) / 2 + size * 0.9
-        tws = []
-        for k, l in enumerate(lines):
-            w = measure(l, size)
+        tws, put = [], []
+        for k, (a, b) in enumerate(lines):
+            w = measure(a, b, size)
             x = {"center": cell.x0 + (cell.width - w) / 2, "right": cell.x1 - pad - w}.get(st["align"], cell.x0 + pad)
             if s is not None:
-                self._write_runs(page, tws, x, y + k * lh, [(l, s)], {"size": size})
+                self._write_runs(page, tws, x, y + k * lh, runs(a, b, size), {})
             else:
                 tws.append(fitz.TextWriter(page.rect, color=(0, 0, 0)))
-                _append_words(tws[-1], (x, y + k * lh), l, font, size)
+                _append_words(tws[-1], (x, y + k * lh), text[a:b], font, size)
+            put.append((x, y + k * lh, a, text[a:b], size / top, lambda n, a=a, z=size: measure(a, a + n, z)))
         for tw in tws:
             _write_upright(page, tw)
+        return put
 
     def edit_table(self, index, tid, changes):
         """changes: [{r, c, text}] - new text of some cells, written with the cell's style."""
@@ -368,10 +442,11 @@ class ExtrasMixin:
             if not todo:
                 return self.table_cells(index, tid)
             self._checkpoint(index)
+            writers = [self._change_cell(page, spans, cell, text, st) for cell, text, st in todo]
             if sum(self._clear_cell(page, spans, cell) for cell, _, _ in todo):
                 _redact(page, **REDACT_KW)
-            for cell, text, st in todo:
-                self._write_cell(page, cell, text, st)
+            for write in writers:
+                write()
             self._touch(index)
             return self.table_cells(index, tid)
 

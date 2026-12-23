@@ -1073,7 +1073,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 q += 1
             ins = new_text[p:len(new_text) - q]
             ref_style = old_styles[p - 1] if p > 0 else (old_styles[0] if old_styles else lines[0]["spans"][0])
-            if p < len(old) and p > 0 and old[p - 1] in " \n":
+            if p < len(old) and p > 0 and (old[p - 1] == "\n" or old[p - 1] == " " and p + q < len(old)):    # a word in place of another
                 ref_style = old_styles[p]
             styles = old_styles[:p] + [ref_style] * len(ins) + old_styles[len(old) - q:]
             shift = len(new_text) - len(old)

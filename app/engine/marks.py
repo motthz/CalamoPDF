@@ -29,6 +29,9 @@ def places(page, lines, flags):
     """For every line (Session._line_list) the (x0, x1, origin) of its characters, None when unknown."""
     chars, out = _chars(page, flags), []
     for l in lines:
+        if "at" in l:
+            out.append(l["at"])
+            continue
         xs = []
         for part in l["parts"]:                     # a justified row: its words, with a space between
             if xs and len(xs) < len(l["text"]) and l["text"][len(xs)] == " ":
@@ -85,6 +88,29 @@ def links_in(page, box):
             if l.get("xref") and fitz.Rect(l["from"]) in box]
 
 
+def _strokes(page, d):
+    """The flat lines a drawing is made of, on the screen, the ones that go on in each other as
+    one: the line under "the site" may be three, one for each piece of the text. None when there
+    is something else in it."""
+    if not (d.get("fill") or d.get("color")) or len(d["items"]) > 300:
+        return None
+    if len(d["items"]) == 4 and d.get("fill") and all(i[0] == "l" for i in d["items"]):
+        return [_shown(page, d["rect"])]              # on a turned page a rectangle comes as its four sides
+    out = []
+    for i in d["items"]:
+        if i[0] not in ("l", "re", "qu"):
+            return None
+        r = _shown(page, fitz.Rect(i[1], i[2]).normalize() if i[0] == "l" else i[1] if i[0] == "re" else i[1].rect)
+        if r.height > 4:
+            return None
+        if out and abs(out[-1].y0 - r.y0) < 0.3 and abs(out[-1].y1 - r.y1) < 0.3 and -0.6 < r.x0 - out[-1].x1 < 0.6:
+            out[-1] |= r
+            out[-1].x1 = max(out[-1].x1, r.x1)
+        else:
+            out.append(fitz.Rect(r))
+    return out
+
+
 def find(page, lines, flags):
     """The marks of these lines (Session._line_list): each with the line it is on and the
     characters of the line it goes with, first and one past the last."""
@@ -97,11 +123,14 @@ def find(page, lines, flags):
     found = []
     for d in PG.drawings(page):
         r = _shown(page, d["rect"])
-        if r.y0 > area.y1 or r.y1 < area.y0 or r.x0 < area.x0 or r.x1 > area.x1 or r.width < 3 or r.height > 4:
+        if r.y0 > area.y1 or r.y1 < area.y0 or r.x1 < area.x0 or r.x0 > area.x1:
             continue
-        # on a turned page a rectangle comes as its four sides
-        if (len(d["items"]) == 1 or len(d["items"]) == 4 and d.get("fill")) and all(i[0] in ("l", "re", "qu") for i in d["items"]) and (d.get("fill") or d.get("color")):
-            found.append({"kind": "rule", "rect": r, "d": d, "thick": max(r.height, (d.get("width") or 0) if d.get("color") else 0)})
+        rows = _strokes(page, d) or []
+        for r in rows:
+            if r.y0 > area.y1 or r.y1 < area.y0 or r.x0 < area.x0 or r.x1 > area.x1 or r.width < 3:
+                continue
+            found.append({"kind": "rule", "rect": r, "d": d, "others": [q for q in rows if q is not r],
+                          "thick": max(r.height, (d.get("width") or 0) if d.get("color") else 0)})
     for l in page.get_links():
         r = fitz.Rect(l["from"])
         if l.get("xref") and (r & area).is_valid and not (r & area).is_empty:
@@ -125,9 +154,10 @@ def find(page, lines, flags):
             if not xs:
                 continue
             on = [k for k, (a, b, _) in enumerate(xs) if r.x0 - 0.5 <= (a + b) / 2 <= r.x1 + 0.5]
-            while on and l["text"][on[-1]] == " ":
+            blank = m["kind"] == "link" and on and not "".join(l["text"][k] for k in on).strip()      # the link of a space alone
+            while on and not blank and l["text"][on[-1]] == " ":
                 on.pop()
-            while on and l["text"][on[0]] == " ":
+            while on and not blank and l["text"][on[0]] == " ":
                 on.pop(0)
             if not on:
                 continue
@@ -156,16 +186,31 @@ def place(page, marks, where, color=None):
     rules = [(m, to) for m, to in todo if m["kind"] == "rule"]
     if rules:
         from .document import _redact, _to_text
-        for m, _ in rules:
+        from . import lift as LIFT
+        if any(m["others"] for m, _ in rules):          # the drawing goes whole: its other lines are laid again
+            mine = []
+            for m, _ in rules:
+                if any(m["d"] is d for d in mine):
+                    continue
+                mine.append(m["d"])
+                for r in m["others"]:
+                    if not any(x["d"] is m["d"] and x["rect"] is r for x, _ in rules):
+                        rules.append((dict(m, rect=r, k=1.0, ink=-1), [r]))
+            same = lambda a, b: a["items"] == b["items"] and a["rect"] == b["rect"]     # noqa: E731
+            gone = LIFT.drawings(page, [k for k, d in enumerate(PG.drawings(page)) if any(same(d, x) for x in mine)])
+        else:
+            gone = False
+        for m, _ in rules if not gone else ():
             r, t = m["rect"], m["thick"] / 2 + 0.4
             mid = (r.y0 + r.y1) / 2
             page.add_redact_annot(_to_text(page, fitz.Rect(r.x0 - t, mid - t, r.x1 + t, mid + t)), fill=False)
-        _redact(page, **NO_TEXT)
+        if not gone:
+            _redact(page, **NO_TEXT)
         for m, to in rules:
             d = m["d"]
             shade = tuple(d.get("fill") or d.get("color"))
             ink = tuple(((m["ink"] >> k) & 255) / 255 for k in (16, 8, 0))
-            if color and max(abs(a - b) for a, b in zip(shade, ink)) < 0.02:
+            if color and m["ink"] >= 0 and max(abs(a - b) for a, b in zip(shade, ink)) < 0.02:
                 shade = color
             for r in to:
                 t = m["thick"] * m.get("k", 1.0)

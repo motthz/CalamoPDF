@@ -1303,6 +1303,37 @@ def t_rows_drawn():
                 s.undo()
 
 
+def t_cell_looks():
+    """Changing some words of a cell: the others stay bold, underlined, linked."""
+    d = fitz.open()
+    p = d.new_page(width=600, height=800)
+    for i in range(3):
+        p.draw_line((60, 100 + 40 * i), (460, 100 + 40 * i))
+    for x in (60, 260, 460):
+        p.draw_line((x, 100), (x, 180))
+    for i, h in enumerate(("Totale <b>netto</b> da <u>pagare</u>", 'Vedi <a href="http://a.it">il sito</a> ora')):
+        p.insert_htmlbox((66, 108 + 40 * i, 258, 138 + 40 * i), f'<p style="font-size:10px;font-family:sans-serif">{h}</p>')
+        p.insert_text((270, 124 + 40 * i), f"{i}", fontsize=10)
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+
+    def seen():
+        p = s.doc[0]
+        words = {w[4]: fitz.Rect(w[:4]) for w in p.get_text("words")}
+        under = [fitz.Rect(q["rect"]) for q in p.get_drawings() if fitz.Rect(q["rect"]).height < 2 and fitz.Rect(q["rect"]).width < 100]
+        bold = [z["text"].strip() for b in p.get_text("dict")["blocks"] for l in b.get("lines", []) for z in l["spans"] if z["flags"] & 16]
+        return words, under, bold
+    s.edit_table(0, 0, [{"r": 0, "c": 0, "text": "Totale netto ancora da pagare"}, {"r": 1, "c": 0, "text": "Vedi bene il sito ora"}])
+    words, under, bold = seen()
+    on = lambda r, w, e: abs(r.x0 - words[w].x0) < 1.5 and abs(r.x1 - words[e].x1) < 1.5 and words[w].y0 < r.y0 < words[w].y1 + 2      # noqa: E731
+    ok("cella: grassetto e sottolineato restano sulle loro parole", bold == ["netto"] and len(under) == 2 and any(on(r, "pagare", "pagare") for r in under)
+       and any(on(r, "il", "sito") for r in under), (words, under, bold))
+    links = [fitz.Rect(l["rect"]) for l in s.links(0)]
+    ok("cella: il link segue le sue parole", len(links) == 2 and min(r.x0 for r in links) > words["il"].x0 - 2 and max(r.x1 for r in links) < words["sito"].x1 + 2, (links, words))
+    ink = {w: z["color"] for b in s.doc[0].get_text("dict")["blocks"] for l in b.get("lines", []) for z in l["spans"] for w in z["text"].split()}
+    ok("parola aggiunta: come quella prima, non come il link dopo", ink["bene"] == ink["Vedi"] != ink["sito"], ink)
+
+
 def t_as_drawn():
     """Text that cannot be written again the same is moved as it is drawn, and not changed."""
     d = fitz.open()
@@ -1440,7 +1471,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)
