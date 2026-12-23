@@ -2492,8 +2492,8 @@ def t_second_audit():
             ok(f"un'immagine chiamata .pdf è rifiutata: {what}", False)
         except Exception as e:
             ok(f"un'immagine chiamata .pdf è rifiutata: {what}", "non è un PDF" in storage.friendly(e), e)
-    ok("errori del sistema detti in italiano", "non c'è più" in storage.friendly(FileNotFoundError(2, "No such file", "/x/a.pdf"))
-       and "a.pdf" in storage.friendly(FileNotFoundError(2, "No such file", "/x/a.pdf")))
+    ok("errori del sistema detti in italiano", "non c'è più" in storage.friendly(FileNotFoundError(2, "No such file", P("a.pdf")))
+       and "a.pdf" in storage.friendly(FileNotFoundError(2, "No such file", P("a.pdf"))))
 
     open(P("finto.p12"), "wb").write(b"non sono un certificato")
     try:
