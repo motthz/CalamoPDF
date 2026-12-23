@@ -1016,6 +1016,15 @@ def _grids(page):
         written = page_lines(page) if written is None else written
         cells = cells_of(written, [row.cells for row in t.rows])
         most = max((len(c["lines"]) for r in cells for c in r if c), default=0)
+        if len(cells) > 2 and len(cells[0]) > 2 and None in cells[0]:       # a form: its rows of three cells or more, with one of some lines
+            for r in cells:
+                own = [c for c in r if c]
+                if sum(bool(c["text"]) for c in own) > 2 and not any("\n" in c["joins"] for c in own) and 1 < max(len(c["lines"]) for c in own) < 5 and max(c["bbox"].y1 for c in own) - min(c["bbox"].y1 for c in own) < 2:
+                    box = fitz.Rect(own[0]["bbox"])
+                    for c in own:
+                        box |= c["bbox"]
+                    out.append((box, [(box, "\t".join(" ".join(c["text"].split()) for c in own).rstrip("\t"), True)]))
+            continue
         if len(cells) < 3 or len(cells[0]) < 3 or None in cells[0] or not 1 < most < 5:
             continue
         rows = []

@@ -140,6 +140,11 @@ def risen(spans):
     return out, base
 
 
+def _pad(last, s, size):
+    """The room before a piece of text (Session._spans_of), if it is after the one it was after."""
+    return s["pad"][1] * size / s["size"] if last is not None and last is not s and s.get("pad") and last.get("nth") == s["pad"][0] else 0.0
+
+
 def _sized(s, override):
     """How large a piece of text is written: a small raised one stays smaller than the rest."""
     return override["size"] * s.get("share", 1) if override.get("size") else s["size"] * override.get("scale", 1)
@@ -1357,9 +1362,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     yield t, s, font
 
     def _measure(self, page, runs, override):
-        w = 0.0
+        w, last = 0.0, None
         for t, s, font in self._pieces(page, runs, override):
             size = _sized(s, override)
+            w, last = w + _pad(last, s, size), s
             w += font.text_length(t, fontsize=size) + s.get("track", 0) * size / s["size"] * len(t)
         return w
 
@@ -1374,10 +1380,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 else:
                     glued.append((t, s))
             runs = glued
-        before = None
+        before = last = None
         pieces = list(self._pieces(page, runs, override))
         for (text, s, font), then in zip(pieces, pieces[1:] + [None]):
             size = _sized(s, override)
+            x, last = x + _pad(last, s, size), s
             up = s.get("rise", 0) * size / s["size"]
             color = _rgb(override["color"]) if override.get("color") else \
                 tuple(((s["color"] >> k) & 255) / 255 for k in (16, 8, 0))
@@ -1399,7 +1406,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         """The pieces of text of these lines, each with the place of its characters ("xs") and,
         where the letters are set wide or tight, the extra space after each ("track")."""
         out = []
-        for l, xs in zip(lines, MK.places(page, lines, self.TEXT_FLAGS)):
+        for nth, (l, xs) in enumerate(zip(lines, MK.places(page, lines, self.TEXT_FLAGS))):
             at = 0
             for k, sp in enumerate(l["spans"]):
                 n = len(sp["text"])
@@ -1426,6 +1433,17 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 at += n
                 if sp["text"].strip():
                     out.append(sp)
+            # the room around a word in a box of its own (a key to press, a piece of code)
+            if xs and len(l["spans"]) > 1:
+                gaps = [q["xs"][i + 1][2] - q["xs"][i][1] for q in l["spans"] for i in range(1, len(q["text"]) - 1) if q["text"][i] == " "]
+                more = max(float(np.median(gaps)), 0) if gaps else 0       # (a justified line)
+                for k, sp in enumerate(l["spans"]):
+                    sp["nth"] = nth, k
+                    q = l["spans"][k - 1]
+                    if k and q["text"] and sp["text"] and not sp.get("track") and not q.get("track") and abs(q["origin"][1] - sp["origin"][1]) < sp["size"] * 0.1:
+                        gap = sp["xs"][0][2] - q["xs"][-1][1] - (more if q["text"][-1] == " " else 0)
+                        if sp["size"] * 0.12 < gap < sp["size"] * 1.2:
+                            sp["pad"] = (nth, k - 1), gap
             # a short word among others set wide is set wide too
             for sp in l["spans"]:
                 few = sp.pop("few", None)
@@ -1821,7 +1839,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                         continue
                     to = lambda n: x + self._measure(page, self._runs(text[:n], styles[start:start + n]), style) + wider * text[:n].count(" ")
                     r, dy = m["rect"], lambda v: y + (v - m["base"]) * size_ratio
-                    out.append((to(i) + m["left"], dy(r.y0), to(e) + m["right"], dy(r.y1)))
+                    one = self._runs(text[i:i + 1], styles[start + i:start + i + 1])            # (with the room before it)
+                    out.append((to(i + 1) - self._measure(page, one, style) + m["left"], dy(r.y0), to(e) + m["right"], dy(r.y1)))
                 return out
             MK.place(page, marks, follow, _rgb(style["color"]) if style.get("color") else None)
             if any(l.get("item") for l in lines) and not page.rotation and not pre:

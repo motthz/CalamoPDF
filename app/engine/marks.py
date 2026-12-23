@@ -315,7 +315,7 @@ def tables(page):
             if again and not odd(again):
                 found = again
                 break
-    return [_entries(page, _columns_again(page, _rows_under(page, t, drawn))) for t in found if _closed(t, drawn + more)]
+    return [_entries(page, _columns_again(page, _rows_whole(page, _true_sides(page, _rows_under(page, t, drawn))))) for t in found if _closed(t, drawn + more)]
 
 
 def _closed(t, drawn):
@@ -432,6 +432,89 @@ def _rows_under(page, t, drawn):
     return SimpleNamespace(bbox=(x0, t.bbox[1], x1, top), rows=rows, row_count=len(rows), col_count=t.col_count)
 
 
+def _true_sides(page, t):
+    """In a form made of tables with other columns each, one under the other, find_tables() puts the lines that are
+    near to each other at one place: here every side between two cells goes back where its line is drawn."""
+    if len({tuple(k for k, c in enumerate(row.cells) if c) for row in t.rows}) < 3:
+        return t
+    bars, rows, moved = PG.bars(page), [list(row.cells) for row in t.rows], False
+    for r in rows:
+        at = [j for j, c in enumerate(r) if c]
+        for i, j in zip(at, at[1:]):
+            a, b = r[i], r[j]
+            if abs(a[2] - b[0]) > 0.5 or abs(a[1] - b[1]) > 1 or abs(a[3] - b[3]) > 1:
+                continue
+            high = a[3] - a[1]
+            here = {round(x, 1) for x, y0, y1 in bars if a[0] + 3 < x < b[2] - 3 and min(y1, a[3]) - max(y0, a[1]) > high * 0.7}
+            near = [x for x in here if abs(x - a[2]) < 8]
+            if near and min(abs(x - a[2]) for x in near) > 1.5 and max(near) - min(near) < 1.5:
+                x, moved = min(near), True
+                r[i], r[j] = (a[0], a[1], x, a[3]), (x, b[1], b[2], b[3])
+    if not moved:
+        return t
+    xs = []                                         # the columns again
+    for x in sorted(c[0] for r in rows for c in r if c):
+        if not xs or x - xs[-1] > 1.5:
+            xs.append(x)
+    out = []
+    for r in rows:
+        new = [None] * len(xs)
+        for c in r:
+            if c:
+                k = min(range(len(xs)), key=lambda n: abs(xs[n] - c[0]))
+                if new[k]:
+                    return t
+                new[k] = c
+        out.append(SimpleNamespace(cells=new))
+    return SimpleNamespace(bbox=t.bbox, rows=out, row_count=len(out), col_count=len(xs))
+
+
+def _rows_whole(page, t):
+    """The table with every row made of cells that are such: the boxes for one letter each (a tax code) are one
+    cell, if no other row has them; what is written beside the only cell drawn in a row has a cell too."""
+    rows, words, changed = [list(row.cells) for row in t.rows], None, False
+    n = max(map(len, rows))
+    if n < 2 or not any(None in r for r in rows):
+        return t
+    small = lambda c: c and c[2] - c[0] < 1.6 * (c[3] - c[1]) and c[2] - c[0] < 30          # noqa: E731
+    sides = [{round(v) for c in r if c for v in (c[0], c[2])} for r in rows]
+    for k, r in enumerate(rows):
+        at = [j for j, c in enumerate(r) if c]
+        for i in range(len(at)):
+            e = i
+            while e < len(at) and small(r[at[e]]):
+                e += 1
+            if e - i < 6 or i and small(r[at[i - 1]]):
+                continue
+            words = words if words is not None else [w for w in page.get_text("words") if w[4].strip()]
+            said = lambda c: "".join(w[4] for w in words if c[0] < (w[0] + w[2]) / 2 < c[2] and c[1] < (w[1] + w[3]) / 2 < c[3])      # noqa: E731
+            inner = {round(r[j][2]) for j in at[i:e - 1]}
+            if any(len(inner & s) > max(1, len(inner) * 0.4) for m, s in enumerate(sides) if m != k):
+                continue
+            if e < len(at) and len(said(r[at[e]])) < 2:        # (the last box, with the blank after it)
+                e += 1
+            a, b = r[at[i]], r[at[e - 1]]
+            r[at[i]] = (a[0], a[1], b[2], b[3])
+            for j in at[i + 1:e]:
+                r[j] = None
+            changed = True
+            break
+    x0, _, x1, _ = t.bbox
+    every = [c for r in rows for c in r if c]
+    for r in rows:
+        own = sorted((c for c in r if c), key=lambda c: c[0])
+        if not own or r[0] or own[0][0] - x0 < 12 or any(c[0] < own[0][0] - 1 and c[1] < own[0][1] + 2 and c[3] > own[0][3] - 2 for c in every):
+            continue
+        words = words if words is not None else [w for w in page.get_text("words") if w[4].strip()]
+        y0, y1 = own[0][1], own[0][3]
+        if any(x0 < w[0] and w[2] < own[0][0] + 1 and y0 < (w[1] + w[3]) / 2 < y1 for w in words):
+            r[0], changed = (x0, y0, own[0][0], y1), True
+    if not changed:
+        return t
+    keep = [j for j in range(n) if any(j < len(r) and r[j] for r in rows)]
+    return SimpleNamespace(bbox=t.bbox, rows=[SimpleNamespace(cells=[r[j] for j in keep]) for r in rows], row_count=len(rows), col_count=len(keep))
+
+
 def _columns_again(page, t):
     """A table drawn without the lines between the cells of some rows (as the styles of Word do on
     alternate rows): such a row has its cells too, if what is written in it is lined up with the
@@ -515,6 +598,9 @@ def find(page, lines, flags):
         if r.y0 > area.y1 or r.y1 < area.y0 or r.x1 < area.x0 or r.x0 > area.x1:
             continue
         rows = _strokes(page, d) or []
+        if 7 < r.height < 60 and r.width < area.width and (any(i[0] == "c" for i in d["items"]) or d["type"] == "s" and len(d["items"]) in (1, 4)):
+            found.append({"kind": "key", "rect": r})        # a frame around a word (a key to press)
+            continue
         for r in rows:
             if r.y0 > area.y1 or r.y1 < area.y0 or r.x0 < area.x0 or r.x1 > area.x1 or r.width < 3:
                 continue
@@ -559,7 +645,9 @@ def find(page, lines, flags):
                 continue
             a, b = on[0], on[-1] + 1
             left, right = r.x0 - xs[a][0], r.x1 - xs[b - 1][1]
-            loose = size * (2 if m["kind"] == "note" else 0.4) + 1
+            if m["kind"] == "key" and (not (l["text"][:a] + l["text"][b:]).strip() or left > 0 or right < 0):
+                continue                            # (a label in a pill, that stays; a round border that cuts the words)
+            loose = size * (2 if m["kind"] == "note" else 0.8 if m["kind"] == "key" else 0.4) + 1
             if abs(left) > loose or abs(right) > loose:
                 continue                            # a line of its own (a table, a rule), not of these words
             m.update(line=j, first=a, last=b, left=left, right=right, base=base, size=size,
@@ -613,6 +701,22 @@ def _lay_bands(page, todo):
         LIFT.bend(page, mine(), area, how)
 
 
+def _move_keys(page, todo):
+    """The frames around single words go where their words are now, or away with them: [(box, where to or None, how large)]."""
+    from . import lift as LIFT
+    steps = {}
+    for r, t, k in todo:
+        by = (k, round(t.x0 - r.x0 * k, 2), round(t.y0 - r.y0 * k, 2)) if t else None
+        if by is None or max(abs(t.x0 - r.x0), abs(t.y0 - r.y0)) > 0.2 or abs(k - 1) > 0.01:
+            steps.setdefault(by, []).append(r)
+    if not steps:
+        return
+    drawn = [_shown(page, d["rect"]) for d in PG.drawings(page)]
+    where = {by: [k for k, q in enumerate(drawn) if any(max(abs(u - v) for u, v in zip(q, r)) < 0.1 for r in rs)] for by, rs in steps.items()}
+    for by, mine in sorted(where.items(), key=lambda t: t[0] is None):          # (all found before any is moved: they keep their numbers)
+        LIFT.drawings(page, mine, by and fitz.Matrix(by[0], 0, 0, by[0], by[1], by[2]))
+
+
 def place(page, marks, where, color=None):
     """where(mark): the boxes (displayed) it goes to, none to take it away, None to leave it
     where it is. color: the new colour of the words, for the lines that had their colour."""
@@ -620,6 +724,7 @@ def place(page, marks, where, color=None):
     todo = [(m, where(m)) for m in marks]
     todo = [(m, [fitz.Rect(r) for r in to]) for m, to in todo if to is not None]
     _lay_bands(page, [t for t in todo if t[0]["kind"] == "band"])
+    _move_keys(page, [(m["rect"], to[0] if to else None, m.get("k", 1.0)) for m, to in todo if m["kind"] == "key" and len(to) < 2])
     rules = [(m, to) for m, to in todo if m["kind"] == "rule"]
     if rules:
         from .document import _redact, _to_text
