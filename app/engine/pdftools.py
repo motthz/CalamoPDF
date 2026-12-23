@@ -1075,6 +1075,16 @@ class PdfToolsMixin:
             for (i, _, z, h), n in rows.items():
                 deep.setdefault((z, h), []).append(n)
             common = {k for k, some in looks.items() if sum(some) > len(some) * 0.5 and not (k[1] and len(deep[k]) > 2 and len(set(deep[k])) == 1)}
+            # "Total" and its amount, the name of a thing and, beside it, what it is: not titles
+            labels, seen = {}, {}
+            for l in lines:
+                seen.setdefault((l[0], round(l[1][3] / 4)), []).append(l)
+            for at, (i, q, _, z, h, _) in enumerate(lines):
+                right = [l for d in (-1, 0, 1) for l in seen.get((i, round(q[3] / 4) + d), ()) if h and l[1][0] > q[2] + 2 and abs(l[1][3] - q[3]) < 2]
+                if right:
+                    labels[at] = (i, round(q[0] / 2), round(min(l[1][0] for l in right) / 2)), min(right, key=lambda l: l[1][0])
+            pairs = Counter(k for k, _ in labels.values())
+            labels = {at for at, (k, l) in labels.items() if not l[4] and pairs[k] > 2 or re.fullmatch(r"[€$£]?\s?-?\d[\d.,]*\s?[€$£%]?", l[2])}
             repeated = Counter(t for _, _, t, _, _, _ in lines)
             npages = len(self.doc)
             cands = []
@@ -1085,6 +1095,8 @@ class PdfToolsMixin:
                 if npages > 2 and repeated[text] > max(2, npages * 0.3):
                     continue                          # running headers and footers
                 if (size, bold) in common and size < body * 1.7:
+                    continue
+                if at in labels and size < body * 1.7 or re.fullmatch(r"(https?://|www\.)\S+|\S+@\S+\.\w+", text):
                     continue
                 if size >= body * 1.18 or (bold and size >= body * 0.98 and nb <= 2 and len(text) < 70):
                     if cands and last is lines[at - 1] and last[0] == i and last[3:5] == (size, bold) and -size < box[1] - last[1][3] < size * 0.7 \

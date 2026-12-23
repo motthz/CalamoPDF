@@ -951,6 +951,8 @@ class EditingMixin:
                             if kind == "card" and not _luhn(m.group()):
                                 continue
                             a, e = m.span()
+                            if kind == "phone" and re.search(r"(?:C\.?\s?F\.?|P\.?\s?IVA|partita\s+iva|codice\s+fiscale)(?:\s*n\.?)?\s*[:/]?\s*(?:IT)?$", text[:a], re.I):
+                                continue                        # the tax number of a firm
                             if kind in ("phone", "card") and "\n" in m.group() and (a == 0 or text[a - 1] == "\n") and (e == len(text) or text[e] == "\n"):
                                 continue                        # a column of numbers
                             for q in re.finditer(r"[^\n]+", m.group()):         # a box for each line it is on
