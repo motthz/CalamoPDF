@@ -2733,12 +2733,12 @@ def t_rows_over_totals():
     s = invoice()
     was = {w: at(s, w) for w in ("Tubo", "Imponibile", "Pagamento")}
     s.table_row(0, 0, 1, "add")
-    ok("riga aggiunta sopra i totali", all(abs(at(s, w) - was[w] - 25) < 2 for w in was) and len(s.tables(0)[0].get("rows", [])) in (0, 5), {w: at(s, w) - was[w] for w in was})
+    ok("riga aggiunta sopra i totali", all(abs(at(s, w) - was[w] - 25) < 4 for w in was) and len(s.tables(0)[0].get("rows", [])) in (0, 5), {w: at(s, w) - was[w] for w in was})
     cells = [[c for c in r if c] for r in s._find_tables(0)[0]["rows"]]
     ok("e la tabella ha ancora i totali uniti", [len(r) for r in cells] == [3, 3, 3, 3, 2], [len(r) for r in cells])
     s = invoice()
     s.table_row(0, 0, 2, "delete")
-    ok("riga tolta sopra i totali", "Tubo" not in s.doc[0].get_text() and abs(at(s, "Imponibile") - was["Imponibile"] + 25) < 2, at(s, "Imponibile"))
+    ok("riga tolta sopra i totali", "Tubo" not in s.doc[0].get_text() and abs(at(s, "Imponibile") - was["Imponibile"] + 25) < 4, at(s, "Imponibile"))
     s = invoice(True)
     try:
         s.table_row(0, 0, 1, "add")

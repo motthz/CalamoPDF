@@ -109,7 +109,7 @@ def _paragraphs(b, upright):
             first = (q[2] - q[0]) * (len(word) + 1) / max(len(text), 1)
             room = wide - (p[2] - p[0]) if middle else right - p[2]
             if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= p[2] - 2:       # the same row of the page
-                out[-1].append(("\t" if alone or q[0] - p[2] > h * 1.5 else " ", l))
+                out[-1].append(("\t" if alone or q[0] - p[2] > h * 0.9 else " ", l))
             elif own or _mark.match(text) or out[-1][-1][0] == "\t" and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
@@ -232,6 +232,10 @@ def _rule(para, width, color):
     for k, v in (("val", "single"), ("sz", str(min(max(round(width * 8), 2), 48))), ("space", "2"), ("color", _hex(color))):
         low.set(qn("w:" + k), v)
     bdr.append(low)
+    between = OxmlElement("w:between")              # (alike paragraphs in a row show one line only, without it)
+    for k, v in low.attrib.items():
+        between.set(k, v)
+    bdr.append(between)
     pr = para._p.get_or_add_pPr()
     # its place among the properties is fixed
     after = [e for e in pr if e.tag in {qn("w:" + t) for t in ("shd", "tabs", "spacing", "ind", "contextualSpacing", "jc", "rPr")}]
@@ -438,7 +442,7 @@ def to_docx(session, path, progress=None):
         last_bottom = high
         row_para, row_bottom = None, None
         written = len(word.element.body)
-        text_below = None                           # where the text just written ends, if the last thing is text
+        text_below, text_to = None, 0               # where the text just written ends, if the last thing is text
         for it in items:
             kind, bb = it["kind"], it["bbox"]
             gap = Pt(max(0, min(bb[1] - last_bottom, 40 if it is not items[0] else H * 0.3)))
@@ -446,7 +450,7 @@ def to_docx(session, path, progress=None):
                 # in a column what is set in is so from the side of the column, that becomes the margin
                 _write_text(word, it["block"], bb, gap, W, max((a for a, b in columns if a - 3 <= bb[0] < b), default=left), usable)
                 last_bottom, row_para = bb[3], None
-                text_below = bb[3]
+                text_below, text_to = bb[3], bb[2]
                 continue
             elif kind == "ink":
                 l = it["line"]
@@ -471,12 +475,18 @@ def to_docx(session, path, progress=None):
                 last_bottom = max(last_bottom or 0, bb[3])
             elif kind == "rule":
                 if text_below is not None and bb[1] - text_below < 14 and word.paragraphs:
-                    _rule(word.paragraphs[-1], it["width"], it["color"])
+                    para = word.paragraphs[-1]
+                    if text_to <= bb[2] + 2 and bb[2] < left + usable * 0.9 and not para.alignment:       # as long as the text, not as the page
+                        para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0))
+                    _rule(para, it["width"], it["color"])
                 else:
                     para = word.add_paragraph()
                     para.add_run(" ").font.size = Pt(1)
                     if gap is not None:
                         para.paragraph_format.space_before = gap
+                    if bb[2] - bb[0] < usable * 0.9:
+                        para.paragraph_format.left_indent = Pt(max(bb[0] - left, 0))
+                        para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0))
                     _rule(para, it["width"], it["color"])
                 last_bottom, row_para = max(last_bottom or 0, bb[3]), None
             elif kind == "table" and it.get("cells"):

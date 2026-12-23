@@ -73,7 +73,14 @@ def rules_apart(page, lines, taken):
     out = []
     # (a line is an empty rectangle: intersects() is always false)
     meet = lambda r, q, by: r.x0 < q[2] + by and r.x1 > q[0] - by and r.y0 < q[3] + by and r.y1 > q[1] - by
-    for r, t, color in _drawn(page)[0]:
+    joined = []                                     # a line drawn cell by cell is one
+    for r, t, color in sorted(_drawn(page)[0], key=lambda q: (round(q[0].y0), q[0].x0)):
+        last = joined[-1] if joined else None
+        if last and last[2] == color and abs(last[0].y0 - r.y0) < 0.7 and abs(last[1] - t) < 0.5 and -1 < r.x0 - last[0].x1 < 1.5:
+            last[0].x1 = max(last[0].x1, r.x1)
+        else:
+            joined.append([fitz.Rect(r), t, color])
+    for r, t, color in joined:
         if r.width < 60 or any(meet(r, q, 3) for q in taken):
             continue
         if any(l["bbox"].y0 < r.y0 < l["bbox"].y1 + 3 and l["bbox"].x0 - 8 < r.x0 and r.x1 < l["bbox"].x1 + 8 for l in lines):
