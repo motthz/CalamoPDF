@@ -760,8 +760,13 @@ class ExtrasMixin:
                 break
             mine += more
             x0, x1 = min([x0] + [b["bbox"][0] for b in more]), max([x1] + [b["bbox"][2] for b in more])
+        # a line under some words, a coloured band behind them: they go together
+        said = [l for b in mine for l in self._raw_block(page, b["bbox"])[1] or ()]
+        along = [fitz.Rect(m["rect"]) + (-1, -1, 1, 1) for m in (MK.find(page, said, self.TEXT_FLAGS) if said else ()) if m["kind"] in ("rule", "band")]
         for d in PG.drawings(page):
             r = _shown(page, d["rect"])
+            if any(r in m for m in along) or d["type"] == "f" and min(d.get("fill") or (0,)) > 0.98:
+                continue                                # (white on the paper: nothing to see)
             if r.y0 >= box.y1 + 1 and r.y0 < stop and r.x0 < x1 and r.x1 > x0:
                 stop, what = r.y0, "un disegno"
         for img in LIFT.images(page):

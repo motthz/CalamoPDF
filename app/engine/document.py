@@ -130,7 +130,7 @@ def _middle(r):
 
 
 def _letters(text):
-    return "".join(c for c in text if not c.isspace() and c not in "-\xad")
+    return "".join(c for c in text if not c.isspace() and c not in "-\xad\u2010")
 
 
 def _redact(page, keep_links=True, **kw):
@@ -952,6 +952,22 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     out[k] = dict(b, lines=[b["lines"][n] for n in order])
         for box, text in self.__dict__.get("_wholes", {}).get(page.xref, []):
             inside = [b for b in out if b.get("type") == 0 and fitz.Point(_middle(_shown(page, b["bbox"]))) in box]
+            # its number, left where it was, may be read with the next item of the list
+            within = lambda l: fitz.Point(_middle(_shown(page, l["bbox"]))) in box       # noqa: E731,B023
+            mixed = [b for b in out if b.get("type") == 0 and 0 < sum(map(within, b["lines"])) < len(b["lines"])]
+            if mixed and _letters(c for b in out if b.get("type") == 0 for l in b["lines"] if within(l) for s in l["spans"] for c in s["text"]) == text:
+                split = []
+                for b in out:
+                    if any(b is m for m in mixed):
+                        for part in ([l for l in b["lines"] if within(l)], [l for l in b["lines"] if not within(l)]):
+                            r = fitz.Rect(part[0]["bbox"])
+                            for l in part:
+                                r |= l["bbox"]
+                            split.append(dict(b, lines=part, bbox=tuple(r)))
+                    else:
+                        split.append(b)
+                out = split
+                inside = [b for b in out if b.get("type") == 0 and within(b)]
             if len(inside) < 2:
                 continue
             at = lambda l: fitz.Point(l["spans"][0]["origin"]) * page.rotation_matrix
@@ -1025,6 +1041,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if abs(ra.x0 - rb.x0) < 1.5 and abs(A.x0 - ra.x0) < 1.5 and abs(B.x0 - ra.x0) < 1.5:
             # from the left edge: the line above has no room for more
             return A.x1 > max(ra.x1, rb.x1) - size * 6
+        if LIST_MARK.match(la[0]["text"]) and not LIST_MARK.match(first["text"]) and all(abs(l["bbox"].x0 - B.x0) < 1.5 for l in la[1:] + lb) \
+                and size * 0.4 < B.x0 - la[0]["bbox"].x0 < size * 4:
+            return A.x1 > max(ra.x1, rb.x1) - size * 6          # the item of a list goes on under its text
         # centred, or against the right edge, all of them
         lines = la + lb
         middle = [(l["bbox"].x0 + l["bbox"].x1) / 2 for l in lines]
@@ -1049,6 +1068,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 break
             txt = l["text"].rstrip()
             full = not own and (l["bbox"].width >= block_rect.width * 0.82 or l["flows"])
+            high, low = (max((s["size"] for s in q["spans"] if s["text"].strip()), default=1) for q in (l, lines[j + 1]))
+            if not l["flows"] and max(high, low) > min(high, low) * 1.25:
+                full = False                        # a title and what is under it
             if LIST_MARK.match(lines[0]["text"]):
                 if LIST_MARK.match(lines[j + 1]["text"]):
                     full = False                    # the next item of a list
@@ -1391,6 +1413,15 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             left, right = [l["ink"].x0 for l in lines], [l["ink"].x1 for l in lines]
             if len(lines) > 2 and max(mid) - min(mid) < 1 and min(max(left) - min(left), max(right) - min(right)) > 1.5 and not style.get("align"):
                 common, edges = "center", []
+            # beside the big first letter of an article, and then under it: from the left edge
+            capped = next((k for k, x in enumerate(left) if x < left[0] - 1), 0)
+            capped = capped if capped and left[0] - brect.x0 > first["size"] * 1.2 and max(left[:capped]) - min(left[:capped]) < 1 \
+                and max(left[capped:]) - brect.x0 < 1 and all(b > a for a, b in zip(rows, rows[1:])) and capped > 1 else 0
+            if not style.get("align") and (capped or LIST_MARK.match(lines[0]["text"]) and len(left) > 1 and left[1] - left[0] > first["size"] * 0.4):
+                common = None                                   # (nor is the item of a list in the middle)
+                plain = True
+            else:
+                plain = False
 
             # the last line may be the widest: the column is as wide as the paragraphs around it
             edge = brect.x1
@@ -1404,8 +1435,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             parts = []                                          # (first character, x of each line, edge)
             for k, l in enumerate(lines):
                 if k == 0 or old[starts[k] - 1] == "\n" or not style.get("align") and not common and self._align(l["ink"], brect) != "left" \
-                        and not LIST_MARK.match(lines[0]["text"]):
-                    parts.append((starts[k], [], self._align(l["ink"], brect), l))
+                        and not plain and not LIST_MARK.match(lines[0]["text"]):
+                    parts.append((starts[k], [], "left" if plain else self._align(l["ink"], brect), l))
                 parts[-1][1].append(l["spans"][0]["origin"][0])
 
             # pieces side by side, on the same row: each stays where it is, however long
@@ -1470,6 +1501,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     top, nth = pos, 0
                 x, align = begin(top, nth)
                 nth += 1
+                if capped:
+                    x = left[0] if y < rows[capped - 1] + 1 else brect.x0
                 if cells:
                     part = part_of(top)
                     # an amount keeps its end in place, words their beginning
