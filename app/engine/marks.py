@@ -14,7 +14,7 @@ NO_TEXT = dict(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_
 
 
 def _shown(page, r):
-    return fitz.Rect(r) * page.rotation_matrix
+    return fitz.Rect(r) * page.rotation_matrix if page.rotation else fitz.Rect(r)
 
 
 def _chars(page, flags):
@@ -283,10 +283,11 @@ def tables(page):
     """The tables of a page (pages.table_page) as find_tables() gives them. The colour behind
     single words is no cell, and cells with a border each, close to each other (as browsers draw
     them), are one table."""
-    drawn = page.get_drawings()
+    drawn = list(page.get_drawings())
     fills = [(k, fitz.Rect(d["rect"]), d["fill"]) for k, d in enumerate(drawn) if d.get("type") == "f" and d.get("fill")
              and d["rect"].width > 3 and d["rect"].height > 3 and (len(d["items"]) == 1 or len(d["items"]) == 4)]
-    less = set()
+    # the colour of the paper of a web page, laid first: its sides are not those of a table
+    less = {k for k, r, _ in fills[:1] if k < 2 and abs(r) > abs(page.rect) * 0.6}
     if 1 < len(fills) < 800:
         words = [fitz.Rect(w[:4]) for w in page.get_text("words")]
         hugs = []
@@ -305,6 +306,10 @@ def tables(page):
         less |= {k for k, r in small if any(i[0] == "c" for i in drawn[k]["items"])
                  or not any(q != r and abs(q.width - r.width) < 1 and q.intersects(r + (-2, -2, 2, 2)) and not (abs(q.x0 - r.x0) < 2 and abs(q.y0 - r.y0) < 2) for _, q in small)}
     more = _stripes(page, [q for q in fills if q[0] not in less], drawn)
+    feet, dots = _dotted_feet(drawn)
+    if len(dots) > 200:                             # (hundreds of little squares: seconds for find_tables)
+        less |= dots
+        more += feet
     kw = {"paths": [d for k, d in enumerate(drawn) if k not in less] + more} if less or more else {}
 
     def odd(found):
@@ -320,10 +325,34 @@ def tables(page):
             if again and not odd(again):
                 found = again
                 break
+    drawn += feet
     known = [_entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _rows_under(page, t, drawn))))))
              for t in found if _closed(t, drawn + more) and not _plotted(page, t, drawn) and not _stuck_on(page, t, drawn)]
     more_ = _ruled(page, drawn, known)
     return sorted(known + more_, key=lambda t: (t.bbox[1], t.bbox[0])) if more_ else known
+
+
+def _dotted_feet(drawn):
+    """The dotted lines under the cells, many little squares each, as one drawing a cell: where two cells meet two squares touch.
+    Gives them, and which drawings (their numbers) are those squares."""
+    rows, out, used = {}, [], set()
+    for k, d in enumerate(drawn):
+        r = d["rect"]
+        if d.get("fill") and 0.3 < r.height < 2.4 and -0.4 < r.width - r.height < max(0.4, r.height * 1.1):
+            rows.setdefault((round(r.y0, 1), d["fill"]), []).append((r, k))
+    for (_, color), dots in rows.items():
+        dots.sort(key=lambda q: q[0].x0)
+        run = []
+        for r, k in dots + [(None, None)]:
+            if r and (not run or r.height * 0.3 < r.x0 - run[-1][0].x1 < r.height * 3):
+                run.append((r, k))
+                continue
+            if len(run) > 6:
+                used |= {n for _, n in run}
+                box = fitz.Rect(run[0][0].x0, run[0][0].y0, run[-1][0].x1, run[0][0].y1)
+                out.append({"type": "f", "fill": color, "color": None, "rect": box, "items": [("re", box, 1)], "closePath": True, "width": None})
+            run = [(r, k)] if r else []
+    return out, used
 
 
 def _plotted(page, t, drawn):
@@ -466,10 +495,13 @@ def _rows_under(page, t, drawn):
     words = [w for w in page.get_text("words") if w[4].strip()]
     rows, top = list(t.rows), y
     groups = [d["rect"] for d in drawn if d.get("fill") and whole(d["rect"]) and d["rect"].height > 6]
+    inked = [d["rect"] for d in drawn if d.get("fill") and d["rect"].height > 6]
     for low in steps:
         own = [w for w in words if top < (w[1] + w[3]) / 2 < low and x0 < (w[0] + w[2]) / 2 < x1]
         one = any(abs(r.y0 - top) < 2 and abs(r.y1 - low) < 2 for r in groups)
         cells = [(x0, top, x1, low)] + [None] * (len(cols) - 1) if one else _with_wide(cols, own, top, low)
+        if sum(any(top + 6 < r.y0 < low - 6 and abs(r.x0 - a) < 1.5 and abs(r.x1 - b) < 1.5 for r in inked) for a, b in cols) > 1:
+            break                                   # (the header of another table, made like this one)
         if not own or low - top > max(90, 8 * (own[0][3] - own[0][1])) or not one and sum(map(bool, cells)) < 2 \
                 or min(w[1] for w in own) - top > 3 * (own[0][3] - own[0][1]):
             break
@@ -582,7 +614,8 @@ def _ruled(page, drawn, found):
         if low == levels[-1]:                       # the last row, often without a line
             own = [w for w in inside(low, low + tall) if w[3] < low + tall + 2]
             on = each(own)
-            if sum(map(len, on)) == len(own) and sum(map(bool, on)) > max(len(cols) * 0.6, 1) and _set_alike(on, rows, words):
+            total = len(cols) > 1 and on[0] and on[-1] and re.match(r"(?i)(sub-?)?total[ei]?\b|saldo|somma|importo", on[0][0][4])
+            if sum(map(len, on)) == len(own) and (total or sum(map(bool, on)) > max(len(cols) * 0.6, 1)) and _set_alike(on, rows, words):
                 foot = max(w[3] for w in own) + max(min(min(w[1] for w in own) - low, 5), 1)
                 rows.append(SimpleNamespace(cells=[(a, low, b, foot) for a, b in cols]))
                 low = foot

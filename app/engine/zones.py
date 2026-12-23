@@ -1,12 +1,16 @@
 """The parts of a page that stand side by side, and the boxes drawn around some text, for exporting
 it to Word: there each becomes a table without lines, that keeps every part in its place (the side
 column of a curriculum, a chart with a table beside it, the cards of a catalogue, a framed notice)."""
+import re
 from collections import Counter
 import numpy as np
 import pymupdf as fitz
 
 from . import looks as LK
 from . import pages as PG
+
+
+_DASHES = re.compile(r"\[\s*[\d.]")                   # (a pattern, not "[] 0")
 
 
 def panels(page, tables):
@@ -34,6 +38,8 @@ def panels(page, tables):
             same["fill"], same["line"], same["cap"] = fill or same["fill"], line or same["line"], same["cap"] or d.get("cap")
         else:
             out.append({"bbox": r, "fill": fill, "line": line, "faded": "mean" in d, "cap": d.get("cap")})
+        if line and _DASHES.search(d.get("dashes") or ""):
+            (same or out[-1])["dash"] = True
         if thick:
             (same or out[-1])[thick[0]] = thick[1]
     for p in out:                                   # a coloured bar down its left side
@@ -61,11 +67,12 @@ def _faded(page):
 
 def _four_sides(page):
     """The boxes drawn as four lines, one a side (dashed ones, a coupon): [{"rect", "side": (thickness, colour)}]."""
-    flat, up = [], []
+    flat, up, dashed = [], [], set()
     for d in PG.seen(page):
         r, color = d["rect"], d.get("fill") or d.get("color")
         if color and r.height < 7 and r.width > 30:
             flat.append((r, color, max(r.height, (d.get("width") or 0) if d.get("color") else 0)))
+            dashed |= {r.y0} if len(d["items"]) > 24 and d.get("fill") or _DASHES.search(d.get("dashes") or "") else set()
         elif color and r.width < 3 and r.height > 14:
             up.append(r)
     out = []
@@ -76,7 +83,7 @@ def _four_sides(page):
         for b, *low in flat[n + 1:]:
             if abs(a.x0 - b.x0) < 2 and abs(a.x1 - b.x1) < 2 and b.y0 - a.y1 > 10:
                 if all(any(abs(u.x0 - x) < 2.5 and abs(u.y0 - a.y0) < 3 and abs(u.y1 - b.y1) < 3 for u in up) for x in (a.x0, a.x1)):
-                    side = {"rect": fitz.Rect(a.x0, a.y0, b.x1, b.y1), "side": (t or 0.5, color)}
+                    side = {"rect": fitz.Rect(a.x0, a.y0, b.x1, b.y1), "side": (t or 0.5, color), "dashes": "[3] 0" if a.y0 in dashed else ""}
                     if t > 1.5 * (low[1] or 0.5):           # (thicker at the top, in a colour)
                         side.update(side=(low[1] or 0.5, low[0]), cap=(t, color))
                     if min(t, low[1]) < 3:
@@ -429,7 +436,10 @@ def uprights(page, taken):
         thick = max(r.width, (d.get("width") or 0) if d.get("color") else 0)
         if color and thick < 3 and r.height > 40 and min(color) < 0.95 and not any((fitz.Rect(t) + (-3, -3, 3, 3)).contains(r) for t in taken):
             out.append((r, thick, color))
-    return out
+    # (not one with a line across at its end: it joins the boxes of a chart, the matches of a tournament)
+    flat = [_shown(page, d["rect"]) for d in PG.seen(page, True)] if out else []
+    flat = [q for q in flat if q.height < 3 and 8 < q.width < 200]
+    return [(r, *o) for r, *o in out if not any(min(abs(q.y0 - r.y0), abs(q.y1 - r.y1)) < 1.5 and q.x0 - 1.5 < r.x0 < q.x1 + 1.5 for q in flat)]
 
 
 def divided(items, lines):

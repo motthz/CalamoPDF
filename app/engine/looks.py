@@ -280,7 +280,9 @@ def blanks(page, lines, taken):
         # under a word: a blank that has been filled in, if it comes after the words that ask for it and goes on empty
         row = [l for l in lines if l["bbox"].y0 + l["bbox"].height * 0.6 < r.y0 < l["bbox"].y1 + l["bbox"].height * 0.3]
         on = [(l, k) for l in row for k, c in enumerate(l["chars"]) if c[0].strip() and r.x0 - 1 < (c[1].x0 + c[1].x1) / 2 < r.x1 + 1]
-        asks = any(-1 < r.x0 - c[1].x1 < 12 and c[0].strip() for l in row for c in l["chars"])
+        # (one of some under each other: a shorter word may be further from it)
+        far = 30 if any(q is not r and max(abs(q.x0 - r.x0), abs(q.x1 - r.x1)) < 1 and 8 < abs(q.y0 - r.y0) < 40 for q, _, _ in rules) else 12
+        asks = any(-1 < r.x0 - c[1].x1 < far and c[0].strip() for l in row for c in l["chars"])
         # (the line under a row of a table comes cell by cell, each piece touching the next)
         if on and asks and not any(q is not r and abs(q.y0 - r.y0) < 1 and min(abs(q.x0 - r.x1), abs(q.x1 - r.x0)) < 2 for q, _, _ in rules):
             size = max(l["chars"][k][2]["size"] for l, k in on)

@@ -462,6 +462,20 @@ def drawings(page):
 def seen(page, all_=False):
     """The same as drawings(), each coloured shape only as large as it is seen: some programs draw a
     border as a big box behind a narrow opening (its clip). all_: with those of comments and fields."""
+    key = state(page)                               # (asked many times for the same page)
+    if key is None:
+        return _seen(page, all_)
+    if key not in _SEEN:
+        while len(_SEEN) > 1:
+            _SEEN.pop(next(iter(_SEEN)), None)
+        _SEEN[key] = _seen(page, all_)              # (without comments and fields the two are the same)
+    return [dict(d) for d in _SEEN.get(key) or _seen(page, all_)]
+
+
+_SEEN = {}
+
+
+def _seen(page, all_):
     out = page.get_drawings() if all_ else drawings(page)
     if not any(d.get("fill") for d in out):
         return out

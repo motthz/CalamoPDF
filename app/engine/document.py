@@ -66,7 +66,7 @@ def _unrot(page, rect):
 
 def _shown(page, rect):
     """Text extraction / search coordinates -> displayed coordinates."""
-    return fitz.Rect(rect) * page.rotation_matrix
+    return fitz.Rect(rect) * page.rotation_matrix if page.rotation else fitz.Rect(rect)
 
 
 def _to_text(page, rect):
@@ -1648,7 +1648,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         around = [r for r in texts if max(r.y0 - q.y1, q.y0 - r.y1) < q.height * 5 and (r.y0 > q.y0 + 1 or r.y0 < q.y0 - 1)]
         begin = sum(by(r.x0, q.x0) for r in around)         # (one may begin there by chance, over a column of amounts)
         if begin and q.x0 > W * 0.5 and all(by(r.x1, q.x1) for r in around if by(r.x0, q.x0)) and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in around) \
-                and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in texts) > 2:
+                and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in texts) > 1:
             return "right"                                  # (the name of the column, as long as the amount under it)
         if q.x0 < min((r.x0 for r in texts), default=0) + 1 or begin and not (begin == 1 and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in around) > 1):
             return "left"

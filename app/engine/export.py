@@ -758,7 +758,7 @@ def _write_zone(word, zone, W, left, usable):
             bdr = OxmlElement("w:tcBorders")
             for side in ("top", "left", "bottom", "right"):
                 e, (thick, color) = OxmlElement("w:" + side), c["cap"] if side == "top" and c.get("cap") else c["bar"] if side == "left" and c.get("bar") else c["line"]
-                for n, v in (("val", "single"), ("sz", str(min(max(round(thick * 8), 2), 48))), ("space", "0"), ("color", _hex(color))):
+                for n, v in (("val", "dashed" if c.get("dash") else "single"), ("sz", str(min(max(round(thick * 8), 2), 48))), ("space", "0"), ("color", _hex(color))):
                     e.set(qn("w:" + n), v)
                 bdr.append(e)
             part.append(bdr)
