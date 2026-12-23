@@ -683,8 +683,8 @@ class Api:
         return self._s.delete_object(index, src, oid)
 
     @safe
-    def edit_object(self, index, oid, content=None, color=None):
-        return self._s.edit_object(index, oid, content, color)
+    def edit_object(self, index, oid, content):
+        return self._s.edit_object(index, oid, content)
 
     @safe
     def insert_picture(self, index, x, y):

@@ -345,6 +345,9 @@ def _norm(t):
 
 LIGATURES = {"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl"}
 _SIGNS = {"'": "['\u2019\u2018]", '"': '["\u201c\u201d\u201e]', " ": "[ \xa0]", "-": "[-\xad\u2010\u2011]"}
+# a word pasted from another document may have letters joined in one sign, spaces that do not break
+_PASTED = str.maketrans({**LIGATURES, "\xa0": " ", "\u202f": " ", "\u2009": " ", "\xad": None, "\u200b": None})
+
 _JOINED = {"ffi": "ffi|\ufb03|f\ufb01|\ufb00i", "ffl": "ffl|\ufb04|f\ufb02|\ufb00l", "ff": "ff|\ufb00", "fi": "fi|\ufb01", "fl": "fl|\ufb02"}
 
 
@@ -1559,7 +1562,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     # ------------------------------------------------------------------ search / replace
     def search(self, term):
         with self.lock:
-            hits = []
+            hits, term = [], (term or "").translate(_PASTED)
             if not term:
                 return hits
             # (the apostrophe and the quotes of the keyboard are not those of a book)
@@ -1577,6 +1580,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
 
     def replace_all(self, term, repl):
         with self.lock:
+            term = (term or "").translate(_PASTED)
             if not term:
                 return {"count": 0, "info": self.info()}
             count, touched, look = 0, [], typed(term)

@@ -255,7 +255,7 @@ $("#pages").addEventListener("dblclick", async e => {
 async function editNote(page, o) {
   const text = await modal(`Modifica: ${o.label}`, "Il testo del commento.", [["Annulla", false, "ghost"], ["Salva", true, "primary"]], o.content || "");
   if (text == null) return;
-  await guarded(async () => objectsChanged(pageOf(page), await call("edit_object", page, o.id, text, null)));
+  await guarded(async () => objectsChanged(pageOf(page), await call("edit_object", page, o.id, text)));
 }
 async function deleteSelected() {
   const sel = S.sel, P = sel && pageOf(sel.page), o = P && objOf(P, sel.id);

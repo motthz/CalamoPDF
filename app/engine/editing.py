@@ -419,21 +419,13 @@ class EditingMixin:
             self._touch(index)
             return {"objects": self.objects(index)}
 
-    def edit_object(self, index, oid, content=None, color=None):
-        """Change the text of a note / comment, or the colour of a mark or shape."""
+    def edit_object(self, index, oid, content):
+        """Change the text of a note or comment."""
         with self.lock:
             page = self.doc[index]
             a = self._annot_by_id(page, oid)
             self._checkpoint(index)
-            if content is not None:
-                PG.rewrite(a, content)
-            if color:
-                c = _hex(color)
-                t = a.type[1]
-                if t in ("Square", "Circle", "Line"):
-                    a.set_colors(stroke=c, fill=c if t == "Line" else None)
-                else:
-                    a.set_colors(stroke=c)
+            PG.rewrite(a, content)
             a.update()
             self._touch(index)
             return {"objects": self.objects(index)}

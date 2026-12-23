@@ -224,6 +224,23 @@ def _overlaps(a, b, k=0.4):
     return abs(i) > k * min(abs(a), abs(b))
 
 
+def _sides_as_box(items):
+    """A box drawn side after side (as some programs do, and as any box is on a turned page) for
+    what it is, a rectangle."""
+    if len(items) == 1 and items[0][0] == "qu":
+        q = fitz.Quad(items[0][1])
+        items = [("l", a, b) for a, b in ((q.ul, q.ur), (q.ur, q.lr), (q.lr, q.ll), (q.ll, q.ul))]
+    if len(items) not in (3, 4) or any(it[0] != "l" for it in items) \
+            or any(abs(a[2] - b[1]) > 0.5 for a, b in zip(items, items[1:])):
+        return items
+    pts = [it[1] for it in items] + [items[-1][2]]
+    r = fitz.Rect(min(p.x for p in pts), min(p.y for p in pts), max(p.x for p in pts), max(p.y for p in pts))
+    at = {(p.x - r.x0 > r.width / 2, p.y - r.y0 > r.height / 2) for p in pts
+          if min(p.x - r.x0, r.x1 - p.x) < 0.8 and min(p.y - r.y0, r.y1 - p.y) < 0.8}
+    straight = all(min(abs(it[1].x - it[2].x), abs(it[1].y - it[2].y)) < 0.8 for it in items)
+    return [("re", r)] if len(at) == 4 and straight else items
+
+
 class PdfToolsMixin:
     """Mixed into Session: uses self.doc, self.lock, self._checkpoint, self._touch, self.info,
     self.ink, self.hands, self._shown, self._text_rect."""
@@ -516,7 +533,7 @@ class PdfToolsMixin:
         named after the label written beside them."""
         with self.lock:
             pages = parse_pages(spec, len(self.doc))
-            found = {i: self._detect_on(self.doc[i]) for i in pages}
+            found = {i: self._detect_on(i) for i in pages}
             total = sum(len(v) for v in found.values())
             if not total:
                 return {**self.info(), "fields": self.fields(), "added": 0}
@@ -532,10 +549,30 @@ class PdfToolsMixin:
                     self._touch(i)
             return {**self.info(), "fields": self.fields(), "added": total}
 
-    def _detect_on(self, page):
+    def _form_cells(self, index):
+        """The empty cells beside their label in a table made to be filled in. Where some cells
+        of the column are written, or a row has no label, it is a table of data."""
+        page, out = self.doc[index], []
+        words = [(fitz.Rect(w[:4]) * page.rotation_matrix).normalize() for w in page.get_text("words")]
+        for t in self._find_tables(index):
+            full = [[c is not None and any((w.tl + w.br) / 2 in c for w in words) for c in row] for row in t["rows"]]
+            wide = max(len(r) for r in full)
+            if any(not any(r) for r in full):
+                continue
+            for k in range(1, wide):
+                rows = [(r, f) for r, f in zip(t["rows"], full) if len(r) > k and r[k]]
+                if rows and all(f[k - 1] and not f[k] for r, f in rows):
+                    out += [r[k] + (1.5, 1.5, -1.5, -1.5) for r, f in rows if r[k].width >= 30 and r[k].height >= 10]
+        return out
+
+    def _detect_on(self, index):
         """[(kind, rect in page coordinates, label)] for one page."""
+        real = page = self.doc[index]
+        taken = [(fitz.Rect(w.rect) * page.rotation_matrix).normalize() for w in (page.widgets() or [])]
+        cells = self._form_cells(index)
+        if page.rotation:                               # a copy as it is seen: words and lines straight
+            page, _keep = PG.table_page(page)
         cands = []
-        taken = [fitz.Rect(w.rect) for w in (page.widgets() or [])]
         raw = page.get_text("rawdict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
         text_boxes = []
         words = []                                      # without the blanks, often written against them
@@ -641,7 +678,7 @@ class PdfToolsMixin:
         except Exception:
             drawings = []
         for d in drawings:
-            for it in d["items"]:
+            for it in _sides_as_box(d["items"]):
                 if it[0] == "l":
                     p, q = it[1], it[2]
                     if abs(p.y - q.y) < 0.8 and abs(p.x - q.x) >= 50:
@@ -690,15 +727,17 @@ class PdfToolsMixin:
                 continue
             cands.append(("text", box, label(box)))
 
+        cands += [("text", r, label_left(r, 160)) for r in cells]
+
         out = []
         for kind, r, label in cands:
-            r = r & page.cropbox if page.cropbox.contains(r.tl) else r
+            r = r & page.rect
             if r.is_empty or r.width < 5 or r.height < 5:
                 continue
             if any(_overlaps(r, t, 0.3) for t in taken):
                 continue
             taken.append(r)
-            out.append((kind, r, label))
+            out.append((kind, self._text_rect(real, r), label))
             if len(out) >= 120:
                 break
         return out
