@@ -1539,7 +1539,7 @@ class PdfToolsMixin:
                     out = []
                     for it in items:
                         if it["kind"] == "table":
-                            out += ["\t".join(c for c in row) for row in it["rows"]]
+                            out += ["\t".join(c.replace("\n", " ") for c in row) for row in it["rows"]]
                         elif it["kind"] == "ink":
                             out.append(it["line"]["text"].strip())
                         elif it["kind"] == "text":

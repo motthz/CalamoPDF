@@ -16,6 +16,7 @@ LIGATURES = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", 
 # the bullets of Word and LibreOffice are signs of the fonts Symbol and Wingdings
 SIGNS = {"\uf0b7": "•", "\uf0a7": "▪", "\uf0d8": "➢", "\uf0fc": "✓", "\uf0a8": "□", "\uf06f": "□", "\uf071": "□",
          "\uf076": "❖", "\uf0e0": "→", "\uf0e8": "➔", "\uf06e": "■", "\uf06c": "●", "\uf02d": "−", "\uf0fe": "☑", "\uf0fb": "✗"}
+MARK = re.compile(r"^\s*([•◦▪■●○‣∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
 _control = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 
@@ -162,9 +163,50 @@ def in_table(box, table):
     return any(table.contains(fitz.Point(x, y)) for x in ((box[0] + box[2]) / 2, box[0] + 2))
 
 
+def join(before, after):
+    """(the text before, what joins it to the text after) for two lines of one paragraph: a word cut
+    at the end of a line is put together, Emilia-Romagna keeps its hyphen."""
+    before = before.rstrip()
+    if re.search(r"[^\W\d_][-\u00ad]$", before) and after[:1].isalpha():
+        return (before[:-1] if after[0].islower() or before[-1] == "\u00ad" else before), ""
+    return before, " "
+
+
+def cut_word(before, after):
+    """Does the line before end in the middle of a word?"""
+    return bool(re.search(r"[^\W\d_]{2}[-\u00ad]\s*$", before)) and after[:1].islower()
+
+
+def _cell_joins(lines, box):
+    """What joins each line of a cell to the one before: "\\n" where the line before was ended by
+    hand (an address), the next word would have fit."""
+    if not lines:
+        return []
+    ends = [(l[0][1].x0, l[-1][1].x1, l[0][1].y0, l[0][1].y1) for l in lines]
+    edge = max(min(min(e[0] for e in ends) - box.x0, box.x1 - max(e[1] for e in ends)), 0)
+    out = [""]
+    for k, l, p, q in zip(lines, lines[1:], ends, ends[1:]):
+        text, high = "".join(c[0] for c in l), min(p[3] - p[2], q[3] - q[2])
+        word = (text.split() or [""])[0]
+        same = min(p[3], q[3]) - max(p[2], q[2]) >= high * 0.5
+        fits = (q[1] - q[0]) * (len(word) + 1) / max(len(text), 1) < box.width - 2 * edge - (p[1] - p[0]) - high * 0.5
+        out.append(" " if same or cut_word("".join(c[0] for c in k), text) or not (fits or MARK.match(text)) else "\n")
+    return out
+
+
+def _cell_text(lines, joins):
+    out = ""
+    for l, j in zip(lines, joins):
+        text = "".join(t for t, _, _ in runs(l))
+        if j == " ":
+            out, j = join(out, text)
+        out += j + text
+    return out
+
+
 def cells_of(lines, rows):
     """What is written in each cell of a table: rows = [[box or None]] in displayed coordinates.
-    Gives [[None or {"bbox", "lines": [characters], "text"}]]. A line that runs over two cells
+    Gives [[None or {"bbox", "lines": [characters], "joins": [what is before each line], "text"}]]. A line that runs over two cells
     (narrow columns) is divided between them; letters over a border or outside the table go with
     the ones before them."""
     out, boxes = [], [fitz.Rect(b) for row in rows for b in row if b]
@@ -205,8 +247,9 @@ def cells_of(lines, rows):
                     inside.pop()
                 if inside:
                     got.append(inside)
-            got.sort(key=lambda c: (round((c[0][1].y0 + c[0][1].y1) / 2 / max(c[0][1].height * 0.6, 3)), c[0][1].x0))
-            cells.append({"bbox": box, "lines": got, "text": " ".join("".join(t for t, _, _ in runs(c)) for c in got)})
+            got = PG.by_rows(got, lambda c: c[0][1])
+            joins = _cell_joins(got, box)
+            cells.append({"bbox": box, "lines": got, "joins": joins, "text": _cell_text(got, joins)})
         out.append(cells)
     return out
 

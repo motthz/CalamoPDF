@@ -7,7 +7,7 @@ import pymupdf as fitz
 from docx import Document
 from docx.enum.section import WD_ORIENT, WD_SECTION
 from docx.enum.table import WD_ALIGN_VERTICAL
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
@@ -61,7 +61,7 @@ def _font_size(line):
     return max(8, min(round((line["bbox"][3] - line["bbox"][1]) * (0.75 if printed else 0.8)), 28))
 
 
-_mark = re.compile(r"^\s*([•◦▪■●○‣∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|[a-zA-Z][.)])(\s|$)")
+_mark = LK.MARK
 
 
 def _line_text(l):
@@ -108,7 +108,7 @@ def _paragraphs(b, upright):
             room = wide - (p[2] - p[0]) if middle else right - p[2]
             if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= p[2] - 2:       # the same row of the page
                 out[-1].append(("\t" if alone or q[0] - p[2] > h * 1.5 else " ", l))
-            elif _mark.match(text) or not prev.get("flows") and first < room - h * 0.5:
+            elif _mark.match(text) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
                 out[-1].append((" ", l))
@@ -150,6 +150,17 @@ def _write_runs(para, pieces):
             run.font.strike = True
         if look[2] is not None:
             _shade(run._r.get_or_add_rPr(), look[2])
+
+
+def _join(para, pieces):
+    """A line goes on in the next: a space, or a word cut in two put together."""
+    if para.runs:
+        before, between = LK.join(para.runs[-1].text, "".join(p[0] for p in pieces))
+        if between:
+            if not para.runs[-1].text.endswith(" "):
+                para.add_run(between)
+        else:
+            para.runs[-1].text = before
 
 
 ALIGN = {"center": WD_ALIGN_PARAGRAPH.CENTER, "right": WD_ALIGN_PARAGRAPH.RIGHT, "justify": WD_ALIGN_PARAGRAPH.JUSTIFY}
@@ -194,10 +205,9 @@ def _write_text(word, b, bb, gap, W, left, usable):
                 pf.tab_stops.add_tab_stop(Pt(l["bbox"][0] - left))
             pieces = LK.runs(l["chars"]) if l.get("chars") else [(LK.plain(sp["text"]), sp, (False, False, None)) for sp in l["spans"]]
             if li:
-                last = _line_text(lines[li - 1][1]).rstrip()
-                if join == " " and re.search(r"[^\W\d_][-\u00ad]$", last) and para.runs:      # a word cut at the end of the line
-                    para.runs[-1].text = para.runs[-1].text.rstrip()[:-1]
-                elif join != " " or not para.runs or not para.runs[-1].text.endswith(" "):
+                if join == " ":
+                    _join(para, pieces)
+                else:
                     para.add_run(join)
             _write_runs(para, pieces)
 
@@ -280,10 +290,50 @@ def _write_table(word, cells, box, left):
             above, below = min(ch[1].y0 for l in c["lines"] for ch in l) - q.y0, q.y1 - max(ch[1].y1 for l in c["lines"] for ch in l)
             if above > 3 and abs(above - below) < 4:
                 cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-            for k, l in enumerate(c["lines"]):
-                if k:
-                    para.add_run(" ")
-                _write_runs(para, LK.runs(l))
+            for l, j in zip(c["lines"], c["joins"]):
+                pieces = LK.runs(l)
+                if j == "\n":
+                    para.add_run().add_break()
+                elif j:
+                    _join(para, pieces)
+                _write_runs(para, pieces)
+
+
+def _margins(session, first):
+    """(left, top, right, bottom): the least room around what is written on the pages of a section,
+    from this one to the last of the same size. (A cover does not decide for the pages after it.)"""
+    doc, out = session.doc, None
+    size = doc[first].rect
+    for pi in range(first, len(doc)):
+        page = doc[pi]
+        W, H = page.rect.width, page.rect.height
+        if abs(W - size.width) > 1 or abs(H - size.height) > 1:
+            break
+        boxes = [_on_page(page, b[:4]) for b in page.get_text("blocks", flags=LK.FLAGS) if b[4].strip()]
+        boxes += [l["bbox"] for l in session.ink.get(pi, []) if (l.get("text") or "").strip()]
+        boxes += [q for q in (_on_page(page, im["bbox"]) for im in page.get_image_info()) if 0 < abs(q) < W * H * 0.5]
+        if boxes:
+            room = (min(q[0] for q in boxes), min(q[1] for q in boxes), W - max(q[2] for q in boxes), H - max(q[3] for q in boxes))
+            out = [min(a, b) for a, b in zip(out, room)] if out else room
+    out = out or (40, 40, 40, 40)
+    return tuple(min(max(v, 18), k * 0.3) for v, k in zip(out[:3], (size.width, size.height, size.width))) + (out[3],)
+
+
+def _on_page(page, box):
+    return MK._shown(page, fitz.Rect(box)) & page.rect
+
+
+def _tuck(word):
+    """The end of a section goes in the paragraph before it, not in an empty one of its own."""
+    ends = [p for p in word.element.body.iterchildren(qn("w:p")) if p.pPr is not None and p.pPr.find(qn("w:sectPr")) is not None]
+    if not ends:
+        return
+    p, before = ends[-1], ends[-1].getprevious()
+    if before is not None and before.tag == qn("w:p") and (before.pPr is None or before.pPr.find(qn("w:sectPr")) is None):
+        before.get_or_add_pPr().append(p.pPr.find(qn("w:sectPr")))
+        word.element.body.remove(p)
+    else:
+        next(q for q in word.paragraphs if q._p is p).paragraph_format.line_spacing = Pt(1)
 
 
 def to_docx(session, path, progress=None):
@@ -318,24 +368,22 @@ def to_docx(session, path, progress=None):
             sec = word.add_section(WD_SECTION.NEW_PAGE)          # a page of another size, or turned sideways
             sec.page_width, sec.page_height = Pt(W), Pt(H)
             sec.orientation = WD_ORIENT.LANDSCAPE if W > H else WD_ORIENT.PORTRAIT
-        elif pi:
-            word.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+            _tuck(word)
+        start = pi > 0 and sec is known             # a new page of the same section
         size = (W, H)
         # the margins of the page are those of its text (Word has one for all the pages of a section)
         if pi == 0 or sec is not known:
-            boxes = [it["bbox"] for it in items]
-            left = min(max(min((q[0] for q in boxes), default=40), 18), W * 0.3)
-            right = min(max(W - max((q[2] for q in boxes), default=W - 40), 18), W * 0.3)
-            sec.top_margin = Pt(min(max(min((q[1] for q in boxes), default=40), 18), H * 0.3))
-            sec.bottom_margin = Pt(min(max((H - max((q[3] for q in boxes), default=H - 40)) * 0.5, 14), 40))
+            left, high, right, low = _margins(session, pi)
+            sec.top_margin, sec.bottom_margin = Pt(high), Pt(min(max(low * 0.5, 14), 40))
             sec.left_margin, sec.right_margin, known = Pt(left), Pt(right), sec
         usable = W - left - right
-        last_bottom = None
+        last_bottom = high
         row_para, row_bottom = None, None
+        written = len(word.element.body)
         text_below = None                           # where the text just written ends, if the last thing is text
         for it in items:
             kind, bb = it["kind"], it["bbox"]
-            gap = Pt(max(0, min(bb[1] - last_bottom, 40))) if last_bottom is not None else None
+            gap = Pt(max(0, min(bb[1] - last_bottom, 40 if it is not items[0] else H * 0.3)))
             if kind == "text":
                 _write_text(word, it["block"], bb, gap, W, left, usable)
                 last_bottom, row_para = bb[3], None
@@ -406,6 +454,11 @@ def to_docx(session, path, progress=None):
                     pass
                 last_bottom, row_para = bb[3], None
             text_below = None
+        if start:                                   # (a break in a paragraph of its own would leave an empty page after a full one)
+            if len(word.element.body) == written:
+                _space(word, Pt(1))
+            new = word.element.body[written - 1]    # (the last thing of the body is the section)
+            next(p for p in word.paragraphs if p._p is new).paragraph_format.page_break_before = True
     word.save(path)
     return path
 
@@ -416,7 +469,8 @@ def _cell(v):
     as on the page; codes stay text (tax codes, post codes and phones would lose their zeros or digits)."""
     if v is None:
         return None, "General"
-    s = ILLEGAL_CHARACTERS_RE.sub("", str(v).replace("\n", " ")).strip()
+    written = ILLEGAL_CHARACTERS_RE.sub("", str(v)).strip()
+    s = written.replace("\n", " ")
     euro, percent = "€" in s, s.endswith("%")
     t = re.sub(r"\s*€\s*|\s*%$", "", s)
     if re.fullmatch(r"-?\d{1,3}( \d{3})+(,\d+)?", t) and (euro or "," in t):
@@ -426,7 +480,7 @@ def _cell(v):
         m = re.fullmatch(r"(-?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?", t)             # 1,234.50
     whole = re.sub(r"[.,]", "", m.group(2)) if m else ""
     if not m or len(whole + (m.group(3) or "")) > 15 or (len(whole) > 1 and whole[0] == "0"):
-        return s, "General"
+        return written, "General"
     dec = m.group(3) or ""
     val = float(f"{m.group(1)}{whole}.{dec or 0}")
     fmt = ("#,##0" if len(m.group(2)) > len(whole) or euro else "0") + ("." + "0" * len(dec) if dec else "")
@@ -514,7 +568,7 @@ def to_xlsx(session, path, progress=None):
                     c.fill, c.font = head_fill, head_font
                 elif ri % 2 == 0:
                     c.fill = zebra
-                widths[ci] = max(widths.get(ci, 8), min(len(str(val or "")) + 2, 60))
+                widths[ci] = max(widths.get(ci, 8), min(max(map(len, str(val or "").split("\n"))) + 2, 60))
         for ci, w in widths.items():
             ws.column_dimensions[get_column_letter(ci)].width = w
         if header and rows:
