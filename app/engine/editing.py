@@ -1228,6 +1228,14 @@ class EditingMixin:
                 if twin is not None:
                     lone[wa[k][0]].remove(twin)
                     still.update((("a", k), ("b", twin)))
+            # a word cut in two at the end of a line here, whole there
+            for _, a0, a1, b0, b1 in ops:
+                for (one, x, p0, p1), (two, y, q0, q1) in ((("a", wa, a0, a1), ("b", wb, b0, b1)), (("b", wb, b0, b1), ("a", wa, a0, a1))):
+                    for k in range(p0, p1 - 1):
+                        if re.search(r"[^\W\d_][-\u2010]$", x[k][0]) and x[k + 1][1].y0 > x[k][1].y0 + x[k][1].height * 0.5:
+                            whole = next((q for q in range(q0, q1) if (two, q) not in still and y[q][0] in (x[k][0][:-1] + x[k + 1][0], x[k][0] + x[k + 1][0])), None)
+                            if whole is not None:
+                                still.update(((one, k), (one, k + 1), (two, whole)))
             marks = []
             for _, a0, a1, b0, b1 in ops:
                 was = [w for k, w in enumerate(wa[a0:a1], a0) if ("a", k) not in still]

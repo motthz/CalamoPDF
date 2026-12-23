@@ -1025,7 +1025,7 @@ class ExtrasMixin:
                 if r != box:                            # the box or the coloured band it is in
                     right, low = min(right, r.x1 - 1), min(low, r.y1)
             elif r.y0 > box.y1 - 1.5 and r.x0 < box.x1 and r.x1 > box.x0:
-                low = min(low, r.y0)
+                low = min(low, max(r.y0, box.y1 + 0.5))
             elif r.x0 > box.x1 - 1 and r.y0 < box.y1 - 1 and r.y1 > box.y0 + 1:
                 right = min(right, max(r.x0 - b["size"], box.x1 + 0.5))          # (closer than this they would become one text)
         for scale in (None, 0.94, 0.88, 0.82, 0.76, 0.7, 0.65, 0.6):

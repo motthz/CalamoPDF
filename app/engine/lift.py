@@ -313,11 +313,47 @@ def _content(page, data):
     page.set_contents(x)
 
 
+def _even_sizes(data):
+    """These instructions, where the space after the last letter of a piece of text is not written with
+    another size than the letters that follow: MuPDF would take it for one of the new size."""
+    edits, args, size, tail = [], [], None, None
+    for t, a, b in _tokens(data):
+        if t in (b"Tj", b"TJ") and args:
+            if tail and tail[2] != size and size:
+                n = b"%.4f " % (float(data[tail[0]:tail[1]]) * tail[2] / size)
+                edits.append((tail[0], tail[1], b""))
+                if t == b"TJ":
+                    edits.append((args[0][1], args[0][2], b"[" + n))
+                else:
+                    edits += [(args[-1][1], args[-1][1], b"[" + n), (a, b, b"] TJ")]
+            last = args[-2] if t == b"TJ" and len(args) > 2 else None
+            tail = (last[1], last[2], size) if last and size and re.fullmatch(rb"[-+.\d]+", last[0]) else None
+            args = []
+        elif t == b"Tf" and len(args) > 1 and re.fullmatch(rb"[-+.\d]+", args[-1][0]):
+            size, args = float(args[-1][0]), []
+        elif t in (b"BT", b"ET", b"Tm", b"Td", b"TD", b"T*", b"'", b'"'):
+            tail, args = None, []
+        elif t[:1] in b"([<]>/" or re.fullmatch(rb"[-+.\d]+", t):
+            args.append((t, a, b))
+        else:
+            args = []
+    out, at = [], 0
+    for a, b, new in sorted(edits):
+        out += [data[at:a], new]
+        at = b
+    return b"".join(out) + data[at:] if edits else data
+
+
 def steady(page):
     """Give every piece of text of the page its starting place, also the ones that begin where
     their drawing does and do not say it: when MuPDF removes the text before one of these, it
     moves its first letters by as much as the removed ones took."""
     data = page.read_contents()
+    if b"TJ" in data and data.count(b"Tf") > data.count(b"BT"):
+        same = _even_sizes(data)
+        if same != data:
+            _content(page, same)
+            data = same
     if not any(not re.search(rb"T[dDm*]", m) for m in re.findall(rb"(?<![^\s\])>])BT(?=[\s/])[^(<\[]*", data)):
         return
     out, last, at = [], 0, None

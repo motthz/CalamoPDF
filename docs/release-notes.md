@@ -81,6 +81,7 @@
 - **Caselle spuntate**: nei moduli compilati le caselle spuntate e le scelte fatte restano tali anche in Word, Excel e testo.
 - **Lettere**: il destinatario a destra resta al suo posto e allineato a destra, anche in Word e nella traduzione.
 - **Scala di grigi**: diventano grigi anche i campi dei moduli.
+- **Giornali e verifiche**: le linee punteggiate restano punteggiate in Word, la grande iniziale resta con il suo articolo e il testo esce nell'ordine di lettura.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

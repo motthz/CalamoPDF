@@ -1176,7 +1176,7 @@ class PdfToolsMixin:
             # some side by side in a table are the names of its columns
             for i in {c[0] for c in cands}:
                 own = [c for c in cands if c[0] == i]
-                pairs = [c for c in own if any(q is not c and abs(q[1][3] - c[1][3]) < 2 and q[3:] == c[3:] for q in own)]
+                pairs = [c for c in own if any(q is not c and abs(q[1][3] - c[1][3]) < c[3] * 1.6 and (q[1][0] > c[1][2] or q[1][2] < c[1][0]) and q[3:] == c[3:] for q in own)]
                 for t in self._find_tables(i) if pairs else ():
                     box = fitz.Rect(t["bbox"])
                     heads = [c for c in pairs if fitz.Point((c[1][0] + c[1][2]) / 2, (c[1][1] + c[1][3]) / 2) * self.doc[i].rotation_matrix in box]

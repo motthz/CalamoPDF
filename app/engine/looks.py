@@ -18,7 +18,7 @@ SIGNS = {"\uf0b7": "•", "\uf0a7": "▪", "\uf0d8": "➢", "\uf0fc": "✓", "\u
          "\uf076": "❖", "\uf0e0": "→", "\uf0e8": "➔", "\uf06e": "■", "\uf06c": "●", "\uf02d": "−", "\uf0fe": "☑", "\uf0fb": "✗"}
 BLANK = re.compile(r"[^\W_].*_{6,}\s*$")          # a line that ends with a blank to fill in
 LED = re.compile(r"[^\s.]\s*(\.{6,}|(\. ){5,})\s*(\w{1,5}|[€$]?\s*-?\d[\d.,]*\s*[€$%]?)\s*$")           # a line of an index, or of a price list: dots, and a number at the end
-MARK = re.compile(r"^\s*([☐☑•◦▪■●○‣∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|\[\d{1,3}\]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
+MARK = re.compile(r"^\s*([☐☑•◦▪■●○‣▷▶▸►➤✔∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|\[\d{1,3}\]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
 _control = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 
@@ -505,6 +505,8 @@ def odd(a, b):
     p, q = ([sp for sp in l["spans"] if sp["text"].strip()] for l in (a, b))
     if not p or not q:
         return False
+    if len(p) > 1 and len(p[0]["text"].strip()) == 1 and p[0]["text"].strip().isupper() and p[0]["size"] > max(sp["size"] for sp in p[1:]) * 1.6:
+        p = p[1:]                                   # (the big first letter of an article)
     big, other = max(sp["size"] for sp in p), max(sp["size"] for sp in q)
     italic = [{bool(sp["flags"] & 2) for sp in x} for x in (p, q)]
     heavy = lambda x: {bool(sp["flags"] & 16 or "bold" in sp["font"].lower()) for sp in x}         # noqa: E731
@@ -1016,6 +1018,10 @@ def reading_order(items, box, tall):
                     other = [[i for i in side if i is not it] for side in two]
                     if all(other) and strip(*other) > strip(*two) + 6:
                         return None
+                    # nor is one that goes across the strip between two of the other columns
+                    more = columns(rest)
+                    if more and box(it)[0] < max(box(i)[2] for i in more[0]) - 9 and box(it)[2] > min(box(i)[0] for i in more[1]) + 9:
+                        return None
         return two
 
     def columns(group):
@@ -1111,6 +1117,9 @@ def by_cards(page, items, box, tall):
     cards = [(r, own) for r, own in cards if sum(any(abs(box(it)[3] - q[3]) < 1.5 for q in rows) for it in own) < 2]
     held = {id(it) for _, own in cards for it in own}
     if not any(len(own) > 1 for _, own in cards):   # (the texts in a row of boxes are not columns)
+        # (a few words in a strip under all the columns are as wide as the strip)
+        strips = {id(own[0]): tuple(r) for r, own in cards if r.width > (x1 - x0) * 0.8}
+        inner, box = box, lambda it: strips.get(id(it)) or inner(it)
         return reading_order(items, box, (lambda it: id(it) not in held and tall(it)) if len(cards) > 2 else tall)
     whole = [(tuple(r), own) for r, own in cards] + [(tuple(box(it)), [it]) for it in items if id(it) not in held]
     out = reading_order(whole, lambda w: w[0], lambda w: len(w[1]) == 1 and tall(w[1][0]) and not (len(cards) > 2 and id(w[1][0]) in held))
