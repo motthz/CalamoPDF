@@ -275,14 +275,7 @@ $("#objCrop").onclick = async () => {
   if (!v) return;
   const f = v.split(/[\s,;]+/).map(x => Math.min(45, Math.max(0, parseFloat(x) || 0)) / 100);
   while (f.length < 4) f.push(0);
-  await guarded(async () => {
-    let id = o.id, src = o.src;
-    if (src === "image") {   // a picture of the page becomes an object first
-      const m = await call("move_object", P.i, src, id, o.rect);
-      id = m.id; src = "annot";
-    }
-    await objectsChanged(P, await call("crop_picture", P.i, id, f.slice(0, 4)));
-  });
+  await guarded(async () => objectsChanged(P, await call("crop_picture", P.i, o.id, f.slice(0, 4))));
 };
 
 // ---------------------------------------------------------------- signatures

@@ -287,11 +287,9 @@ class EditingMixin:
 
     def _content_image_to_stamp(self, page, xref):
         """A picture of the page content becomes an object Calamo can move."""
-        if self._image_uses(xref) > 1:
-            raise RuntimeError("Questa immagine è usata in più punti del documento: non la sposto per non cambiarli tutti.")
         rect = next((fitz.Rect(i["bbox"]) for i in page.get_image_info(xrefs=True) if i["xref"] == xref), None)
         png = self._image_png(xref)
-        page.delete_image(xref)
+        self._drop_image(page.number, xref, "Questa immagine è usata in più punti del documento: non la sposto per non cambiarli tutti.")
         return self._stamp(page, self._shown(page, rect), png, IMG_TAG)
 
     def move_object(self, index, src, oid, rect, checkpoint=True):
@@ -304,7 +302,18 @@ class EditingMixin:
             if checkpoint:
                 self._checkpoint(index)
             if src == "image":
-                a = self._content_image_to_stamp(page, int(oid))
+                obj = next((o for o in self.objects(index) if str(o["id"]) == str(oid) and o["src"] == src), None)
+                if obj is None:
+                    raise RuntimeError("Immagine non trovata.")
+                from .graphics import _mapping
+                try:
+                    self._move_image(page, int(oid), fitz.Rect(obj["rect"]), _mapping(obj["rect"], rect))
+                    self._touch(index)
+                    res = self.objects(index)
+                    near = min((o for o in res if o["src"] == "image"), key=lambda o: sum(abs(u - v) for u, v in zip(o["rect"], rect)), default=None)
+                    return {"objects": res, "id": near["id"] if near else None}
+                except RuntimeError:
+                    a = self._content_image_to_stamp(page, int(oid))
             else:
                 a = self._annot_by_id(page, oid)
             if a.type[1] == "Line":
@@ -338,14 +347,22 @@ class EditingMixin:
             self._touch(index)
             return {"objects": self.objects(index), "id": a.xref}
 
+    def _drop_image(self, index, xref, why):
+        """Take a picture off this page only, also when other pages show it."""
+        page = self.doc[index]
+        if self._image_uses(xref) < 2:
+            page.delete_image(xref)
+            return
+        box = next(o["rect"] for o in self.objects(index) if o["src"] == "image" and o["id"] == xref)
+        if not LIFT.picture(page, xref, fitz.Rect(box)):
+            raise RuntimeError(why)
+
     def delete_object(self, index, src, oid):
         with self.lock:
             page = self.doc[index]
             self._checkpoint(index)
             if src == "image":
-                if self._image_uses(int(oid)) > 1:
-                    raise RuntimeError("Questa immagine è usata anche in altre pagine: usa la gomma per toglierla solo qui.")
-                page.delete_image(int(oid))
+                self._drop_image(index, int(oid), "Questa immagine è usata anche in altre pagine: usa la gomma per toglierla solo qui.")
             else:
                 page.delete_annot(self._annot_by_id(page, oid))
             self._touch(index)
@@ -558,9 +575,7 @@ class EditingMixin:
             self._checkpoint(index)
             box = fitz.Rect(obj["rect"])
             if src == "image":
-                if self._image_uses(int(oid)) > 1:
-                    raise RuntimeError("Questa immagine è usata anche in altre pagine.")
-                page.delete_image(int(oid))
+                self._drop_image(index, int(oid), "Questa immagine è usata anche in altre pagine.")
             else:
                 page.delete_annot(self._annot_by_id(page, oid))
             img = Image.open(io.BytesIO(png))
@@ -577,20 +592,27 @@ class EditingMixin:
         with self.lock:
             page = self.doc[index]
             obj = next((o for o in self.objects(index) if str(o["id"]) == str(oid)), None)
-            if obj is None or obj["src"] != "annot":
-                raise RuntimeError("Spostala o ridimensionala una volta prima di ritagliarla.")
-            a = self._annot_by_id(page, oid)
-            pix = page.get_pixmap(clip=a.rect * page.rotation_matrix, dpi=200, alpha=True, annots=True)
-            img = Image.open(io.BytesIO(pix.tobytes("png")))
+            if obj is None:
+                raise RuntimeError("Immagine non trovata.")
             l, t, r, b = (max(0.0, min(0.95, float(v))) for v in frac)
             if l + r > 0.98 or t + b > 0.98:
                 raise RuntimeError("Il ritaglio è troppo piccolo.")
+            if obj["src"] != "annot":
+                self._checkpoint(index)
+                a = self._content_image_to_stamp(page, int(oid))
+                checkpoint = False
+            else:
+                a = self._annot_by_id(page, oid)
+                checkpoint = True
+            pix = page.get_pixmap(clip=a.rect * page.rotation_matrix, dpi=200, alpha=True, annots=True)
+            img = Image.open(io.BytesIO(pix.tobytes("png")))
             W, H = img.size
             img = img.crop((int(W * l), int(H * t), int(W * (1 - r)), int(H * (1 - b))))
             box = fitz.Rect(obj["rect"])
             new = fitz.Rect(box.x0 + box.width * l, box.y0 + box.height * t,
                             box.x1 - box.width * r, box.y1 - box.height * b)
-            self._checkpoint(index)
+            if checkpoint:
+                self._checkpoint(index)
             page.delete_annot(a)
             a = self._stamp(page, new, _png(img), IMG_TAG)
             self._touch(index)

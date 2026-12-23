@@ -1094,6 +1094,53 @@ def t_drawings_move():
     ok("tabella su una pagina ruotata: nessuna lettera persa", sorted(s.doc[0].get_text().split()) == text)
 
 
+def t_pictures_move():
+    """A picture that is on every page (a logo) is moved and deleted on one page only; one that is
+    under the text stays under it; one cut out by a shape stays cut out."""
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (80, 60), (200, 30, 30)).save(buf, "PNG")
+
+    def make(shape=""):
+        d = fitz.open()
+        for _ in range(2):
+            d.new_page(width=600, height=800)
+        x = d[0].insert_image((100, 100, 260, 220), stream=buf.getvalue())
+        d[1].insert_image((100, 100, 260, 220), xref=x)
+        if shape:
+            c = d[0].get_contents()[-1]
+            d.update_stream(c, b"q " + shape.encode() + d[0].read_contents() + b" Q")
+        d[0].insert_text((145, 260), "Sopra", fontsize=14)
+        s = Session()
+        s.open_bytes(d.tobytes(), "x.pdf")
+        return s
+
+    def red(p, r):
+        x = p.get_pixmap(clip=r, alpha=False)
+        a = np.frombuffer(x.samples, np.uint8).reshape(x.height, x.width, 3).astype(int)
+        return (a[:, :, 0] > 180) & (a[:, :, 1] < 80), a.sum(2) < 120
+    for via in ("Modifica", "Oggetti"):
+        s = make()
+        if via == "Modifica":
+            s.move_graphic(0, next(g for g in s.graphics(0) if g["kind"] == "image"), 0, 100)
+        else:
+            o = s.objects(0)[0]
+            r = s.move_object(0, "image", o["id"], [100, 200, 260, 320])
+            ok("immagine spostata: resta scelta", r["id"] in [o["id"] for o in r["objects"]], r)
+        ok(f"logo di tutte le pagine spostato solo qui ({via})", red(s.doc[0], (100, 200, 260, 320))[0].mean() > 0.8 and not red(s.doc[0], (100, 100, 260, 199))[0].any()
+           and red(s.doc[1], (100, 100, 260, 220))[0].mean() > 0.95)
+        ok(f"immagine spostata sotto il testo ({via})", red(s.doc[0], (140, 245, 190, 262))[1].any())
+        s.delete_object(0, "image", s.objects(0)[0]["id"])
+        ok(f"logo eliminato solo qui ({via})", not s.objects(0) and len(s.objects(1)) == 1, (s.objects(0), s.objects(1)))
+    s = make("180 700 m 260 640 l 180 580 l 100 640 l h W n ")
+    was = red(s.doc[0], (100, 100, 260, 220))[0]
+    s.move_graphic(0, next(g for g in s.graphics(0) if g["kind"] == "image"), 200, 300)
+    ok("immagine ritagliata a rombo: resta a rombo", (red(s.doc[0], (300, 400, 460, 520))[0] ^ was).sum() < 200 and 0.3 < was.mean() < 0.7, was.mean())
+    s = make()
+    s.crop_picture(0, s.objects(0)[0]["id"], (0.25, 0, 0, 0))
+    ok("immagine della pagina ritagliata", [round(v) for v in s.objects(0)[0]["rect"]] == [140, 100, 260, 220] and len(s.objects(1)) == 1, s.objects(0))
+
+
 def t_as_drawn():
     """Text that cannot be written again the same is moved as it is drawn, and not changed."""
     d = fitz.open()
@@ -1231,7 +1278,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

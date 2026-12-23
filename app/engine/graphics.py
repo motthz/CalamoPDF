@@ -627,8 +627,6 @@ class GraphicsMixin:
         fields = [w for w in (page.widgets() or []) if _inside(fitz.Rect(w.rect), area)]
         pngs = []
         for r, im in images:
-            if self._image_uses(im["xref"]) > 1:
-                continue
             pngs.append((r, im["xref"], self._image_png(im["xref"]), _image_turn(im) or 0))
         whole = not images and LIFT.form(page, lines + turned, mine, self.TEXT_FLAGS, f.matrix, box + (-2, -2, 2, 2))
         if whole:
@@ -654,7 +652,10 @@ class GraphicsMixin:
             if "text" in kw:
                 kw["text"] = fitz.PDF_REDACT_TEXT_NONE
             _redact(page, **kw)
-        for _, xref, _, _ in pngs:
+        # the pictures as they are; one that cannot be is taken off and put there again
+        pngs = [] if lay else [q for q in pngs if not LIFT.picture(page, q[1], fitz.Rect(q[0]) * page.rotation_matrix, f.matrix)]
+        pngs = [q for q in pngs if self._image_uses(q[1]) < 2]
+        for xref in [q[1] for q in pngs] + ([im["xref"] for _, im in images if self._image_uses(im["xref"]) < 2] if lay else []):
             page.delete_image(xref)
         if lay:                                     # as it is, in one piece
             lay()
@@ -704,14 +705,23 @@ class GraphicsMixin:
                 found = (r, im)
         if found is None:
             raise RuntimeError("Immagine non trovata (forse è già stata spostata).")
-        if self._image_uses(xref) > 1:
-            raise RuntimeError("Questa immagine è usata in più punti del documento: non la sposto per non cambiarli tutti.")
         r, im = found
+        here = fitz.Rect(r) * page.rotation_matrix
+        if LIFT.picture(page, xref, here, f.matrix) or LIFT.form(page, [], [], self.TEXT_FLAGS, f.matrix, pictures=[(xref, r)]):
+            return
+        many = self._image_uses(xref) > 1
+        if many or not image_role(self.doc, xref):          # cut out by a shape: laid as it is seen
+            lay = self._lay_drawing(page, [], PG.drawings(page), [], [xref], here, f)
+            if lay and (LIFT.picture(page, xref, here) if many else page.delete_image(xref) is None):
+                lay()
+                return
+        if many:
+            raise RuntimeError("Questa immagine è usata in più punti del documento: non la sposto per non cambiarli tutti.")
         turn = _image_turn(im)
         if turn is None:
             raise RuntimeError("Questa immagine è inclinata o specchiata: non riesco a spostarla.")
-        png = self._image_png(xref)
         role = image_role(self.doc, xref)
+        png = self._image_png(xref)
         page.delete_image(xref)
         nx = page.insert_image(_map_drawn(page, f, fitz.Rect(r)), stream=_fresh(png), keep_proportion=False, rotate=turn)
         tag_image(self.doc, nx, role or "Graphic")

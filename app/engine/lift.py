@@ -322,14 +322,15 @@ def _run(all_, left, same):
     return (k, k + n) if n >= 0 and all(same(a, b) for a, b in zip(all_[k + n:], left[k:])) else None
 
 
-def form(page, todo, mine, flags, to=None, area=None):
+def form(page, todo, mine, flags, to=None, area=None, pictures=()):
     """These lines of text and these drawings, when they are all and only what one form drawn on
     the page holds (what Calamo itself laid there in one piece): the form is taken off, or moved
     as `to` says. False when they are not. area (on the screen): the form may also hold a little
-    less, what is over it by chance stays there."""
+    less, what is over it by chance stays there. pictures: the ones it holds [(xref, box)]."""
     from .document import _shown
     data = page.read_contents()
-    calls = [(a, b, now) for op, a, b, now in _ops(data) if op == b"Do"]
+    images = {b"/" + im[7].encode() for im in page.get_images()}
+    calls = [(a, b, now) for op, a, b, now in _ops(data) if op == b"Do" and data[a:b].split()[0] not in images]
     if not calls or len(calls) > 15:
         return False
     old = page.get_contents()
@@ -338,6 +339,7 @@ def form(page, todo, mine, flags, to=None, area=None):
         gone = _marked(page, glyphs, [q for l in todo for q in l["parts"]], _shown, flags) if todo else [False] * len(glyphs)
         rest = [g[:2] for g, z in zip(glyphs, gone) if not z]
         stay = [d for k, d in enumerate(drawn) if k not in mine]
+        shots = [p for p in _pictures(page) if not any(_same_pictures([p], [q]) for q in pictures)]
         for a, b, now in calls:
             _content(page, data[:a] + data[b:])
             letters, lines = _glyphs(page), [_look(p) for p in PG.drawings(page)]
@@ -346,10 +348,77 @@ def form(page, todo, mine, flags, to=None, area=None):
                 g, d = _run(glyphs, letters, lambda x, y: x[:2] == y[:2]), _run(drawn, lines, lambda x, y: _alike([x], [y]))
                 fits = (g and d and d[1] - d[0] >= max(len(mine) * 0.8, 1) and set(range(*d)) <= set(mine)
                         and all(fitz.Point(x[1]) * page.rotation_matrix in area for x in glyphs[g[0]:g[1]]))
-            if fits:
+            if fits and _same_pictures(_pictures(page), shots):
                 if to is not None:
                     _content(page, data[:a] + _cm(now, page, to) + data[a:b] + b" Q" + data[b:])
                 return True
+    except Exception:
+        pass
+    page.parent.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{c} 0 R" for c in old) + "]")
+    return False
+
+
+def _pictures(page):
+    page._image_info = None                          # (PyMuPDF remembers the ones of before)
+    return [(i["xref"], fitz.Rect(i["bbox"])) for i in page.get_image_info(xrefs=True)]
+
+
+def _same_pictures(a, b):
+    return len(a) == len(b) and all(x[0] == y[0] and max(abs(u - v) for u, v in zip(x[1], y[1])) < 0.3 for x, y in zip(a, b))
+
+
+
+def picture(page, xref, box, to=None):
+    """Take this picture (the one at box, on the screen) off the page, or move it as `to` says:
+    here only, also when other pages show it too, and under or over the rest as it was. False
+    when it is not drawn by the page itself, or where it goes it would be cut."""
+    names = {b"/" + im[7].encode() for im in page.get_images(full=True) if im[0] == xref}
+    seen = page.transformation_matrix * page.rotation_matrix
+    data, old = page.read_contents(), page.get_contents()
+    before = _pictures(page)
+    calls, clip, stack, points, cuts, plain = [], fitz.Rect(page.rect), [], [], False, True
+    for op, a, b, now in _ops(data):
+        part = data[a:b].split()
+        if op in (b"m", b"l", b"c", b"v", b"y", b"re"):
+            v = [float(x) for x in part[:-1]]
+            if op == b"re" and len(v) >= 4:
+                x, y, w, h = v[-4:]
+                points += [fitz.Point(q) * now * seen for q in ((x, y), (x + w, y), (x, y + h), (x + w, y + h))]
+            else:
+                points += [fitz.Point(v[i], v[i + 1]) * now * seen for i in range(0, len(v) - 1, 2)]
+                plain = False
+        elif op in (b"W", b"W*"):
+            cuts = True
+        elif op in (b"n", b"S", b"s", b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*"):
+            if cuts and points:
+                r = fitz.Rect(min(q.x for q in points), min(q.y for q in points), max(q.x for q in points), max(q.y for q in points))
+                clip = (clip & r) if plain else fitz.Rect(0, 0, 0, 0)
+            points, cuts, plain = [], False, True
+        elif op == b"q":
+            stack.append(fitz.Rect(clip))
+        elif op == b"Q" and stack:
+            clip = stack.pop()
+        elif op == b"Do" and part[0] in names:
+            calls.append((a, b, now, fitz.Rect(clip)))
+    try:
+        order = [k for k, p in enumerate(before) if p[0] == xref]
+        if len(order) != len(calls):
+            return False
+        at = min(range(len(calls)), key=lambda j: sum(abs(u - v) for u, v in zip(before[order[j]][1] * page.rotation_matrix, box)))
+        a, b, now, clip = calls[at]
+        k = order[at]
+        if to is None:
+            want = before[:k] + before[k + 1:]
+            _content(page, data[:a] + data[b:])
+        else:
+            goes = before[k][1] * page.rotation_matrix * to
+            room = clip + (-0.7, -0.7, 0.7, 0.7)
+            if goes not in room or before[k][1] * page.rotation_matrix not in room:
+                return False
+            want = before[:k] + [(xref, goes * ~page.rotation_matrix)] + before[k + 1:]
+            _content(page, data[:a] + _cm(now, page, to) + data[a:b] + b" Q" + data[b:])
+        if _same_pictures(_pictures(page), want):
+            return True
     except Exception:
         pass
     page.parent.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{c} 0 R" for c in old) + "]")
