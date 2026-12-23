@@ -124,7 +124,7 @@ def _rows(font, line, size, wide):
 
 
 # what begins a line of its own under a name: the town with its code, the tax number, how to call
-_OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|Codice fiscale|Tel[.:]|PEC[ :]|[Ee]-?mail[ :]|\+\d{1,3}[ \d./-]{6,})")
+_OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|Codice fiscale|[Tt]el[.:]|PEC[ :]|[Ee]-?mail[ :]|\+\d{1,3}[ \d./-]{6,})")
 LIST_MARK = re.compile(r"\s*(\d{1,3}[.)]|\[\d{1,3}\]|[A-Za-z][.)]|[•·▪◦‣●○■▷▶▸►➢➤✓✔❖➔\uf0a7\uf0b7–-])\s")
 
 
@@ -1343,6 +1343,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     full = False                    # the next item of a list
                 elif lines[j + 1]["bbox"].x0 - min(q["bbox"].x0 for q in lines if LIST_MARK.match(q["text"])) > 4:
                     full = True                     # the item goes on, further in than its number
+            if re.match(r"\s*[\u2610\u2611\u2612\u25a1]\s", lines[j + 1]["text"]):
+                full = False                        # a box to tick begins its own line
             # drop trailing spaces of the visual line
             while chars and chars[-1] == " ":
                 chars.pop()
@@ -1663,7 +1665,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         ends = ends or [r for r in (_shown(page, d["rect"]) for d in PG.seen(page)) if W * 0.5 < r.width < W * 0.95 and abs(r.x1 - q.x1) < 1.2]
         if q.x0 > W * 0.5 and ends and max(r.x1 for r in ends) < q.x1 + 1.2 and any(r.x1 < q.x0 - q.height * 3 and min(r.y1, q.y1) - max(r.y0, q.y0) > q.height * 0.6 for r in texts):
             return "right"
-        if q.x0 > W * 0.55 and not any(by(r.x0, q.x0) and r != q for r in texts) and any(W * 0.5 < r.width < W * 0.96 and r.height < 4 and by(r.x1, q.x1) for r in (_shown(page, d["rect"]) for d in PG.seen(page))):
+        if q.x0 > W * 0.55 and not any(by(r.x0, q.x0) and r != q for r in around) and any(W * 0.5 < r.width < W * 0.96 and r.height < (4 if q.width > W * 0.3 else 40) and by(r.x1, q.x1) for r in (_shown(page, d["rect"]) for d in PG.seen(page))):
             return "right"                                  # who signs, against the margin where a line of the page ends
         # as far from the edge of the page as the text on the other side of the row is from its own
         if q.x0 > W * 0.5 and any(abs(r.x0 + q.x1 - W) < 2 and r.x1 < q.x0 - q.height * 3 and min(r.y1, q.y1) - max(r.y0, q.y0) > q.height * 0.4 for r in texts):

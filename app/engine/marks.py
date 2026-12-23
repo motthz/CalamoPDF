@@ -186,7 +186,15 @@ class Trace:
     def at(self, a, b):
         now = [j for j, o in enumerate(self.origin) if o is not None and a <= o < b]
         now += [j for i0, i1, j0, j1 in self.swaps if i0 < i1 and i0 < b and a < i1 and (a <= i0 or i1 <= b) for j in (j0, j1 - 1) if j1 > j0]
-        return (min(now), max(now) + 1) if now else (0, 0)
+        if not now:
+            return 0, 0
+        # a word made longer is still all of the stretch
+        lo, hi, old, new = min(now), max(now) + 1, self.old, self.new
+        while (b >= len(old) or not old[b].isalnum()) and hi < len(new) and new[hi - 1].isalnum() and new[hi].isalnum():
+            hi += 1
+        while (a == 0 or not old[a - 1].isalnum()) and lo > 0 and new[lo].isalnum() and new[lo - 1].isalnum():
+            lo -= 1
+        return lo, hi
 
 
 def _painted(page):
@@ -327,9 +335,28 @@ def tables(page):
                 break
     drawn += feet
     known = [_entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _rows_under(page, t, drawn))))))
-             for t in found if _closed(t, drawn + more) and not _plotted(page, t, drawn) and not _stuck_on(page, t, drawn)]
+             for t in map(_without_tab, found) if _closed(t, drawn + more) and not _plotted(page, t, drawn) and not _stuck_on(page, t, drawn)]
     more_ = _ruled(page, drawn, known)
     return sorted(known + more_, key=lambda t: (t.bbox[1], t.bbox[0])) if more_ else known
+
+
+def _without_tab(t):
+    """A box that touches the table from above or from below (the points of an exercise), its sides at no column, is no row of it."""
+    rows = list(t.rows)
+    for k in (0, -1):
+        if len(rows) < 3:
+            break
+        own = [c for c in rows[k].cells if c]
+        edges = [x for row in rows if row is not rows[k] for c in row.cells if c for x in (c[0], c[2])]
+        if len(own) == 1 and edges and any(all(abs(x - e) > 2 for e in edges) for x in (own[0][0], own[0][2])):
+            rows.remove(rows[k])
+    if len(rows) == len(t.rows):
+        return t
+    used = [n for n in range(max(len(r.cells) for r in rows)) if any(len(r.cells) > n and r.cells[n] for r in rows)]
+    rows = [SimpleNamespace(cells=[r.cells[n] if n < len(r.cells) else None for n in used]) for r in rows]
+    cells = [c for r in rows for c in r.cells if c]
+    return SimpleNamespace(bbox=(min(c[0] for c in cells), min(c[1] for c in cells), max(c[2] for c in cells), max(c[3] for c in cells)),
+                           rows=rows, row_count=len(rows), col_count=len(used))
 
 
 def _dotted_feet(drawn):

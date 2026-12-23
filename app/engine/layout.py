@@ -498,14 +498,15 @@ def _held(page, box, said):
     out = []
     for d in PG.seen(page):
         r = _shown(page, d["rect"])
-        if not box.contains(r) or r.width < 3 or r.height < 3 or abs(r) > abs(box) * 0.4 or any(abs(b & r) > abs(b) * 0.4 for b in said):
+        if not box.contains(r) or r.width < 3 or r.height < 3 or abs(r) > abs(box) * 0.6 or any(abs(b & r) > abs(b) * 0.4 for b in said):
             continue
-        near, own = r + (-4, -4, 4, 4), [r, len(d["items"]), d.get("fill")]
+        near, own = r + (-4, -4, 4, 4), [r, len(d["items"]), {d.get("fill")}]
         for q in [q for q in out if q[0].intersects(near)]:
             out.remove(q)
-            own = [own[0] | q[0], own[1] + q[1], own[2]]
+            own = [own[0] | q[0], own[1] + q[1], own[2] | q[2]]
         out.append(own)
-    return [r for r, n, _ in out if n > 4 and min(r.width, r.height) >= 12 and not any(r.intersects(b) for b in said)]
+    # (a few plain shapes of some colours, one on the other, are a picture too: the table of a catalogue)
+    return [r for r, n, fills in out if (n > 4 and min(r.width, r.height) >= 12 or n > 2 and len(fills) > 1 and min(r.width, r.height) >= 30) and not any(r.intersects(b) for b in said)]
 
 
 def _schemes(s, page, index, lines, tables):
