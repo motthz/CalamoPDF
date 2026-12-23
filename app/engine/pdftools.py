@@ -550,8 +550,9 @@ class PdfToolsMixin:
                 page = self.doc[i]
                 for kind, rect, label in items:
                     kind, _, cells = kind.partition(" ")
-                    kind = "text" if cells else kind
-                    self._make_widget(page, kind, rect, self._unique_name(label or FIELD_LABEL[kind], taken), cells=int(cells or 0))
+                    several = kind == "area"            # room for some lines
+                    kind = "text" if cells or several else kind
+                    self._make_widget(page, kind, rect, self._unique_name(label or FIELD_LABEL[kind], taken), cells=int(cells or 0), **({"multiline": True} if several else {}))
                 if items:
                     self._touch(i)
             return {**self.info(), "fields": self.fields(), "added": total}
@@ -607,7 +608,9 @@ class PdfToolsMixin:
                     break
                 out.insert(0, w[4])
                 x = w[0]
-            return " ".join(out).strip(" :;,-.")[:40]
+            if out and out[-1].endswith("(") and r.width < 50 and any(w[4].startswith(")") and 0 <= w[0] - r.x1 + 2 < 8 and min(w[3], r.y1) > max(w[1], r.y0) for w in words):
+                return "Provincia"                      # nato a ______ (__)
+            return " ".join(out).strip(" :;,-.").lstrip(") ").rstrip("( ")[:40]
 
         def label_right(r):
             """The words just after a checkbox: what it means."""
@@ -667,11 +670,12 @@ class PdfToolsMixin:
                             while j < len(chars) and chars[j]["c"] == c:
                                 j += 1
                             n = j - k
-                            if (c == "_" and n >= 4) or (c == "." and n >= 6) or (c == "…" and n >= 2):
+                            within = k and chars[k - 1]["c"] == "(" and j < len(chars) and chars[j]["c"] == ")"
+                            if (c == "_" and (n >= 4 or n >= 2 and within)) or (c == "." and n >= 6) or (c == "…" and n >= 2):
                                 r = fitz.Rect(chars[k]["bbox"])
                                 for ch in chars[k:j]:
                                     r |= fitz.Rect(ch["bbox"])
-                                if r.width >= 24:
+                                if r.width >= (10 if within else 24):
                                     box = fitz.Rect(r.x0, base - size * 1.05, r.x1, base + size * 0.3)
                                     cands.append(("text", box, label_left(box)))
                             k = j
@@ -680,6 +684,10 @@ class PdfToolsMixin:
 
         # lines to write on and empty boxes, drawn as vectors
         hlines, vlines, boxes = [], [], []
+
+        def beside(x0, x1, y):
+            """A short line to write on: right after a word, at the foot of its letters."""
+            return x1 - x0 >= 18 and any(-1 < x0 - w[2] < 7 and -5 < y - w[3] < 4 for w in words)
         try:
             drawings = page.get_drawings()
         except Exception:
@@ -688,13 +696,13 @@ class PdfToolsMixin:
             for it in _sides_as_box(d["items"]):
                 if it[0] == "l":
                     p, q = it[1], it[2]
-                    if abs(p.y - q.y) < 0.8 and abs(p.x - q.x) >= 50:
+                    if abs(p.y - q.y) < 0.8 and (abs(p.x - q.x) >= 50 or beside(min(p.x, q.x), max(p.x, q.x), p.y)):
                         hlines.append((min(p.x, q.x), max(p.x, q.x), (p.y + q.y) / 2))
                     elif abs(p.x - q.x) < 0.8 and abs(p.y - q.y) > 4:
                         vlines.append(((p.x + q.x) / 2, min(p.y, q.y), max(p.y, q.y)))
                 elif it[0] == "re":
                     r = fitz.Rect(it[1])
-                    if r.height < 1.6 and r.width >= 50:
+                    if r.height < 1.6 and (r.width >= 50 or beside(r.x0, r.x1, r.y1)):
                         hlines.append((r.x0, r.x1, (r.y0 + r.y1) / 2))
                     elif r.width < 1.6 and r.height > 4:
                         vlines.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
@@ -702,6 +710,7 @@ class PdfToolsMixin:
                         filled_dark = d.get("fill") and sum(d["fill"][:3]) < 2.4
                         if not filled_dark:
                             boxes.append(r)
+        pictures = [fitz.Rect(q["bbox"]) for q in page.get_image_info()]
         # little boxes in a row, one for each letter (a tax code): a single field
         boxes = PG.by_rows(boxes, tol=3)
         k = 0
@@ -720,10 +729,11 @@ class PdfToolsMixin:
         for r in boxes:
             if 6 <= r.width <= 20 and 6 <= r.height <= 20 and abs(r.width - r.height) < 3:
                 cands.append(("checkbox", fitz.Rect(r), label_right(r)))
-            elif r.width >= 60 and 12 <= r.height <= 60:
+            elif r.width >= 60 and 12 <= r.height <= 300:
                 inner = fitz.Rect(r.x0 + 2, r.y0 + 2, r.x1 - 2, r.y1 - 2)
-                if not any(_overlaps(t, inner, 0.2) for t in text_boxes):
-                    cands.append(("text", inner, label(r)))
+                if not any(_overlaps(t, inner, 0.2) for t in text_boxes) and (r.height <= 60 or label(r) and r.width > 150 and not any(
+                        r.intersects(q) for q in pictures) and not any(q != r and q in r for q in boxes)):
+                    cands.append(("area" if r.height > 34 else "text", inner, label(r)))
         for x0, x1, y in hlines:
             # a line of a table (with vertical lines at its ends) is not a line to write on
             if any(abs(vx - x0) < 2.5 or abs(vx - x1) < 2.5 for vx, vy0, vy1 in vlines if vy0 - 2 <= y <= vy1 + 2):
