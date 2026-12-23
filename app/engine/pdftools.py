@@ -70,6 +70,7 @@ def _refs(doc, x, key):
     return [int(v) for v in re.findall(r"/[^\s/<>\[\]()]+\s+(\d+) 0 R", val)]
 
 
+_AMOUNT = re.compile(r"(EUR|USD|GBP|CHF|[€$£])?\s?[-+\u2212]?\d[\d.,]*\s?(EUR|USD|GBP|CHF|[€$£%])?")
 STANDARD = re.compile(r"(helvetica|arial(mt)?|times(newroman)?(ps)?(mt)?|couriernew(ps)?(mt)?|courier|symbol|zapfdingbats)"
                       r"(roman|regular|bold|italic|oblique|bolditalic|boldoblique)?(mt)?$")
 
@@ -1141,7 +1142,13 @@ class PdfToolsMixin:
                 if right:
                     labels[at] = (i, round(q[0] / 2), round(min(l[1][0] for l in right) / 2)), min(right, key=lambda l: l[1][0])
             pairs = Counter(k for k, _ in labels.values())
-            labels = {at for at, (k, l) in labels.items() if not l[4] and pairs[k] > 2 or re.fullmatch(r"[€$£]?\s?-?\d[\d.,]*\s?[€$£%]?", l[2])}
+            labels = {at for at, (k, l) in labels.items() if not l[4] and pairs[k] > 2 or _AMOUNT.fullmatch(l[2])}
+            # who a letter is for: the lines over the one with the post code too
+            for at, l in enumerate(lines):
+                k = at if re.match(r"\d{5} +[^\W\d_]", l[2]) else -1
+                while k >= 0 and at - k < 5 and lines[k][0] == l[0] and lines[k][3:5] == l[3:5] and (k == at or 0 < lines[k + 1][1][1] - lines[k][1][1] < l[3] * 1.7):
+                    labels.add(k)
+                    k -= 1
             repeated = Counter(t for _, _, t, _, _, _ in lines)
             npages = len(self.doc)
             cands = []
@@ -1153,7 +1160,7 @@ class PdfToolsMixin:
                     continue                          # running headers and footers
                 if (size, bold) in common and size < body * 1.7:
                     continue
-                if at in labels and size < body * 1.7 or re.fullmatch(r"(https?://|www\.)\S+|\S+@\S+\.\w+", text):
+                if at in labels and size < body * 1.7 or _AMOUNT.fullmatch(text) or re.fullmatch(r"(https?://|www\.)\S+|\S+@\S+\.\w+", text):
                     continue
                 if size >= body * 1.18 or (bold and size >= body * 0.98 and nb <= 2 and len(text) < 70):
                     if cands and last is lines[at - 1] and last[0] == i and last[3:5] == (size, bold) and -size < box[1] - last[1][3] < size * 0.7 \
@@ -1161,6 +1168,8 @@ class PdfToolsMixin:
                             and (len(last[2]) > 20 and (last[2] + text).isupper() or not LK.by_hand([(last[1], last[2]), (box, text)])):
                         before, between = LK.join(cands[-1][2], text)       # a title on two lines
                         cands[-1] = (i, tuple(fitz.Rect(cands[-1][1]) | box), before + between + text, size, bold)
+                    elif text[0].islower() and size < body * 1.7:
+                        continue                    # (the end of a label on two lines)
                     else:
                         cands.append((i, box, text, size, bold))
                     last = lines[at]

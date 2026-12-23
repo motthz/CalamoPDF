@@ -1825,7 +1825,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     x = xs[0] + (x - xs[0]) * size_ratio
                 return x, part[2]
 
-            writers, redact = [], []
+            writers, redact, lo, hi = [], [], None, None
             pos = starts[first_dirty]
             j = first_dirty
             top = new_text.rfind("\n", 0, pos) + 1               # the paragraph it is in, and which line of it
@@ -1859,6 +1859,16 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 limit = max(page.rect.x1 - 36 - x, brect.x1 - x + 1.5) if loose or cells else (edge - x + 1.5)
                 if cells and part[0] in until:
                     limit = until[part[0]] - x + 1.5
+                if loose and not single and not cells and common in ("center", "right") and not style.get("align"):
+                    # an address against the right margin, some lines in the middle: they grow towards the left too
+                    if lo is None:
+                        near = [q for q in (_shown(page, o["bbox"]) for o in self._text_blocks(page) if o.get("type") == 0)
+                                if q.y0 < brect.y1 and q.y1 > brect.y0 and (q.x1 < brect.x0 + 1 or q.x0 > brect.x1 - 1)]
+                        held = [r for r in (_shown(page, d["rect"]) for d in PG.seen(page)) if r.contains(brect) and r.height > brect.height]
+                        lo = max([page.rect.x0 + 18] + [r.x0 + 3 for r in held] + [q.x1 + first["size"] for q in near if q.x1 < brect.x0 + 1])
+                        hi = min([page.rect.x1 - 18] + [r.x1 - 3 for r in held] + [q.x0 - first["size"] for q in near if q.x0 > brect.x1 - 1])
+                    middle = (brect.x0 + brect.x1) / 2
+                    limit = max(2 * min(middle - lo, hi - middle) if common == "center" else brect.x1 - lo, brect.width + 1.5)
                 if single and common and not style.get("align"):        # as much room on both sides, in the box it is in
                     lo, hi = max([page.rect.x0 + 18] + [r.x0 + 1 for r in frames]), min([page.rect.x1 - 18] + [r.x1 - 1 for r in frames])
                     middle = (brect.x0 + brect.x1) / 2

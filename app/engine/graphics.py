@@ -269,8 +269,9 @@ class GraphicsMixin:
         own coordinates. The page background and frames around the whole page are left out."""
         area = abs(page.rect) or 1
         paths = []
-        for p in PG.drawings(page):
-            r = fitz.Rect(p["rect"])
+        drawn = PG.drawings(page)
+        for p, as_seen in zip(drawn, PG.seen(page)):
+            r = fitz.Rect(as_seen["rect"])                  # (only what its clip lets be seen)
             if p.get("fill") is None and p.get("color") is None:
                 continue                                    # invisible (a clip)
             if abs(r) > area * 0.5:

@@ -37,7 +37,33 @@ def write_text(tw, page, **how):
     its own that is never taken back, and what a TextWriter adds came out tiny and upside down."""
     if not page.is_wrapped:
         page.wrap_contents()
-    return tw.write_text(page, **how)
+    known = page.parent.xref_length()
+    done = tw.write_text(page, **how)
+    for f in page.get_fonts() if page.parent.xref_length() > known else ():
+        if f[0] >= known and f[2] == "Type0":
+            far_signs(page.parent, f[0])
+    return done
+
+
+def far_signs(doc, font):
+    """The table that says which letters the signs of a font just added are: MuPDF writes the ones beyond the
+    first 65536 (\U0001d454, the pictures of the faces) with five digits, and they were copied and found as others."""
+    kind, to = doc.xref_get_key(font, "ToUnicode")
+    if kind != "xref":
+        return
+    x = int(to.split()[0])
+    table = doc.xref_stream(x) or b""
+    pair = lambda n: "<" + chr(n).encode("utf-16-be").hex() + ">"             # noqa: E731
+
+    def run(m):
+        a, b, n = (int(v, 16) for v in m.groups())
+        if b == a:
+            return f"<{a:04x}> <{b:04x}> {pair(n)}".encode()
+        return f"<{a:04x}> <{b:04x}> [{' '.join(pair(n + k) for k in range(b - a + 1))}]".encode()
+    new = re.sub(rb"<([0-9a-fA-F]{4})> <([0-9a-fA-F]{4})> <([0-9a-fA-F]{5,6})>", run, table)
+    new = re.sub(rb"<([0-9a-fA-F]{4})> <([0-9a-fA-F]{5,6})>", lambda m: f"<{m[1].decode()}> {pair(int(m[2], 16))}".encode(), new)
+    if new != table:
+        doc.update_stream(x, new)
 
 
 def again(page):

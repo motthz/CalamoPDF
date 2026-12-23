@@ -20,6 +20,7 @@ import zipfile
 import pymupdf as fitz
 
 from . import lift as LIFT
+from . import pages as PG
 from .storage import file_error, gc, work_folder
 
 IMAGE_EXT = {"jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff", "webp"}
@@ -261,6 +262,14 @@ def _link(page, r, to):
         page.insert_link({"kind": fitz.LINK_URI, "from": r, "uri": to})
 
 
+def _written(buf):
+    """The document just written by MuPDF, the letters of its fonts put right."""
+    doc = fitz.open(stream=buf.getvalue(), filetype="pdf")
+    for x in {f[0] for page in doc for f in page.get_fonts() if f[2] == "Type0"}:
+        PG.far_signs(doc, x)
+    return doc
+
+
 def _flow(text, sheet, area, base, want):
     """The document written by MuPDF page after page, or None when
     it goes wrong. It never ends when a page break comes first, and goes back to the beginning
@@ -280,7 +289,7 @@ def _flow(text, sheet, area, base, want):
             return None
         if not more or pages > 3 and not pages & (pages - 1):
             writer.close()
-            doc.insert_pdf(fitz.open(stream=buf.getvalue(), filetype="pdf"))
+            doc.insert_pdf(_written(buf))
             buf, writer = io.BytesIO(), None
             before, now = now, sum(sum(_letters(p.get_text()).values()) for p in doc)
             if more and (now == before or now > most):
@@ -322,7 +331,7 @@ def _whole(text, sheet, area, base):
         story.draw(writer.begin_page(fitz.Rect(sheet.tl, sheet.x1, filled.y1 + 1000)))      # (some text may go lower)
         writer.end_page()
     writer.close()
-    tall = fitz.open(stream=buf.getvalue(), filetype="pdf")
+    tall = _written(buf)
     for n, here in enumerate(cuts):
         _slice(doc, tall, n, sheet, area, here, links[n])
     if not len(doc):
