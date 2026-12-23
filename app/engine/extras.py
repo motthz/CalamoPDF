@@ -12,6 +12,7 @@ import pymupdf as fitz
 
 from . import fonts as F
 from . import lift as LIFT
+from . import looks as LK
 from . import marks as MK
 from . import pages as PG
 from .pages import table_page
@@ -118,7 +119,15 @@ class ExtrasMixin:
             hidden = [_shown(page, r) for r in _hidden_rects(page)]       # the OCR layer: read from the ink lines
             words = [(_shown(page, w[:4]), w[4], w[5], w[6]) for w in page.get_text("words", flags=fitz.TEXT_MEDIABOX_CLIP)]
             ink = [l for l in self.ink.get(index, []) if l.get("source") != "unread" and (l.get("text") or "").strip()]
-            if ink:          # without a reading, a scanner's own OCR layer is what there is to read
+            if not ink:
+                rows = []
+                for b in self._text_blocks(page, LK.FLAGS):
+                    lines = [t for t in (LK.plain("".join(z["text"] for z in l["spans"])).strip() for l in b.get("lines", [])) if t]
+                    if lines:
+                        rows.append((_shown(page, b["bbox"]), lines))
+                rows = LK.reading_order(rows, lambda b: b[0], lambda b: len(b[1]) > 2)
+                return [{"text": re.sub(r"(?<=[^\W\d_])- (?=[a-zà-ÿ])", "", " ".join(t)), "bbox": list(r), "kind": "text"} for r, t in rows]
+            else:            # without a reading, a scanner's own OCR layer is what there is to read
                 words = [w for w in words if not any(abs(w[0] & h) > abs(w[0]) * 0.5 for h in hidden)]
         # words of a line, cut where a wide gap separates two columns
         segs = []

@@ -1699,6 +1699,38 @@ def t_letters_as_one_sign():
     ok("ffi in un altro carattere", "Raffi D\u2019Ascanio e poi" in s.doc[0].get_text().replace("\ufb03", "ffi") and len(s.doc[0].get_fonts()) == 1, (s.doc[0].get_text(), s.doc[0].get_fonts()))
 
 
+def t_read_in_columns():
+    """Three columns are read one after the other, aloud and in the text file; also a column of short paragraphs."""
+    d = fitz.open()
+    p = d.new_page(width=600)
+    p.insert_text((60, 50), "Titolo in alto", fontsize=16)
+    for c in range(3):
+        p.insert_htmlbox((40 + 180 * c, 80, 200 + 180 * c, 700), "".join(f"<p>c{c}p{k} " + "parole che vanno a capo " * 6 + "</p>" for k in range(3)))
+    q = d.new_page(width=600)
+    q.insert_htmlbox((60, 60, 285, 700), "".join(f"<p>c0p{k} parole che vanno una volta sola a capo</p>" for k in range(3)))
+    q.insert_htmlbox((315, 60, 540, 700), "".join(f"<p>c1p{k} " + "parole che vanno a capo " * 8 + "</p>" for k in range(3)))
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    signs = lambda t: re.findall(r"c\dp\d", t)       # noqa: E731
+    want = [f"c{c}p{k}" for c in range(3) for k in range(3)]
+    ok("lettura ad alta voce: tre colonne", signs(" ".join(o["text"] for o in s.reading_order(0))) == want)
+    ok("lettura ad alta voce: colonna di paragrafi corti", signs(" ".join(o["text"] for o in s.reading_order(1))) == want[:6])
+    s.export_text(P("colonne.txt"))
+    ok("solo testo: colonne una dopo l'altra", signs(open(P("colonne.txt"), encoding="utf-8").read()) == want + want[:6])
+
+
+def t_long_header():
+    """A header longer than the page is wide stays on the page, all of it."""
+    d = fitz.open()
+    d.new_page(width=300, height=400)
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    text = "Relazione annuale del consiglio di amministrazione sulla gestione dell'anno 2026 e sulle prospettive"
+    s.stamp_pages({"header": text, "footer": text, "align": "center", "size": 10})
+    p = s.doc[0]
+    ok("intestazione lunga: tutta nella pagina", " ".join(p.get_text().split()) == f"{text} {text}" and all(p.rect.contains(w[:4]) for w in p.get_text("words")), p.get_text())
+
+
 def t_compare_columns():
     """Two versions of a page in columns: only the words that changed, in whatever order they are written."""
     def page(order, word="ultima"):
@@ -1945,7 +1977,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

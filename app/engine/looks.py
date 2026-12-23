@@ -225,8 +225,15 @@ def reading_order(items, box, tall):
             if reach is not None and x0 > reach + 4:
                 left = [i for i in group if box(i)[2] <= reach]
                 right = [i for i in group if box(i)[2] > reach]
-                if any(tall(i) for i in left) and any(tall(i) for i in right):
+                a, b = any(tall(i) for i in left), any(tall(i) for i in right)
+                if a and b:
                     return left, right
+                if a or b:
+                    # short paragraphs beside long ones: columns if their rows are not those of the others
+                    few, many = (right, left) if a else (left, right)
+                    level = [v for i in many for v in (box(i)[1], (box(i)[1] + box(i)[3]) / 2, box(i)[3])]
+                    if sum(all(abs(v - w) > 3 for v in (box(i)[1], (box(i)[1] + box(i)[3]) / 2, box(i)[3]) for w in level) for i in few) > 1:
+                        return left, right
             reach = x1 if reach is None else max(reach, x1)
         return None
 

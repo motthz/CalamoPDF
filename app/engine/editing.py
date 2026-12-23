@@ -1007,11 +1007,24 @@ class EditingMixin:
                     t = fill((spec.get(key) or "").strip())
                     if not t:
                         continue
-                    w = font.text_length(t, fontsize=size)
-                    x = {"left": R.x0 + margin, "right": R.x1 - margin - w}.get(align, (R.x0 + R.x1 - w) / 2)
-                    tw = fitz.TextWriter(page.rect, color=color)
-                    _append_words(tw, (x, y), t, font, size)
-                    _write_upright(page, tw)
+                    # too long for the page: a little smaller, then on more lines
+                    room, long = max(R.width - 2 * margin, 40), lambda t, z: font.text_length(t, fontsize=z)       # noqa: E731
+                    z = min(size, max(size * room / long(t, size), size * 0.8), *[size * room / max(long(w, size), 0.1) for w in t.split()])
+                    rows = [""]
+                    for w in t.split(" "):
+                        if rows[-1] and long(f"{rows[-1]} {w}", z) > room + 0.1:
+                            rows.append(w)
+                        else:
+                            rows[-1] = f"{rows[-1]} {w}" if rows[-1] else w
+                    if key == "footer":
+                        y -= (len(rows) - 1) * z * 1.2
+                    for row in rows:
+                        w = long(row, z)
+                        x = {"left": R.x0 + margin, "right": R.x1 - margin - w}.get(align, (R.x0 + R.x1 - w) / 2)
+                        tw = fitz.TextWriter(page.rect, color=color)
+                        _append_words(tw, (x, y), row, font, z)
+                        _write_upright(page, tw)
+                        y += z * 1.2
                 if wm:
                     wsize = float(spec.get("wm_size") or max(36, min(R.width, R.height) / max(len(wm), 4) * 1.4))
                     wcol = _hex(spec.get("wm_color") or "#c0392b", (0.75, 0.2, 0.2))
