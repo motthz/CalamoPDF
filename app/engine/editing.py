@@ -1269,7 +1269,7 @@ def _lines_in_order(blocks):
     flat.sort(key=lambda l: (round(l[0][3] / 3), l[0][0]))
     rows = []                                           # a line may come in pieces
     for r, chars, n in flat:
-        last = next((q for q in rows[:-6:-1] if abs(q[0][3] - r[3]) < 2 and -1 <= r[0] - q[0][2] < (r[3] - r[1]) * (2.2 if n == q[2] else 0.8)), None)
+        last = next((q for q in rows[:-6:-1] if abs(q[0][3] - r[3]) < 2 and -1 <= r[0] - q[0][2] < (r[3] - r[1]) * (5 if n == q[2] else 0.8)), None)
         if last:
             last[1].extend([(" ", chars[0][1])] + chars)
             last[0][2], last[0][1] = r[2], min(last[0][1], r[1])
