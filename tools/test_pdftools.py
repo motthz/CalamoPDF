@@ -3412,6 +3412,12 @@ def t_plain_hyphens():
     s.add_text(0, 60, 240, "uno; due · 5 µm Ω", {"family": "Arial", "size": 12})
     t = fitz.open("pdf", s.doc.tobytes())[0].get_text()
     ok("punto e virgola copiabile", "uno; due · 5 µm Ω" in t, ascii(t[-30:]))
+    every = "".join(chr(c) for c in (*range(0x21, 0x7f), *range(0xa1, 0xad), *range(0xae, 0x100), 0x152, 0x153, 0x160, 0x161, 0x20ac, 0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2026))
+    for name in ("Arial", "Times New Roman", "Courier New"):
+        s.add_text(0, 30, 300, every[:90] + "\n" + every[90:], {"family": name, "size": 9})
+        t = "".join(fitz.open("pdf", s.doc.tobytes())[0].get_text().split())
+        ok("lettere copiabili: " + name, every in t, [(ascii(a), ascii(b)) for a, b in zip(every, t[t.find(every[:20]):]) if a != b][:5])
+        s.undo()
     ok("trattini trovati", len(s.search("AB-12")) == 1 and len(s.search("02-1234")) == 1)
 
 

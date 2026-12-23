@@ -219,11 +219,12 @@ def clear_text(page, rects):
         _redact(page, keep_links=True, **REDACT_KW)
 
 
-# signs that a font can draw with one glyph, the rare one -> the one people write
-_SAME_GLYPH = {b"00a0": b"0020", b"00ad": b"002d", b"2010": b"002d", b"2011": b"002d", b"037e": b"003b", b"0387": b"00b7", b"2219": b"00b7",
-               b"2126": b"03a9", b"03bc": b"00b5", b"2206": b"0394", b"02c9": b"00af", b"2215": b"2044", b"212a": b"004b", b"212b": b"00c5",
-               b"1fef": b"0060"}
-_BF = re.compile(rb"(<[0-9a-f]{4}> ?<)(" + b"|".join(_SAME_GLYPH) + rb")(?=>)", re.I)
+_BF = re.compile(rb"begin(bfchar|bfrange)(.*?)endbf(?:char|range)", re.S)
+# the letters and signs people write, the usual ones first: a font can draw two of them with one glyph
+_USUAL = [*range(0x20, 0x7f), *range(0xa1, 0xad), *range(0xae, 0xd0), *range(0xd1, 0x180), 0xd0, 0x192, *range(0x218, 0x21c), 0x2c6, 0x2dc,
+          *range(0x384, 0x3cf), *range(0x400, 0x460), *range(0x2012, 0x2027), 0x2030, 0x2032, 0x2033, 0x2039, 0x203a, 0x2044, 0x20ac, 0x2116, 0x2122,
+          *range(0x2190, 0x2196), 0x2202, 0x2206, 0x2211, 0x2212, 0x221a, 0x221e, 0x2248, 0x2260, 0x2264, 0x2265, 0x25a0, 0x25a1, 0x25cf]
+_KNOWN = set(_USUAL) - {0x37e, 0x387, 0x3bc}
 
 
 def fonts_of(page):
@@ -233,7 +234,8 @@ def fonts_of(page):
 def plain_marks(page, before):
     """Windows fonts draw the hyphen and the invisible one of the end of a line with the same
     glyph (the space and the no-break space, the semicolon and the Greek question mark, too),
-    and MuPDF records the wrong one: copied from the PDF "e-mail" would be "email". The fonts just added to the page are told the common ones."""
+    and MuPDF records the wrong one: copied from the PDF "e-mail" would be "email".
+    The fonts just added to the page are told the common ones."""
     doc = page.parent
     for f in fonts_of(page) - before:
         kind, val = doc.xref_get_key(f, "ToUnicode") if f else ("null", "")
@@ -241,11 +243,37 @@ def plain_marks(page, before):
             continue
         x = int(val.split()[0])
         data = doc.xref_stream(x) or b""
-        # (a font with a glyph for each says so already)
-        has = {k: re.search(rb"> ?<%s>\s*[\r\n]" % v, data, re.I) for k, v in _SAME_GLYPH.items()}
-        new = _BF.sub(lambda m: m.group() if has[m.group(2).lower()] else m.group(1) + _SAME_GLYPH[m.group(2).lower()], data)
-        if new != data:
-            doc.update_stream(x, new)
+        try:
+            font = fitz.Font(fontbuffer=doc.extract_font(f)[3])
+        except Exception:
+            continue
+        usual = {}
+        for c in _USUAL:
+            n = font.has_glyph(c)
+            if n:
+                usual.setdefault(n, b"%04x" % c)
+
+        # its table, glyph by glyph: <glyph> <sign> or <from> <to> <first sign>
+        said, wrong = {}, False
+        for kind, body in _BF.findall(data):
+            q = re.findall(rb"<([0-9a-f]+)>", body, re.I)
+            step = 2 if kind == b"bfchar" else 3
+            if b"[" in body or len(q) % step:
+                said = {}
+                break
+            for k in range(0, len(q), step):
+                a, b = int(q[k], 16), int(q[k + step - 2], 16)
+                for n in range(a, b + 1):
+                    said[n] = q[k + step - 1] if a == b else b"%04x" % (int(q[k + step - 1], 16) + n - a)
+        for n, sign in usual.items():
+            if n in said and said[n].lower() != sign and int(said[n], 16) not in _KNOWN:
+                said[n], wrong = sign, True
+        if not wrong:
+            continue
+        rows = [b"<%04x> <%s>\n" % q for q in sorted(said.items())]
+        table = b"".join(b"%d beginbfchar\n" % len(rows[k:k + 100]) + b"".join(rows[k:k + 100]) + b"endbfchar\n" for k in range(0, len(rows), 100))
+        head, tail = re.split(rb"\d+\s+beginbf", data, maxsplit=1)[0], data[data.rindex(b"endcmap"):]
+        doc.update_stream(x, head + table + tail)
 
 
 def _write_upright(page, tw, opacity=-1, pre=None):
