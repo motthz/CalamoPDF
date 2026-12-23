@@ -93,9 +93,10 @@ def _append_words(tw, pos, text, font, size, spaces=False):
     and the gaps are left empty. Windows fonts draw the space and the no-break space with
     the same glyph, and MuPDF records it as a no-break space: copied or searched, "dopo il"
     would not be "dopo il". Readers put real spaces back from the gaps, but not next to
-    Chinese and Japanese characters: spaces=True writes them."""
+    Chinese and Japanese characters: spaces=True writes them. Nor after letters joined in one
+    sign (\ufb03): that space is written with its word."""
     x, y = pos
-    for part in re.split(r"( +)", text):
+    for part in re.split(r"( +)", text) if spaces or not font.has_glyph(32) else re.split(r"((?<![\ufb00-\ufb06]) +)", text):
         if part and (spaces or not part.startswith(" ")):
             tw.append((x, y), part, font=font, fontsize=size)
         x += text_width(font, part, size)
@@ -1100,7 +1101,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             tw = fitz.TextWriter(page.rect, color=color)
             track = s.get("track", 0) * size / s["size"]
             # (words set wide are far from each other: with a space between, or they are two lines)
-            for t in re.findall(r"[^ ] ?| ", text) if track else re.findall(r" |[^ ]+", text) if wider else [text]:
+            for t in re.findall(r"[^ ] ?| ", text) if track else re.findall(r"[^ ]+ ?| ", text) if wider else [text]:
                 if t != " ":
                     # (between two fonts a gap is not always read as a space)
                     _append_words(tw, (x, y), t, font, size, spaces or track > size * 0.1 or t[0] == " " and before not in (None, font) and bool(font.has_glyph(32)))
