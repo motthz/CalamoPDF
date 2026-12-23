@@ -68,7 +68,7 @@ def _dialog_kind(name):
 UNLOCKED = {"tabs", "dirty_tabs", "boot", "check_update", "download_update", "progress", "restart_to_update",
             "open_release_page", "install_pending_update", "set_settings", "minimize", "toggle_maximize", "close",
             "analyze", "mark_ink", "cancel_analysis", "model_status", "model_download", "open_url", "reveal",
-            "languages_translate", "translate_doc", "log_error", "stop_job", "print_now", "printer",
+            "languages_translate", "translate_doc", "log_error", "clipboard_text", "stop_job", "print_now", "printer",
             "export_docx", "export_xlsx", "export_other", "image_base", "learn_page"}
 
 
@@ -1208,6 +1208,11 @@ class Api:
         todo = list(range(len(s.doc))) if pages in (None, "all") else [int(p) for p in pages]
         name = printing.print_pages(s.doc, todo, s.info()["name"], progress=self._progress("Stampa"))
         return {"printer": name, "pages": len(todo)}
+
+    @safe
+    def clipboard_text(self):
+        from engine import clipboard
+        return clipboard.text()
 
     @safe
     def log_error(self, text):

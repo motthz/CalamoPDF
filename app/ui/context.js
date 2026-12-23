@@ -21,15 +21,19 @@ const CTX_THUMB = [
   ["Elimina la pagina", "i-trash", "", () => cmd("deletePage"), "danger"],
 ];
 
-function closeCtx() { const m = $("#ctxMenu"); if (m) m.remove(); }
+let ctxField = null;                                // the field whose menu is open
+function closeCtx() { ctxField = null; const m = $("#ctxMenu"); if (m) m.remove(); }
 
-function openCtx(x, y, title, items) {
-  closeCtx(); closePop();
+// text: the menu of a place where one writes, which must not lose the keyboard nor be closed
+function openCtx(x, y, title, items, text) {
+  closeCtx();
+  if (!text) closePop();
   const m = document.createElement("div");
   m.id = "ctxMenu";
   m.className = "ctx-menu";
-  m.innerHTML = `<div class="ctx-title">${esc(title)}</div>`;
-  const sel = String(window.getSelection() || "").trim();
+  m.innerHTML = title ? `<div class="ctx-title">${esc(title)}</div>` : "";
+  m.addEventListener("mousedown", e => e.preventDefault());        // the selection stays
+  const sel = text ? "" : String(window.getSelection() || "").trim();
   if (sel) items = [["Copia", "i-files", "Ctrl+C", () => navigator.clipboard.writeText(sel).catch(() => document.execCommand("copy"))], "-", ...items];
   items.forEach(it => {
     if (it === "-") { m.insertAdjacentHTML("beforeend", '<div class="menu-sep"></div>'); return; }
@@ -46,9 +50,36 @@ function openCtx(x, y, title, items) {
   m.style.top = Math.max(4, Math.min(y, window.innerHeight - m.offsetHeight - 6)) + "px";
 }
 
+// where one writes: copy and paste (the window has no menu of its own for that)
+const WRITING = "input:not([type=checkbox], [type=radio], [type=color], [type=range]), textarea, [contenteditable]";
+function openTextCtx(e, el) {
+  const own = el.matches("input, textarea"), can = !el.disabled && !el.readOnly;
+  let from = null, to = null;                     // (a number has no selection to ask about)
+  try { if (own) { from = el.selectionStart; to = el.selectionEnd; } } catch (x) { /* none */ }
+  if (can && document.activeElement !== el) el.focus();
+  const chosen = own ? from == null ? !!el.value : from !== to : !getSelection().isCollapsed;
+  const all = () => { if (own) el.select(); else getSelection().selectAllChildren(el); };
+  const back = () => { el.focus(); if (own && from != null) el.setSelectionRange(from, to); else if (own) el.select(); };
+  const secret = el.type === "password";
+  openCtx(e.clientX, e.clientY, "", [
+    ...(chosen && !secret && can ? [["Taglia", "i-cut", "Ctrl+X", () => { back(); document.execCommand("cut"); }]] : []),
+    ...(chosen && !secret ? [["Copia", "i-files", "Ctrl+C", () => { back(); document.execCommand("copy"); }]] : []),
+    ...(can ? [["Incolla", "i-paste", "Ctrl+V", async () => {
+      const t = await call("clipboard_text").catch(() => "");
+      if (!t) return toast("Negli appunti non c'è testo da incollare.", "");
+      back();
+      document.execCommand("insertText", false, own && el.tagName === "INPUT" ? t.replace(/[\r\n]+/g, " ").trim() : t.replace(/\r\n/g, "\n"));
+    }]] : []),
+    ["Seleziona tutto", "i-check", "Ctrl+A", () => { el.focus(); all(); }],
+  ], true);
+  ctxField = el;
+}
+
 document.addEventListener("contextmenu", e => {
-  if (e.target.closest("input, textarea, [contenteditable=true], .ctx-menu")) return;   // the usual menu to copy and paste
+  if (e.target.closest(".ctx-menu")) return e.preventDefault();
   e.preventDefault();
+  const field = e.target.closest(WRITING);
+  if (field) return openTextCtx(e, field);
   if (!S.doc) return;
   const th = e.target.closest("#thumbs .thumb");
   const page = e.target.closest("#pages .page");
@@ -65,7 +96,12 @@ document.addEventListener("contextmenu", e => {
   }
 });
 document.addEventListener("mousedown", e => { if (!e.target.closest(".ctx-menu")) closeCtx(); }, true);
-document.addEventListener("keydown", e => { if (e.key === "Escape") closeCtx(); });
+// Esc closes the menu alone, not the window or the text under it
+window.addEventListener("keydown", e => {
+  if (!$("#ctxMenu")) return;
+  closeCtx();
+  if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
 window.addEventListener("blur", closeCtx);
 // the thumbnails scroll by themselves to the page just chosen with the right button
-document.addEventListener("scroll", e => { if (e.target.id !== "thumbs") closeCtx(); }, true);
+document.addEventListener("scroll", e => { if (e.target.id !== "thumbs" && !(ctxField && !e.target.contains(ctxField))) closeCtx(); }, true);

@@ -682,6 +682,8 @@ function zoomFit() {
   if (at >= 0) wrap.scrollTop = el.offsetTop + at * el.offsetHeight;
   else wrap.scrollTop = S.current ? el.offsetTop - 24 : 0;
 }
+// Ctrl + wheel is the zoom of the pages, never of the whole window
+document.addEventListener("wheel", e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 $("#pages").addEventListener("wheel", e => {
   if (!e.ctrlKey || !S.doc) return;
   e.preventDefault();
@@ -1008,7 +1010,7 @@ async function applyEditor() {
   }
 }
 document.addEventListener("mousedown", e => {
-  if (S.editing && !e.target.closest(".editor, #editBar, .modal")) {
+  if (S.editing && !e.target.closest(".editor, #editBar, .modal, .ctx-menu")) {
     if (e.target.closest(".page")) return; // handled by overlay click
     applyEditor();
   }
@@ -1205,7 +1207,7 @@ $("#inkApply").onclick = async () => {
   }, "Composizione della calligrafia…");
 };
 document.addEventListener("mousedown", e => {
-  if (S.pop && !e.target.closest("#inkPop, .ink, .page, .modal")) closePop();
+  if (S.pop && !e.target.closest("#inkPop, .ink, .page, .modal, .ctx-menu")) closePop();
 });
 $$("#inkKind button").forEach(b => b.onclick = async () => {
   const p = S.pop;

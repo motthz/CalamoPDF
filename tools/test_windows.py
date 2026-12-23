@@ -891,6 +891,18 @@ def test_export_scan():
     check("export scan: title as text", any("Elenco" in p.text for p in d.paragraphs), [p.text for p in d.paragraphs][:3])
 
 
+def test_clipboard():
+    """Pasting with the right mouse button: the text copied in Windows, accents and lines too."""
+    if sys.platform != "win32":
+        return
+    import subprocess
+    from engine import clipboard
+    want = "Perché no?\r\nCittà € 45,00 ș"
+    subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:CALAMO_CLIP"],
+                   env={**os.environ, "CALAMO_CLIP": want}, check=True)
+    check("clipboard text", clipboard.text() == want, repr(clipboard.text()))
+
+
 def test_print_now():
     """1.5.2: quick print without any dialog (to a file, with Microsoft Print to PDF)."""
     if sys.platform != "win32":
@@ -936,7 +948,7 @@ def test_release_check():
 
 if __name__ == "__main__":
     for t in (test_ocr, test_writings, test_skewed_scan, test_handreader, test_reader_speed, test_reader_after_windows_ocr, test_reader_gpu_path, test_reader_in_analysis, test_table_form, test_rewrite_keeps_background, test_remove_and_mark,
-              test_rotated_page_edit, test_editing, test_more, test_graphics, test_real_services, test_export_scan, test_print_now, test_portable_swap,
+              test_rotated_page_edit, test_editing, test_more, test_graphics, test_real_services, test_export_scan, test_clipboard, test_print_now, test_portable_swap,
               test_setup_script, test_release_check):
         try:
             t()
