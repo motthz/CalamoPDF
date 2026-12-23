@@ -98,6 +98,8 @@ def friendly(e):
         return "Non c'è più spazio sul disco."
     if e.__class__.__name__ == "UnidentifiedImageError":
         return "Il file scelto non è un'immagine che si può leggere."
+    if isinstance(e, IndexError) and "not in document" in str(e):         # (asked just before the page went away)
+        return "Quella pagina non c'è più nel documento."
     return f"Operazione non riuscita ({e.__class__.__name__}{': ' + str(e)[:140] if str(e) else ''})."
 
 

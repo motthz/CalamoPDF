@@ -141,7 +141,7 @@ def _paragraphs(b, upright):
                 near = not led and q[0] - (_ends([prev])[0][2] if sign else p[2]) <= h * (0.5 if sign or pieces > 3 or LK.odd(prev, l) else 0.9)
                 alone = alone or not led and _bare_number(b["lines"], prev, l) and len(out[-1]) == 1
                 out[-1].append((" " if near and not (alone and len(out[-1]) == 1) else "\t", l))
-            elif own or l.get("item") or id(l) in voices or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or LK.BLANK.search(_line_text(prev)) or _mark.match(text) or LK.PHONE.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) and not _bare_number(b["lines"], *(m for _, m in out[-1][:2])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
+            elif own or l.get("item") or id(l) in voices or LK.aside(prev, l) or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or LK.BLANK.search(_line_text(prev)) or _mark.match(text) or LK.PHONE.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) and not _bare_number(b["lines"], *(m for _, m in out[-1][:2])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
                 out[-1].append((" ", l))
@@ -291,6 +291,12 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             pf.right_indent = Pt(max(usable - indent - (x1 - x0) * 1.08, 0))
         elif mode == "left" and len(lines) == 1 and -9 < indent < -3:
             pf.left_indent = Pt(indent)
+        if mode == "left" and upright and not hang and not sign and len(boxes) > 1 and indent > 12 and not pf.right_indent and all(j == " " for j, _ in lines[1:]):
+            # (narrow on purpose, as what is said in a script: no line had room for the next word, but the page had)
+            next_ = [q[2] + (r[2] - r[0]) * (len(_line_text(l).split()[0]) + 1) / max(len(_line_text(l)), 1) for q, r, (_, l) in zip(boxes, boxes[1:], lines[1:]) if _line_text(l).split()]
+            if next_ and x1 < min(next_) < left + usable * 0.97:
+                pf.left_indent = pf.left_indent or Pt(indent)
+                pf.right_indent = Pt(left + usable - (x1 + min(next_)) / 2)
         if mode in ("left", "justify") and upright and not hang and not sign and len(boxes) > 1 and not pf.first_line_indent and all(j != "\t" for j, _ in lines) \
                 and max(q[0] for q in boxes[1:]) - min(q[0] for q in boxes[1:]) < 1.6 and 4 < boxes[1][0] - x0 < 60:         # (the entry of a dictionary)
             pf.left_indent = Pt(max(boxes[1][0] - left, 6))
@@ -303,10 +309,10 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             if steps and tall * (1.02 if tall < 20 else 0.9) < min(steps) and max(steps) - min(steps) < tall * 0.5:
                 pf.line_spacing = Pt(sum(steps) / len(steps))
         elif upright and all(j == "\t" for j, _ in lines[1:]) and len(parts) > 1:        # (an address: a line, a paragraph)
-            k, low = parts.index(lines), [_ends([l for _, l in q])[-1][3] for q in parts]
-            step = low[k] - low[k - 1] if k else low[1] - low[0]
+            k, ends = parts.index(lines), [_ends([l for _, l in q]) for q in parts]
+            step = ends[max(k, 1)][0][3] - ends[max(k, 1) - 1][-1][3]
             size = max(sp["size"] for sp in lines[0][1]["spans"])
-            if size * (1.02 if size < 20 else 0.9) < step < size * (3 if any(LK.BLANK.search(_line_text(l)) for q in parts for _, l in q) else 2) and all(j == "\t" for q in parts for j, _ in q[1:]):
+            if size * (1.02 if size < 20 else 0.9) < step < size * (3 if any(LK.BLANK.search(_line_text(l)) for q in parts for _, l in q) else 2):
                 pf.line_spacing = Pt(step)
         rows = sum(1 for k, (j, l) in enumerate(lines) if not k or j != "\t" and not (upright and abs(l["bbox"][3] - lines[k - 1][1]["bbox"][3]) < 3))
         tall_ += rows * (pf.line_spacing.pt if isinstance(pf.line_spacing, Pt) or hasattr(pf.line_spacing, "pt") else 1.2 * max(sp["size"] for _, l in lines for sp in l["spans"]))
@@ -640,8 +646,8 @@ def _upwards(lines):
 
 def _narrow(cells):
     """The room at the two sides of the text of a table: that of Word (5.4 points), or less where the
-    longest text of a column would not fit any more on its line."""
-    room = [(c["bbox"].width - (max(ch[1].x1 for ch in l) - min(ch[1].x0 for ch in l)) - 1) / 2 for c in cells for l in c["lines"] if l]
+    longest text of a column would not fit any more on its line (Word does not bring "P." together)."""
+    room = [(c["bbox"].width - max(max(ch[1].x1 for ch in l) - min(ch[1].x0 for ch in l), sum(ch[1].width for ch in l) if not _upwards([l]) else 0) - 1) / 2 for c in cells for l in c["lines"] if l]
     return min(max(min(room, default=5.4), 0.4), 5.4)
 
 

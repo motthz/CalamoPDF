@@ -510,6 +510,8 @@ def odd(a, b):
     p, q = ([sp for sp in l["spans"] if sp["text"].strip()] for l in (a, b))
     if not p or not q:
         return False
+    if {sp["color"] for sp in p}.isdisjoint(sp["color"] for sp in q) and [{bool(sp["flags"] & 16 or "bold" in sp["font"].lower()) for sp in x} for x in (p, q)] in ([{True}, {False}], [{False}, {True}]):
+        return True                                 # (the chords over the words of a song)
     if len(p) > 1 and len(p[0]["text"].strip()) == 1 and p[0]["text"].strip().isupper() and p[0]["size"] > max(sp["size"] for sp in p[1:]) * 1.6:
         p = p[1:]                                   # (the big first letter of an article)
     big, other = max(sp["size"] for sp in p), max(sp["size"] for sp in q)
@@ -530,8 +532,18 @@ def voices(lines):
         before = "".join(s["text"] for s in p["spans"]).rstrip()[-1:] if p else "."
         if n and sum(len(s["text"]) for s in spans[:n]) < 40 and before in list(".:;!?") and spans[0]["text"].strip()[:1].isupper():
             out.append(l)
+    # or a name and its value ("Comune: Tito"), line after line
+    named = [l for l in lines if re.match(r"\s*[A-ZÀ-Ý][\w'’/. ]{1,40}(\([\w ]+\))?:\s*\S", "".join(s["text"] for s in l["spans"]))]
+    if len(named) > 2 and len(named) >= len(lines) * 0.6:
+        out += named
     lefts = [l["bbox"][0] for l in out]
     return {id(l) for l in out} if len(out) > 1 and max(lefts) - min(lefts) < 2 else set()
+
+
+def aside(line, then):
+    """Is one of these lines a note in brackets that stands by itself, and begins elsewhere (how something is said, in a script)?"""
+    said = ("".join(s["text"] for s in l["spans"]).strip() for l in (line, then))
+    return abs(line["bbox"][0] - then["bbox"][0]) > line["bbox"][3] - line["bbox"][1] and any(t[:1] == "(" and t[-1:] == ")" and t.count("(") == 1 for t in said)
 
 
 def with_initials(blocks):
@@ -1298,7 +1310,7 @@ def page_text(page):
         blocks = [(b, part) for b, part in blocks if part] + [(box, rows)]
     for one in list(blocks):                        # some labels, and beside them their values: row by row
         labels = one[1]
-        if 2 < len(labels) < 15 and all(s and len(t) < 28 and not re.search(r"\d", t) for _, t, s in labels):
+        if 2 < len(labels) < 15 and all(b[0].y0 > a[0].y0 + a[0].height * 0.6 for a, b in zip(labels, labels[1:])) and all(s and len(t) < 28 and not re.search(r"\d", t) for _, t, s in labels):
             for two in blocks:
                 if two is not one and len(two[1]) == len(labels) and 0 < two[0].x0 - one[0].x1 < one[0].width * 2 and any(re.search(r"\d", t) for _, t, _ in two[1]) \
                         and all(s and abs(p.y0 - q.y0) < 1.2 for (p, _, _), (q, _, s) in zip(labels, two[1])):

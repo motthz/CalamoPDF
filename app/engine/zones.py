@@ -298,6 +298,12 @@ def arrange(items, boxes):
     """The items of a page (layout.page_items) with the ones that stand side by side, or in a box, put
     together: {"kind": "zone", "bbox", "cells": [{"bbox", "items", "fill", "line"}]}."""
     items, boxes = _in_boxes(items, boxes), list(boxes)
+
+    def sides(q):
+        """Is this rule the upper or the lower side of some boxes side by side?"""
+        on = [p["bbox"] for p in boxes if p["line"] and min(abs(p["bbox"].y0 - q[1]), abs(p["bbox"].y1 - q[3])) < 1.5 and p["bbox"].x0 > q[0] - 2 and p["bbox"].x1 < q[2] + 2]
+        return len(on) > 1 and sum(r.width for r in on) > (q[2] - q[0]) * 0.97
+    items = [it for it in items if it["kind"] != "rule" or not sides(it["bbox"])]
     made = False
     while boxes:
         p = boxes.pop(0)

@@ -1260,7 +1260,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _paragraph(lines, block_rect):
         """Join visual lines into paragraph text. Returns (text, styles, starts)
         where styles[i] is the span of char i and starts[j] the char offset of line j."""
-        from .looks import BLANK, LED, by_hand, ended_by_hand, raised_number, set_right, voices
+        from .looks import BLANK, LED, by_hand, ended_by_hand, raised_number, set_right, voices, aside
         chars, styles, starts, named = [], [], [], voices(lines)
         # an address: its lines are near to the same length, but they do not go on
         own = len(lines) > 2 and not any(l["flows"] for l in lines) and by_hand([(l["bbox"], l["text"]) for l in lines])
@@ -1282,7 +1282,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             txt = l["text"].rstrip()
             full = not own and (l["bbox"].width >= block_rect.width * 0.82 or l["flows"])
             high, low = (max((s["size"] for s in q["spans"] if s["text"].strip()), default=1) for q in (l, lines[j + 1]))
-            if LED.search(txt) or BLANK.search(txt) or id(lines[j + 1]) in named:
+            if LED.search(txt) or BLANK.search(txt) or id(lines[j + 1]) in named or aside(l, lines[j + 1]):
                 full = False                        # an entry of an index, a thing and its price
             if not l["flows"] and max(high, low) > min(high, low) * 1.25:
                 full = False                        # a title and what is under it
@@ -1300,6 +1300,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if not l["flows"] and len(lines) < 5 and (_OF_ADDRESS.match(lines[j + 1]["text"]) or txt.endswith((".", "!", "?", "\u00bb", "\u201d", '"'))
                                                       and re.match(r"\s*[\u2013\u2014]\s?[^\W\d_]", lines[j + 1]["text"])):      # (who said it)
                 full = False
+            bold = [{bool(s["flags"] & 16 or "bold" in s["font"].lower()) for s in q["spans"] if s["text"].strip()} for q in (l, lines[j + 1])]
+            if set(colour[0]).isdisjoint(colour[1]) and bold in ([{True}, {False}], [{False}, {True}]):
+                full = False                        # the chords over the words of a song
             q, r = l["bbox"], lines[j + 1]["bbox"]
             if lines[j + 1].get("item") or raised_number(lines[j + 1]["spans"]) or not l["flows"] and r.x0 - q.x1 > high * (0.5 if set(colour[0]).isdisjoint(colour[1]) and heavy(l) != heavy(lines[j + 1]) else 1.5) and abs(l["spans"][-1]["origin"][1] - lines[j + 1]["spans"][0]["origin"][1]) < high * 0.35:
                 full = False                        # after a drawn dot, on the other side of a blank to fill in, or (the dates) in another colour
