@@ -35,10 +35,12 @@ SIG_TAG, IMG_TAG = "Calamo:firma", "Calamo:immagine"
 
 # sensitive data to black out, as found in Italian documents
 SENSITIVE = {
-    "cf": ("Codice fiscale", r"\b[A-Z]{6}\s?\d{2}[A-Z]\d{2}\s?[A-Z]\d{3}[A-Z]\b"),
+    # (letters stand for some of its digits when two people would have the same one)
+    "cf": ("Codice fiscale", r"\b(?=[\w\s]{0,20}\d)[A-Z]{3}\s?[A-Z]{3}\s?[\dL-NP-V]{2}\s?[A-EHLMPR-T]\s?[\dL-NP-V]{2}\s?[A-Z][\dL-NP-V]{3}\s?[A-Z]\b"),
     "iban": ("IBAN", r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]){11,30}\b"),
     "email": ("Email", r"\b[\w.+-]+@\n?(?:[\w-]|(?<=-)\n)+\.[\w.-]+\b"),
-    "phone": ("Telefono", r"(?<![\w/])(?:\+39[\s.]?)?(?:3\d{2}|0\d{1,3})[\s./-]?\d{3,4}[\s.-]?\d{3,4}(?![\w/])"),
+    "phone": ("Telefono", r"(?<![\w/])(?:\+39[\s.]?)?(?:0[26][\s./-]\d{2}([\s.-])\d{2}\1\d{2}\1\d{2}"
+              r"|(?:3\d{2}|0\d{1,3})[\s./-]?(?:\d{3,4}[\s.-]?\d{3,4}|\d{2}([\s.-])\d{2}\2\d{2,3}))(?![\w/])"),
     "card": ("Carta di credito", r"\b(?:\d{4}[\s-]?){3}\d{4}\b"),
 }
 
@@ -178,8 +180,8 @@ class EditingMixin:
         with self.lock:
             pages = parse_pages(spec, len(self.doc))
             out = PG.take(self.doc, pages)
-            out.save(path, garbage=gc(out, 3), deflate=True)
-            return {"pages": len(pages), "path": path}
+            out.save(path, garbage=gc(out, 3), deflate=True, **self._crypt())        # (protected as this one is)
+            return {"pages": len(pages), "path": path, "protected": bool(self._crypt())}
 
     def split_every(self, every, folder, base):
         """Split the document into files of `every` pages each."""
@@ -911,7 +913,7 @@ class EditingMixin:
     def find_sensitive(self, kinds=(), term=""):
         """Where the sensitive data are: [{page, bbox, text, kind}] (text and handwriting)."""
         with self.lock:
-            pats = [(k, re.compile(SENSITIVE[k][1], re.I if k == "email" else 0)) for k in kinds if k in SENSITIVE]
+            pats = [(k, re.compile(SENSITIVE[k][1], re.I if k in ("email", "cf") else 0)) for k in kinds if k in SENSITIVE]
             if term and term.strip():
                 # also where it goes on in the next line, with a hyphen or without
                 parts = ["(?:-\n)?".join(re.escape(c) for c in w) for w in _typed(term).split()]
@@ -1294,9 +1296,9 @@ class EditingMixin:
             except Exception:
                 pass
             d.save(path, garbage=gc(d, 4), deflate=True, deflate_images=True, deflate_fonts=True, clean=True,
-                   use_objstms=1)
+                   use_objstms=1, **self._crypt())
             after = os.path.getsize(path)
-            return {"before": before, "after": after, "path": path}
+            return {"before": before, "after": after, "path": path, "protected": bool(self._crypt())}
 
     def save_protected(self, path, user_pw="", owner_pw="", allow_print=True, allow_copy=False, allow_edit=False):
         """A copy with a password to open it and/or limits on printing, copying, editing."""

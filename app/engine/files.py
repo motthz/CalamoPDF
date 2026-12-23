@@ -61,11 +61,12 @@ def _safe(name):
     return name[:60] or "parte"
 
 
-def split(src, base, folder, mode, value=None):
+def split(src, base, folder, mode, value=None, crypt=None):
     """Split a PDF into files in folder. mode:
     'every' (value = pages per file), 'ranges' (value = '1-3; 4-6' or '1-3, 4-6'),
     'single' (one file per page), 'bookmarks' (one file per top-level bookmark),
-    'size' (value = MB per file at most)."""
+    'size' (value = MB per file at most).
+    crypt: how the files are protected (Session._crypt), when src is a protected document."""
     doc = _open(src)
     n = len(doc)
     groups, names = [], []
@@ -127,9 +128,9 @@ def split(src, base, folder, mode, value=None):
         while os.path.exists(path):
             path = os.path.join(folder, f"{_safe(base)} - {label} ({j}).pdf")
             j += 1
-        out.save(path, garbage=gc(out, 3), deflate=True)
+        out.save(path, garbage=gc(out, 3), deflate=True, **(crypt or {}))
         paths.append(path)
-    return {"files": paths, "folder": folder, "pages": n}
+    return {"files": paths, "folder": folder, "pages": n, "protected": bool(crypt)}
 
 
 def repair(src, out_path, password=None):

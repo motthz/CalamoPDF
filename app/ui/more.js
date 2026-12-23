@@ -472,7 +472,7 @@ async function ocrAll() {
 async function translateDoc() {
   const lang = $("#trLang").value;
   const name = $("#trLang").selectedOptions[0] ? $("#trLang").selectedOptions[0].textContent : lang;
-  const ok = await modal("Tradurre il documento?", `Calamo crea una copia in ${name.toLowerCase()} in una nuova scheda; l'originale resta com'è. Il testo viene inviato al servizio di traduzione di Google.`,
+  const ok = await modal("Tradurre il documento?", `Calamo crea una copia in ${name.toLowerCase()} in una nuova scheda; l'originale resta com'è. Il testo viene inviato al servizio di traduzione di Google (o a MyMemory, se Google non risponde).`,
     [["Annulla", false, "ghost"], ["Traduci", true, "primary"]]);
   if (!ok) return;
   await guarded(async () => {

@@ -565,7 +565,7 @@ class Api:
         if not res:
             return None
         folder = res[0] if isinstance(res, (list, tuple)) else res
-        return FILES.split(src, base, folder, mode, value)
+        return FILES.split(src, base, folder, mode, value, self._s._crypt() if source == "@current" else None)
 
     # ---------------------------------------------------------------- convert
     def _adopt_bytes(self, data, title):

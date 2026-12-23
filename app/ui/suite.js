@@ -767,7 +767,7 @@ Object.assign(COMMANDS, {
   savePdfa: async () => { $("#exportMenu").hidden = true; await commitPending(); return guarded(async () => {
     const r = await call("save_pdfa");
     if (!r) return;
-    if (r.ok) toast("Copia PDF/A salvata: pronta per l'archiviazione.", "ok", reveal(r));
+    if (r.ok) toast(`Copia PDF/A salvata: pronta per l'archiviazione.${S.doc && S.doc.protected ? NO_LOCK : ""}`, "ok", reveal(r));
     else toast(`Copia salvata, ma resta da sistemare: ${r.left.map(x => x.label).join(", ")}.`, "warn", reveal(r));
   }, "Creazione del PDF/A…"); },
   repair: () => guarded(async () => {

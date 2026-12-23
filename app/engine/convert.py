@@ -15,6 +15,7 @@ import traceback
 import unicodedata
 import urllib.parse
 import urllib.request
+import zipfile
 
 import pymupdf as fitz
 from .storage import file_error, gc, work_folder
@@ -709,17 +710,19 @@ def _md_blocks(lines):
 
 # ---------------------------------------------------------------- Office
 def _office_com(path, out_path):
-    """Microsoft Office (Word / Excel / PowerPoint) prints the file to PDF: exact layout."""
+    """Microsoft Office (Word / Excel / PowerPoint) prints the file to PDF: exact layout. The 'x'
+    is a password: a file that has none ignores it, one that has another fails at once instead of
+    asking for it in a window that nobody sees."""
     if sys.platform != "win32":
         return False
     ext = _ext(path)
     if ext in ("doc", "docx", "rtf", "odt"):
         script = ("$w = New-Object -ComObject Word.Application; $w.Visible = $false; $w.DisplayAlerts = 0; "
-                  "try { $d = $w.Documents.Open($env:CALAMO_IN, $false, $true); $d.ExportAsFixedFormat($env:CALAMO_OUT, 17); "
+                  "try { $d = $w.Documents.Open($env:CALAMO_IN, $false, $true, $false, 'x'); $d.ExportAsFixedFormat($env:CALAMO_OUT, 17); "
                   "$d.Close($false) } finally { $w.Quit() }")
-    elif ext in ("xls", "xlsx", "ods", "csv"):
+    elif ext in ("xls", "xlsx", "ods"):
         script = ("$x = New-Object -ComObject Excel.Application; $x.Visible = $false; $x.DisplayAlerts = $false; "
-                  "try { $b = $x.Workbooks.Open($env:CALAMO_IN, 0, $true); $b.ExportAsFixedFormat(0, $env:CALAMO_OUT); "
+                  "try { $b = $x.Workbooks.Open($env:CALAMO_IN, 0, $true, 5, 'x'); $b.ExportAsFixedFormat(0, $env:CALAMO_OUT); "
                   "$b.Close($false) } finally { $x.Quit() }")
     elif ext in ("ppt", "pptx", "odp"):
         script = ("$p = New-Object -ComObject PowerPoint.Application; "
@@ -734,6 +737,19 @@ def _office_com(path, out_path):
     except Exception:
         return False
     return os.path.exists(out_path) and os.path.getsize(out_path) > 0
+
+
+def _locked(path):
+    """An Office file that asks for a password to be opened: nobody is there to answer."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    if raw[:2] == b"PK":                       # (LibreOffice: the zip says which of its parts are encrypted)
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                return b"encryption-data" in z.read("META-INF/manifest.xml")
+        except (KeyError, zipfile.BadZipFile, RuntimeError):
+            return False
+    return raw[:4] == b"\xd0\xcf\x11\xe0" and "EncryptedPackage".encode("utf-16-le") in raw
 
 
 def _soffice():
@@ -1115,7 +1131,12 @@ def _to_pdf(path, out_path):
             text = _decode(f.read()).replace("\r\n", "\n")
         html_to_pdf(text_to_html(text, ext == "md"), out_path, base=os.path.dirname(os.path.abspath(path)))
         return "text"
+    if ext == "csv":                           # (Office and LibreOffice take only the comma for a separator)
+        html_to_pdf(csv_to_html(path), out_path)
+        return "text"
     if ext in OFFICE_EXT:
+        if _locked(path):
+            raise RuntimeError(f"“{os.path.basename(path)}” è protetto da password: aprilo con il suo programma, togli la password e riprova.")
         if _office_com(path, out_path):
             return "office"
         if _libreoffice(path, out_path):
@@ -1126,9 +1147,6 @@ def _to_pdf(path, out_path):
             return "builtin"
         if ext == "xlsx":
             html_to_pdf(xlsx_to_html(path), out_path)
-            return "builtin"
-        if ext == "csv":
-            html_to_pdf(csv_to_html(path), out_path)
             return "builtin"
         raise RuntimeError(f"Per convertire i file .{ext} serve Microsoft Office o LibreOffice installato.")
     raise RuntimeError(f"Non so convertire i file .{ext} in PDF.")

@@ -37,6 +37,7 @@ SIZES = {"A3": (841.89, 1190.55), "A4": (595.28, 841.89), "A5": (419.53, 595.28)
 MM = 72 / 25.4
 CHECK_CHARS = "☐□❏◻⬜▢"
 PDFA_RGB = "sRGB IEC61966-2.1"
+HIDDEN = fitz.PDF_ANNOT_IS_HIDDEN | fitz.PDF_ANNOT_IS_NO_VIEW
 
 
 def _size(name, w=None, h=None):
@@ -214,7 +215,8 @@ def _pdf_date(dt):
 
 
 def _xmp_escape(s):
-    return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    s = re.sub("[\x00-\x08\x0b\x0c\x0e-\x1f]", "", s or "")      # (they are not allowed there)
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
 def _overlaps(a, b, k=0.4):
@@ -498,6 +500,7 @@ class PdfToolsMixin:
                     x = self._holder(w.xref)
                     flags = int(self.doc.xref_get_key(x, "Ff")[1]) if self.doc.xref_get_key(x, "Ff")[0] == "int" else 0
                     self.doc.xref_set_key(x, "Ff", str(flags | 2 if required else flags & ~2))
+                    self._touch(int(index))
                 return {**self.info(), "fields": self.fields()}
             if name and name.strip() and name.strip() != w.field_name:
                 w.field_name = self._unique_name(name, self._field_names())
@@ -1088,10 +1091,17 @@ class PdfToolsMixin:
                        if getattr(w, "is_signed", False))
 
             def date(s):
-                mt = re.match(r"D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?", s or "")
+                mt = re.match(r"D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(?:\d{2})?(?:(Z)|([+-]\d{2})'?(\d{2})?)?", s or "")
                 if not mt:
                     return ""
-                y, mo, d, h, mi = mt.groups()
+                y, mo, d, h, mi, z, zh, zm = mt.groups()
+                if h and (z or zh):                     # the time there is here, not in Greenwich
+                    try:
+                        ahead = datetime.timedelta(hours=int(zh or 0), minutes=int(f"{(zh or '+')[0]}{zm or 0}"))
+                        there = datetime.datetime(int(y), int(mo), int(d), int(h), int(mi or 0), tzinfo=datetime.timezone(ahead))
+                        return there.astimezone().strftime("%d/%m/%Y %H:%M")
+                    except (ValueError, OSError, OverflowError):
+                        pass
                 return f"{d or '01'}/{mo or '01'}/{y}" + (f" {h}:{mi or '00'}" if h else "")
             size = os.path.getsize(self.path) if self.path and os.path.exists(self.path) else None
             return {"title": m.get("title", ""), "author": m.get("author", ""), "subject": m.get("subject", ""),
@@ -1271,6 +1281,18 @@ class PdfToolsMixin:
             pass
         return False
 
+    @staticmethod
+    def _not_seen_or_printed(page):
+        """[(xref, flags)] of the comments, fields and links that are hidden, or that the file does
+        not say are to be printed: a PDF/A has none."""
+        out = []
+        for x, kind, *_ in page.annot_xrefs():
+            flags = page.parent.xref_get_key(x, "F")
+            flags = int(flags[1]) if flags[0] == "int" else 0
+            if kind != fitz.PDF_ANNOT_POPUP and (not flags & fitz.PDF_ANNOT_IS_PRINT or flags & (HIDDEN | 1 | 256)):
+                out.append((x, flags))
+        return out
+
     def preflight(self, doc=None):
         """What keeps the document from being a PDF/A for archiving, and from being
         accessible to people who use a screen reader."""
@@ -1295,12 +1317,9 @@ class PdfToolsMixin:
             xmp = doc.get_xml_metadata() or ""
             ida = "pdfaid:part" in xmp
             add("pdfa", ida, "Dichiarazione PDF/A nei metadati", "" if ida else "Il file non si dichiara PDF/A.", "pdfa")
-            hidden = 0
-            for p in doc:
-                for a in p.annots() or []:
-                    if not (a.flags & fitz.PDF_ANNOT_IS_PRINT) or a.flags & (fitz.PDF_ANNOT_IS_HIDDEN | fitz.PDF_ANNOT_IS_NO_VIEW):
-                        hidden += 1
-            add("pdfa", not hidden, "Commenti stampabili", "" if not hidden else f"{hidden} commenti non stampabili o nascosti.", "pdfa")
+            hidden = sum(len(self._not_seen_or_printed(p)) for p in doc)
+            add("pdfa", not hidden, "Commenti, campi e collegamenti stampabili",
+                "" if not hidden else f"{hidden} non {'stampabile o nascosto' if hidden == 1 else 'stampabili o nascosti'}.", "pdfa")
 
             m = doc.metadata or {}
             add("access", bool((m.get("title") or "").strip()), "Titolo del documento",
@@ -1440,12 +1459,17 @@ class PdfToolsMixin:
             if fixed:
                 done.append(f"Caratteri incorporati in {len(fixed)} pagin{'a' if len(fixed) == 1 else 'e'}")
             for p in d:
+                # an archive has nothing hidden: what is not seen goes, all the rest is printed too
+                PG.drop(p, [x for x, flags in self._not_seen_or_printed(p) if flags & HIDDEN])
+                p = PG.again(p)
+                for x, flags in self._not_seen_or_printed(p):
+                    d.xref_set_key(x, "F", str(flags & ~(HIDDEN | 1 | 256) | fitz.PDF_ANNOT_IS_PRINT))
                 for a in p.annots() or []:
-                    try:
-                        a.set_flags(fitz.PDF_ANNOT_IS_PRINT)
-                        a.update()
-                    except Exception:
-                        pass
+                    if d.xref_get_key(a.xref, "AP")[0] == "null":
+                        try:
+                            a.update()
+                        except Exception:
+                            pass
             if self._embed_bare_fonts(d) and not fixed:
                 done.append("Caratteri incorporati nei commenti e nei campi")
             cat = d.pdf_catalog()

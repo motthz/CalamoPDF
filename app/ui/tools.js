@@ -17,6 +17,9 @@ function resetExtras() {
 }
 const annColor = () => S.annColor || ANN_DEFAULT[S.ann];
 const pageOf = i => S.pages[i];
+// copies of a protected document: with its password, or (merged, PDF/A) without
+const stillLocked = r => r.protected ? ", con la stessa password" : "";
+const NO_LOCK = " Attenzione: è senza password.";
 
 // ---------------------------------------------------------------- tool options bar
 function showToolOpts(t) {
@@ -390,7 +393,7 @@ Object.assign(COMMANDS, {
   }, "Unione dei PDF…"),
   extractPages: () => guarded(async () => {
     const r = await call("extract_pages", pageSpec());
-    if (r) toast(`${r.pages === 1 ? "Salvata 1 pagina" : `Salvate ${r.pages} pagine`} in un nuovo PDF`, "ok", reveal(r));
+    if (r) toast(`${r.pages === 1 ? "Salvata 1 pagina" : `Salvate ${r.pages} pagine`} in un nuovo PDF${stillLocked(r)}`, "ok", reveal(r));
   }),
   deletePages: async () => {
     const spec = pageSpec(), n = S.pages.length, pages = parseSpec(spec, n).map(i => i + 1);
@@ -444,7 +447,7 @@ Object.assign(COMMANDS, {
   }, "Confronto delle versioni…"),
   optimize: () => guarded(async () => {
     const r = await call("save_optimized", $("#optQuality").value);
-    if (r) toast(`Copia leggera salvata: ${kb(r.before)} → ${kb(r.after)}`, "ok", reveal(r));
+    if (r) toast(`Copia leggera salvata: ${kb(r.before)} → ${kb(r.after)}${stillLocked(r)}`, "ok", reveal(r));
   }, "Alleggerimento…"),
   protect: () => guarded(async () => {
     const r = await call("save_protected", $("#pwUser").value, $("#pwOwner").value, $("#pwPrint").checked, $("#pwCopy").checked, $("#pwEdit").checked);
@@ -597,12 +600,13 @@ $("#mergeAddCurrent").onclick = () => {
 $("#mergeGo").onclick = async () => {
   const open = $("#mergeOpen").checked;
   await guarded(async () => {
+    const locked = S.doc && S.doc.protected && FM.items.some(it => it.path === "@current");
     const r = await call("merge_files", FM.items.map(it => ({ path: it.path, pages: it.spec || "" })), open);
     if (!r) return;
     $("#filesModal").hidden = true;
     FM.items = [];
     if (r.info) loadDoc(r.info);
-    toast(`Uniti ${plural(r.files, "file", "file")} in “${r.name}” (${plural(r.pages, "pagina", "pagine")})`, "ok", r.info ? null : reveal(r));
+    toast(`Uniti ${plural(r.files, "file", "file")} in “${r.name}” (${plural(r.pages, "pagina", "pagine")})${locked ? NO_LOCK : ""}`, "ok", r.info ? null : reveal(r));
   }, "Unione dei PDF…");
 };
 function renderSplitSrc() {
@@ -628,7 +632,7 @@ $("#splitGo").onclick = () => guarded(async () => {
   const r = await call("split_file", FM.split.path, mode, value);
   if (!r) return;
   $("#filesModal").hidden = true;
-  toast(`${r.files.length === 1 ? "Creato" : "Creati"} ${plural(r.files.length, "file", "file")} da ${plural(r.pages, "pagina", "pagine")}`, "ok", { label: "Apri cartella", run: () => call("reveal", r.folder) });
+  toast(`${r.files.length === 1 ? "Creato" : "Creati"} ${plural(r.files.length, "file", "file")} da ${plural(r.pages, "pagina", "pagine")}${stillLocked(r)}`, "ok", { label: "Apri cartella", run: () => call("reveal", r.folder) });
 }, "Divisione del PDF…");
 
 // ---------------------------------------------------------------- the other elements of a page

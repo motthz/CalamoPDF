@@ -2422,6 +2422,77 @@ codice <b>
     ok("righe dentro una cella", "<td>a<br>b</td>" in C.csv_to_html(_csv('x;y\n"a\nb";c\n')))
 
 
+def t_copies_stay_locked():
+    """A lighter copy, some pages, the parts of a protected document ask for its password too."""
+    from engine import files
+    s = Session()
+    s.new_blank()
+    s.insert_blank(0)
+    s.save_protected(P("segreto.pdf"), "abc")
+    s = Session()
+    s.open(P("segreto.pdf"), "abc")
+    s.save_optimized(P("segreto1.pdf"))
+    s.extract_pages("1", P("segreto2.pdf"))
+    parts = files.split(("segreto", s.doc.tobytes()), "segreto", WORK, "single", None, s._crypt())["files"]
+    got = []
+    for path in [P("segreto1.pdf"), P("segreto2.pdf"), *parts]:
+        d = fitz.open(path)
+        got.append(bool(d.needs_pass and d.authenticate("abc") and len(d)))
+    ok("copie di un PDF protetto: protette", got == [True] * 4, got)
+    s = Session()
+    s.new_blank()
+    for k, t in enumerate(("cf rssmra80a01h501u", "RSS MRA 80A01 H501 U", "tel 335 12 34 567", "06 12 34 56 78", "ore 08.30 09.15 10.00 del 01.02.2026")):
+        s.doc[0].insert_text((60, 100 + 40 * k), t)
+    got = [h["text"] for h in s.find_sensitive(["cf", "phone"])]
+    ok("dati sensibili: come si scrivono a mano", got == ["rssmra80a01h501u", "RSS MRA 80A01 H501 U", "335 12 34 567", "06 12 34 56 78"], got)
+
+
+def t_pdfa_hidden():
+    """In a PDF/A what was hidden does not come to light, and every link and field is to be printed.
+    The hour of a document is the one of the clock here."""
+    import time
+    s = Session()
+    s.new_blank()
+    page = s.doc[0]
+    a = page.add_rect_annot(fitz.Rect(60, 200, 200, 260))
+    a.set_flags(fitz.PDF_ANNOT_IS_HIDDEN)
+    b = page.add_highlight_annot(fitz.Rect(60, 300, 200, 320))
+    b.set_flags(0)
+    s.add_link(0, [60, 90, 120, 104], 'https://a.it/x"y')
+    ok("PDF/A: si dice cosa non si stampa", any("3 non stampabili" in i["detail"] for i in s.preflight()["items"]))
+    done = s.save_pdfa(P("nascosti.pdf"))
+    d = fitz.open(P("nascosti.pdf"))
+    got = {d.xref_get_key(x, "Subtype")[1]: d.xref_get_key(x, "F")[1] for x, *_ in d[0].annot_xrefs()}
+    ok("PDF/A: niente di nascosto, tutto stampabile", done["ok"] and got == {"/Highlight": "4", "/Link": "4"}, got)
+    s.export_html(P("virgolette.html"))
+    with open(P("virgolette.html"), encoding="utf-8") as f:
+        ok("indirizzo con virgolette nella pagina web", 'x&quot;y"' in f.read())
+    s.doc.set_metadata({"creationDate": "D:20260701110000+00'00'", "modDate": "D:20260701110000"})
+    here = time.strftime("%d/%m/%Y %H:%M", time.localtime(1782903600))
+    p = s.properties()
+    ok("ora locale nelle proprietà", (p["created"], p["modified"]) == (here, "01/07/2026 11:00"), (p["created"], p["modified"], here))
+
+
+def t_locked_office():
+    """An Office file with a password is said to be so, not damaged. A CSV is read by Calamo also
+    where there is an office suite, that would leave all of it in one column."""
+    import zipfile
+    from engine import convert as C
+    with open(P("chiuso.docx"), "wb") as f:
+        f.write(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(900) + "EncryptedPackage".encode("utf-16-le") + bytes(900))
+    with zipfile.ZipFile(P("chiuso.odt"), "w") as z:
+        z.writestr("META-INF/manifest.xml", "<manifest:file-entry><manifest:encryption-data/></manifest:file-entry>")
+    for name in ("chiuso.docx", "chiuso.odt"):
+        try:
+            C.to_pdf(P(name), P("chiuso.pdf"))
+            ok(f"{name} con password", False)
+        except RuntimeError as e:
+            ok(f"{name} con password", "password" in str(e), e)
+    how = C.to_pdf(_csv("Nome;Costo;Città\nPerù;1,50;Forlì\n"), P("celle.pdf"))
+    got = fitz.open(P("celle.pdf"))[0].get_text().split()
+    ok("CSV a colonne", how == "text" and got == ["Nome", "Costo", "Città", "Perù", "1,50", "Forlì"], (how, got))
+
+
 def _csv(text):
     with open(P("celle.csv"), "w", encoding="utf-8", newline="") as f:
         f.write(text)
@@ -2759,7 +2830,7 @@ def t_second_audit():
 make_form()
 _listed = re.findall(r"\bt_\w+", open(__file__, encoding="utf-8").read().rsplit("\nmake_form()", 1)[1])
 ok("tutte le prove sono in elenco", {n for n in globals() if n.startswith("t_")} <= set(_listed), {n for n in globals() if n.startswith("t_")} - set(_listed))
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo letto ad alta voce", t_form_read_aloud), ("parole da copiare", t_words_to_copy), ("lavori fermati", t_stopped), ("file cambiato da altri", t_changed_outside), ("parole sui certificati", t_certificate_words), ("da un indirizzo", t_from_an_address), ("modulo di carta", t_paper_form), ("modulo di carta: posti", t_paper_form_places), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("Word senza Office", t_word_without_office), ("testo, Markdown e collegamenti", t_text_and_links), ("pagina web intera", t_web_page_whole), ("immagine quadrata", t_square_picture), ("ritaglio di un'immagine", t_crop_picture), ("testo nuovo nella pagina", t_new_text_in_the_page), ("password lunga", t_long_password), ("cartella che non c'è più", t_folder_gone), ("copia tradotta", t_translated_copy), ("immagini uguali", t_same_picture_twice), ("firma di un PDF protetto", t_sign_protected), ("dove arrivano i segnalibri", t_bookmark_places), ("scritte sulla pagina", t_stamps_on_the_page), ("tabella girata", t_table_on_its_side), ("gruppo dopo eliminazione", t_group_after_delete), ("PDF/A uguale", t_pdfa_same_look), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo letto ad alta voce", t_form_read_aloud), ("parole da copiare", t_words_to_copy), ("lavori fermati", t_stopped), ("file cambiato da altri", t_changed_outside), ("parole sui certificati", t_certificate_words), ("da un indirizzo", t_from_an_address), ("file con password e CSV", t_locked_office), ("copie protette", t_copies_stay_locked), ("PDF/A: nascosti", t_pdfa_hidden), ("modulo di carta", t_paper_form), ("modulo di carta: posti", t_paper_form_places), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("Word senza Office", t_word_without_office), ("testo, Markdown e collegamenti", t_text_and_links), ("pagina web intera", t_web_page_whole), ("immagine quadrata", t_square_picture), ("ritaglio di un'immagine", t_crop_picture), ("testo nuovo nella pagina", t_new_text_in_the_page), ("password lunga", t_long_password), ("cartella che non c'è più", t_folder_gone), ("copia tradotta", t_translated_copy), ("immagini uguali", t_same_picture_twice), ("firma di un PDF protetto", t_sign_protected), ("dove arrivano i segnalibri", t_bookmark_places), ("scritte sulla pagina", t_stamps_on_the_page), ("tabella girata", t_table_on_its_side), ("gruppo dopo eliminazione", t_group_after_delete), ("PDF/A uguale", t_pdfa_same_look), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)
