@@ -1065,17 +1065,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 self._checkpoint(index)
 
             # carry styles through the edit
-            p = 0
-            while p < min(len(old), len(new_text)) and old[p] == new_text[p]:
-                p += 1
-            q = 0
-            while q < min(len(old), len(new_text)) - p and old[-1 - q] == new_text[-1 - q]:
-                q += 1
-            ins = new_text[p:len(new_text) - q]
-            ref_style = old_styles[p - 1] if p > 0 else (old_styles[0] if old_styles else lines[0]["spans"][0])
-            if p < len(old) and p > 0 and (old[p - 1] == "\n" or old[p - 1] == " " and p + q < len(old)):    # a word in place of another
-                ref_style = old_styles[p]
-            styles = old_styles[:p] + [ref_style] * len(ins) + old_styles[len(old) - q:]
+            trace = MK.Trace(old, new_text)
+            p = trace.head
+            styles = trace.styles(old_styles) if old_styles else [lines[0]["spans"][0]] * len(new_text)
             shift = len(new_text) - len(old)
 
             # geometry
@@ -1167,9 +1159,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             def follow(m):
                 """Where the words of an underline or of a link are now."""
                 at = starts[lines.index(gone[m["line"]])]
-                a, b, end = at + m["first"], at + m["last"], len(old) - q
-                a = a if a < p or a == p < end else a + shift if a >= end else p
-                b = b if b <= p else b + shift if b >= end else p + len(ins)
+                a, b = trace.at(at + m["first"], at + m["last"])
                 m["k"] = size_ratio
                 out = []
                 for x, y, runs, wider, start in writers:

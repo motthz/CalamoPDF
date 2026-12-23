@@ -1,6 +1,7 @@
 """What goes with the words of a page without being text: the line under or through them (Word,
 the browsers and LibreOffice draw it as a thin rectangle) and the area of a link. When the
 words are moved, written again or deleted, these follow them."""
+import difflib
 import re
 
 import pymupdf as fitz
@@ -88,6 +89,101 @@ def links_in(page, box):
             if l.get("xref") and fitz.Rect(l["from"]) in box]
 
 
+class Trace:
+    """What became of each character of a text when it was changed, also in several places at
+    once. styles(old): the look of the new ones. at(a, b): where that stretch is now."""
+
+    def __init__(self, old, new):
+        self.old, self.new = old, new
+        p = 0
+        while p < min(len(old), len(new)) and old[p] == new[p]:
+            p += 1
+        q = 0
+        while q < min(len(old), len(new)) - p and old[-1 - q] == new[-1 - q]:
+            q += 1
+        self.head, self.tail = p, q
+        cut = lambda t: re.findall(r"\w+|\s|[^\w\s]", t)     # noqa: E731
+        # whole words: from the start of the one where the change begins
+        while p and old[p - 1].isalnum():
+            p -= 1
+        while q and old[len(old) - q].isalnum():
+            q -= 1
+        a, b = cut(old[p:len(old) - q]), cut(new[p:len(new) - q])
+        self.origin, self.swaps = list(range(p)), []
+        i = p
+        for kind, a0, a1, b0, b1 in (difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if len(a) * len(b) < 4e6 else [("replace", 0, len(a), 0, len(b))]):
+            was, now = "".join(a[a0:a1]), "".join(b[b0:b1])
+            if kind == "equal":
+                self.origin += range(i, i + len(was))
+            else:
+                h = 0
+                while h < min(len(was), len(now)) and was[h] == now[h]:
+                    h += 1
+                t = 0
+                while t < min(len(was), len(now)) - h and was[-1 - t] == now[-1 - t]:
+                    t += 1
+                self.origin += range(i, i + h)
+                self.swaps.append((i + h, i + len(was) - t, len(self.origin), len(self.origin) + len(now) - h - t))
+                self.origin += [None] * (len(now) - h - t)
+                self.origin += range(i + len(was) - t, i + len(was))
+            i += len(was)
+        self.origin += range(i, len(old))
+
+    def styles(self, looks):
+        out = [None if o is None else looks[o] for o in self.origin]
+        for i0, i1, j0, j1 in self.swaps:
+            if i0 == 0 or i0 < len(looks) and (self.old[i0 - 1] == "\n" or self.old[i0 - 1] == " " and i1 > i0):
+                near = looks[i0]                        # a word in place of another, or the start of a line
+            else:
+                near = looks[i0 - 1]
+            out[j0:j1] = [near] * (j1 - j0)
+        return out
+
+    def at(self, a, b):
+        now = [j for j, o in enumerate(self.origin) if o is not None and a <= o < b]
+        now += [j for i0, i1, j0, j1 in self.swaps if i0 < i1 and i0 < b and a < i1 and (a <= i0 or i1 <= b) for j in (j0, j1 - 1) if j1 > j0]
+        return (min(now), max(now) + 1) if now else (0, 0)
+
+
+def _painted(page):
+    """The strips of the highlights, underlines and strikes put as comments: (xref, place in the
+    comment, box on the screen)."""
+    out, m = [], PG.ctm(page)
+    for x, kind, _ in page.annot_xrefs():
+        if kind in (fitz.PDF_ANNOT_HIGHLIGHT, fitz.PDF_ANNOT_UNDERLINE, fitz.PDF_ANNOT_SQUIGGLY, fitz.PDF_ANNOT_STRIKE_OUT):
+            v = [float(n) for n in re.findall(r"-?\d*\.?\d+", page.parent.xref_get_key(x, "QuadPoints")[1])]
+            for k in range(len(v) // 8):
+                pts = [fitz.Point(v[i], v[i + 1]) * m for i in range(k * 8, k * 8 + 8, 2)]
+                out.append((x, k, fitz.Rect(min(p.x for p in pts), min(p.y for p in pts), max(p.x for p in pts), max(p.y for p in pts))))
+    return out
+
+
+def _paint(page, todo):
+    """The highlights that follow their words; one left with none goes, if it says nothing."""
+    doc, m = page.parent, ~PG.ctm(page)
+    strips = _painted(page)
+    for x in dict.fromkeys(q["x"] for q, _ in todo):
+        old = [(k, r) for y, k, r in strips if y == x]
+        goes = {q["q"]: to for q, to in todo if q["x"] == x}
+        new = [r for k, was in old for r in goes.get(k, [was])]
+        a = next(a for a in page.annots() if a.xref == x)
+        if not new:
+            if not (a.info.get("content") or "").strip():
+                page.delete_annot(a)
+            continue
+        step = {(round(n.x0 - o.x0, 1), round(n.y0 - o.y0, 1), round(n.width - o.width, 1), round(n.height - o.height, 1)) for n, (_, o) in zip(new, old)}
+        if len(new) == len(old) and len(step) == 1 and next(iter(step))[2:] == (0, 0):
+            PG.shift(page, [x], new[0].x0 - old[0][1].x0, new[0].y0 - old[0][1].y0)     # its look too
+            continue
+        pts = [fitz.Point(p) * m for r in new for p in (r.tl, r.tr, r.bl, r.br)]
+        doc.xref_set_key(x, "QuadPoints", "[" + " ".join("%.3f %.3f" % (p.x, p.y) for p in pts) + "]")
+        whole = fitz.Rect(new[0])
+        for r in new:
+            whole |= r
+        doc.xref_set_key(x, "Rect", _pdf_rect(page, whole))
+        a.update()
+
+
 def _strokes(page, d):
     """The flat lines a drawing is made of, on the screen, the ones that go on in each other as
     one: the line under "the site" may be three, one for each piece of the text. None when there
@@ -135,6 +231,9 @@ def find(page, lines, flags):
         r = fitz.Rect(l["from"])
         if l.get("xref") and (r & area).is_valid and not (r & area).is_empty:
             found.append({"kind": "link", "rect": r, "d": l})
+    for x, k, r in _painted(page):
+        if (r & area).is_valid and not (r & area).is_empty:
+            found.append({"kind": "note", "rect": r, "x": x, "q": k})
     if not found:
         return []
     chars = places(page, lines, flags)
@@ -163,7 +262,8 @@ def find(page, lines, flags):
                 continue
             a, b = on[0], on[-1] + 1
             left, right = r.x0 - xs[a][0], r.x1 - xs[b - 1][1]
-            if abs(left) > size * 0.4 + 1 or abs(right) > size * 0.4 + 1:
+            loose = size * (2 if m["kind"] == "note" else 0.4) + 1
+            if abs(left) > loose or abs(right) > loose:
                 continue                            # a line of its own (a table, a rule), not of these words
             m.update(line=j, first=a, last=b, left=left, right=right, base=base, size=size,
                      ink=next((x["color"] for x in l["spans"]), 0))
@@ -217,6 +317,8 @@ def place(page, marks, where, color=None):
                 mid = (r.y0 + r.y1) / 2
                 page.draw_rect(_unrot(page, fitz.Rect(r.x0, mid - t / 2, r.x1, mid + t / 2)), color=None, fill=shade,
                                fill_opacity=d.get("fill_opacity") or d.get("stroke_opacity") or 1)
+    if any(m["kind"] == "note" for m, _ in todo):
+        _paint(page, [t for t in todo if t[0]["kind"] == "note"])
     for m, to in todo:
         if m["kind"] != "link":
             continue

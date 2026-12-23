@@ -1379,6 +1379,36 @@ def t_marks_move():
         ok(f"note e segni spostati e allargati ({rot}°)", not bad, bad)
 
 
+def t_highlight_follows():
+    """A highlight stays on its words; two changes at once leave alone what is between them."""
+    for crop in (None, (20, 30, 580, 780)):
+        d = fitz.open()
+        p = d.new_page(width=600, height=800)
+        p.insert_htmlbox((60, 60, 560, 140), '<p style="font-size:12px;font-family:sans-serif">Prima parte con parole segnate poi <b>grassetto</b> e la fine della riga</p>')
+        p.add_highlight_annot(p.search_for("parole segnate"))
+        if crop:
+            p.set_cropbox(crop)
+            p.set_rotation(0)
+        s = Session()
+        s.open_bytes(d.tobytes(), "x.pdf")
+
+        def under():
+            p = s.doc[0]
+            return [" ".join(w[4] for w in p.get_text("words") if fitz.Rect(w[:4]).get_area() * 0.6 < abs(fitz.Rect(w[:4]) & a.rect)) for a in p.annots()]
+        b = s.blocks(0)["blocks"][0]
+        s.edit_block(0, b["bbox"], b["text"].replace("Prima parte", "La prima lunga parte").replace("fine", "conclusione"))
+        bold = [z["text"].strip() for q in s.doc[0].get_text("dict")["blocks"] for l in q.get("lines", []) for z in l["spans"] if z["flags"] & 16]
+        ok("evidenziazione sulle sue parole dopo una modifica", under() == ["parole segnate"], under())
+        ok("due modifiche insieme: il grassetto in mezzo resta", bold == ["grassetto"], bold)
+        s.move_block(0, s.blocks(0)["blocks"][0]["bbox"], 10, 60)
+        ok("evidenziazione sulle sue parole spostate", under() == ["parole segnate"], under())
+        q = s.blocks(0)["blocks"][0]["bbox"]
+        s.resize_block(0, q, [q[0], q[1], q[0] + (q[2] - q[0]) * 1.1, q[1] + (q[3] - q[1]) * 1.1])
+        ok("evidenziazione sulle sue parole ingrandite", under() == ["parole segnate"], under())
+        s.delete_block(0, s.blocks(0)["blocks"][0]["bbox"])
+        ok("evidenziazione tolta con le parole", under() == [], under())
+
+
 def t_as_drawn():
     """Text that cannot be written again the same is moved as it is drawn, and not changed."""
     d = fitz.open()
@@ -1516,7 +1546,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

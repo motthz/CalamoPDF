@@ -279,26 +279,17 @@ class ExtrasMixin:
         """New text in a cell: the words that stay keep their look, their underlines and links."""
         old, looks, lines, starts = self._cell_words(spans, cell)
         new = new.strip()
-        p = 0
-        while p < min(len(old), len(new)) and old[p] == new[p]:
-            p += 1
-        q = 0
-        while q < min(len(old), len(new)) - p and old[-1 - q] == new[-1 - q]:
-            q += 1
+        trace = MK.Trace(old, new)
         if old:
-            near = looks[p] if p < len(old) and (p == 0 or old[p - 1] == "\n" or old[p - 1] == " " and p + q < len(old)) else looks[p - 1]
-            st = dict(st, looks=looks[:p] + [near] * (len(new) - p - q) + looks[len(old) - q:])
+            st = dict(st, looks=trace.styles(looks))
         marks = MK.find(page, lines, fitz.TEXT_PRESERVE_WHITESPACE)
-        end, shift = len(old) - q, len(new) - len(old)
 
         def write():
             put = self._write_cell(page, cell, new, st) or []
 
             def follow(m):
                 at = starts[m["line"]]
-                a, b = at + m["first"], at + m["last"]
-                a = a if a < p or a == p < end else a + shift if a >= end else p
-                b = b if b <= p else b + shift if b >= end else p + len(new) - p - q
+                a, b = trace.at(at + m["first"], at + m["last"])
                 out = []
                 for x, y, start, words, k, width in put:
                     i, e = max(a - start, 0), min(b - start, len(words))

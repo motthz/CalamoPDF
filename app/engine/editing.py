@@ -419,7 +419,7 @@ class EditingMixin:
         to = fitz.Rect(*place(box.x0, box.y0), *place(box.x1, box.y1))
         return lambda: page.show_pdf_page(_unrot(page, to), one, 0, clip=box, rotate=page.rotation)
 
-    def _shift_lines(self, page, lines, dx, dy, along=("rule", "link")):
+    def _shift_lines(self, page, lines, dx, dy, along=("rule", "link", "note")):
         """These lines (Session._line_list), with what underlines them, dx/dy further on."""
         from .document import _write_upright
         pieces = self._spans_of(page, lines)
@@ -456,11 +456,7 @@ class EditingMixin:
                 return self.blocks(index)
             if checkpoint:
                 self._checkpoint(index)
-            if along:                                 # what is highlighted or underlined stays so
-                area = old + (-3, -3, 3, 3)
-                PG.shift(page, [a.xref for a in page.annots(types=(fitz.PDF_ANNOT_HIGHLIGHT, fitz.PDF_ANNOT_UNDERLINE, fitz.PDF_ANNOT_SQUIGGLY, fitz.PDF_ANNOT_STRIKE_OUT))
-                                if a.vertices and _shown_rect(page, fitz.Quad(a.vertices[:4]).rect | fitz.Quad(a.vertices[-4:]).rect) in area], dx, dy)
-            self._shift_lines(page, lines, dx, dy)
+            self._shift_lines(page, lines, dx, dy, ("rule", "link", "note") if along else ("rule", "link"))
             self._keep_whole(page, old + (dx, dy, dx, dy), "".join(l["text"] for l in lines))
             self._touch(index)
             res = self.blocks(index)
