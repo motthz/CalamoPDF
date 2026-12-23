@@ -58,6 +58,7 @@
 - **Confronta con un'altra versione**: nelle pagine a colonne segnava quasi tutto come cambiato, anche confrontando un file con se stesso, e vedeva differenze finte nelle parole con «fi» e «fl». Ora segna solo ciò che è cambiato davvero.
 - **Copiare il testo**: con lo strumento *Naviga* (N) si sceglie il testo della pagina trascinando, anche su più pagine, e si copia con Ctrl+C o con il tasto destro; doppio clic sceglie una parola, Ctrl+A tutta la pagina. Funziona anche con quello che Calamo ha letto di una scansione.
 - **Vai alla pagina**: Ctrl+G, oppure un clic su «Pagina 1 di 12» in basso, e si scrive il numero.
+- **Segna lettere e numeri**: un clic sul vuoto non aggiunge più un riquadro minuscolo, e un «?» scritto a mano resta anche correggendo i caratteri in fila.
 - **Tasto destro dove si scrive**: *Taglia, Copia, Incolla, Seleziona tutto* nei campi e nel testo della pagina che si sta modificando (prima nei campi non succedeva nulla, e nel testo si apriva il menu della pagina).
 - **Ctrl + rotellina** sulle miniature e sui pannelli non ingrandisce più tutta la finestra.
 - **Note su più righe**: scrivendo o correggendo un commento gli a capo restano (*Maiusc+Invio*); prima correggere una nota di più righe le incollava in una sola.

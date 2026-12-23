@@ -1573,7 +1573,14 @@ $("#lettersCanvas").addEventListener("mousedown", e => {
     L.sel = L.segs.indexOf(sg);
     drawLetters();
   };
-  const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+  const up = () => {
+    window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up);
+    if (L.data && sg.x1 - sg.x0 <= minW * 1.01) {          // a click, not a drag: no box, the choice goes
+      L.segs.splice(L.segs.indexOf(sg), 1);
+      L.sel = -1;
+      drawLetters();
+    }
+  };
   window.addEventListener("mousemove", move);
   window.addEventListener("mouseup", up);
   drawLetters();
@@ -1589,7 +1596,7 @@ document.addEventListener("keydown", e => {
   if (L.sel < 0) return;
   if (e.key === "Delete") { e.preventDefault(); return cmd("letterDelete"); }
   if (e.key === "Backspace") { e.preventDefault(); L.segs[L.sel].char = ""; L.sel = Math.max(L.sel - 1, 0); return drawLetters(); }
-  if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.altKey) {
+  if (e.key.length === 1 && e.key !== " " && (!e.ctrlKey && !e.altKey || e.getModifierState("AltGraph"))) {      // AltGr writes @ # € [ ]
     e.preventDefault();
     L.segs[L.sel].char = e.key;
     if (L.sel < L.segs.length - 1) L.sel++;
@@ -1598,7 +1605,7 @@ document.addEventListener("keydown", e => {
 }, true);
 $("#lettersSeq").addEventListener("input", e => {
   const chars = [...e.target.value.replace(/\s/g, "")];
-  L.segs.forEach((sg, i) => { sg.char = chars[i] && chars[i] !== "?" ? chars[i] : ""; });
+  L.segs.forEach((sg, i) => { sg.char = chars[i] && (chars[i] !== "?" || sg.char === "?") ? chars[i] : ""; });
   drawLetters();
 });
 $("#lettersSeq").addEventListener("keydown", e => {
