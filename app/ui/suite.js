@@ -976,7 +976,8 @@ loadDoc = function (info) {
   // what this document is: damaged, a form to fill, signed (said once, not at every change of tab)
   const gen = S.docGen, first = !TOLD.has(info.sid);
   TOLD.add(info.sid);
-  if (first && info.repaired) toast("Il file era danneggiato: Calamo ha recuperato quello che si può leggere. Salvane una copia.", "warn", { label: "Salva una copia…", run: () => cmd("saveAs"), doc: true });
+  if (first && info.repaired) toast(info.lost?.length ? `Il file era danneggiato: ${info.lost.length === 1 ? "la pagina " + info.lost[0] + " non si può leggere" : info.lost.length + " pagine non si possono leggere"}, le altre sì. Salvane una copia.`
+    : "Il file era danneggiato: Calamo ha recuperato quello che si può leggere. Salvane una copia.", "warn", { label: "Salva una copia…", run: () => cmd("saveAs"), doc: true });
   setTimeout(async () => {
     let p;
     try { p = await call("properties"); } catch (e) { return; }

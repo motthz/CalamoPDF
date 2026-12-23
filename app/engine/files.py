@@ -6,7 +6,7 @@ import re
 import pymupdf as fitz
 
 from .editing import parse_pages
-from .pages import carry_document, copy_pages, insert, settle, sub_toc, take
+from .pages import carry_document, copy_pages, insert, mend, settle, sub_toc, take
 from .storage import gc, open_pdf
 
 
@@ -19,7 +19,7 @@ def _open(src, password=None):
     if doc.needs_pass and not (password and doc.authenticate(password)):
         name = src[0] if isinstance(src, (tuple, list)) else os.path.basename(src)
         raise RuntimeError(f"“{name}” è protetto da password: aprilo e salvane una copia senza password.")
-    return settle(doc)
+    return mend(settle(doc))[0] if doc.is_repaired else settle(doc)
 
 
 def describe(path):
@@ -146,30 +146,9 @@ def repair(src, out_path):
         raise RuntimeError("Il file è troppo danneggiato: non riesco a leggerlo.")
     if doc.needs_pass:
         raise RuntimeError("Il PDF è protetto da password: aprilo con la password e salvane una copia.")
-    settle(doc)
-    out = fz.open()
-    bad, good = [], []
-    for i in range(doc.page_count):
-        try:
-            doc[i].get_pixmap(matrix=fz.Matrix(0.2, 0.2))
-            insert(out, doc, from_page=i, to_page=i, annots=True, links=True, join_duplicates=True)
-            good.append(i)
-        except Exception:
-            bad.append(i + 1)
-    if not len(out):
-        raise RuntimeError("Nessuna pagina leggibile in questo file.")
-    try:
-        carry_document(doc, out, pages=good)
-    except Exception:
-        pass
-    try:
-        toc = sub_toc(doc.get_toc(simple=False), good)
-        if toc:
-            out.set_toc(toc)
-        out.set_metadata({k: v for k, v in doc.metadata.items() if k in ("title", "author", "subject", "keywords") and v})
-    except Exception:
-        pass
+    damaged = doc.is_repaired
+    out, bad = mend(settle(doc))
     warnings = fz.TOOLS.mupdf_warnings()
-    out.save(out_path, garbage=gc(out, 4), deflate=True, clean=True)
-    return {"path": out_path, "name": os.path.basename(out_path), "pages": len(out), "bad": bad,
-            "repaired": bool(doc.is_repaired or warnings or bad)}
+    out.save(out_path, garbage=gc(out, 4), deflate=True, clean=True, encryption=fz.PDF_ENCRYPT_NONE)
+    return {"path": out_path, "name": os.path.basename(out_path), "pages": len(out), "bad": [i + 1 for i in bad],
+            "repaired": bool(damaged or warnings or bad)}

@@ -156,12 +156,98 @@ def insert(out, src, from_page=-1, to_page=-1, **kw):
         for i in range(max(from_page, 0), (to_page if to_page >= 0 else len(src) - 1) + 1):
             kept += [(a[0], "P") for a in src[i].annot_xrefs() if a[1] == fitz.PDF_ANNOT_WIDGET]
     kept = [(x, k, src.xref_get_key(x, k)) for x, k in kept]
+    first = out.xref_length()
     try:
         out.insert_pdf(src, from_page=from_page, to_page=to_page, **kw)
+        _layers(src, out, first)
     finally:
         for x, k, (kind, val) in kept:
             if src.xref_get_key(x, k) != (kind, val):
                 src.xref_set_key(x, k, val if kind != "null" else "null")
+
+
+def _layers(src, out, first):
+    """Copied pages take their layers with them but not the list that says which are switched
+    off: what was hidden would show. first: where the new objects of out begin."""
+    theirs = src.get_ocgs()
+    if not theirs:
+        return
+    known, new, off = out.get_ocgs(), [], []
+    left = sorted(theirs.items())
+    for x in range(first, out.xref_length()):
+        if x in known or out.xref_get_key(x, "Type") != ("name", "/OCG"):
+            continue
+        name = out.xref_get_key(x, "Name")
+        same = next((t for t in left if src.xref_get_key(t[0], "Name") == name), None)
+        if same:
+            left.remove(same)
+        new.append(x)
+        if same and not same[1]["on"]:
+            off.append(x)
+    if not new:
+        return
+    holder, path = out.pdf_catalog(), []
+    for key in ("OCProperties", "D"):                 # either may be an object of its own
+        path.append(key)
+        kind, val = out.xref_get_key(holder, "/".join(path))
+        if kind == "xref":
+            holder, path = int(val.split()[0]), []
+        elif kind != "dict":
+            out.xref_set_key(holder, "/".join(path), "<<>>")
+        if key == "OCProperties":
+            _append(out, holder, "/".join(path + ["OCGs"]), new)
+    _append(out, holder, "/".join(path + ["Order"]), new)
+    _append(out, holder, "/".join(path + ["OFF"]), off)
+
+
+def _append(doc, x, key, refs):
+    if not refs:
+        return
+    kind, val = doc.xref_get_key(x, key)
+    if kind == "xref":
+        val = doc.xref_object(int(val.split()[0]))
+    inside = val.strip()[1:-1] if kind in ("array", "xref") else ""
+    doc.xref_set_key(x, key, "[" + inside + " " + " ".join(f"{r} 0 R" for r in refs) + "]")
+
+
+def mend(doc):
+    """(document, pages left out) - a damaged file whose list of pages names some that are not
+    there cannot be changed or saved: the pages that can be read, in a new document."""
+    bad = []
+    for i in range(len(doc)):
+        try:
+            if doc.xref_get_key(doc[i].xref, "Type") != ("name", "/Page"):
+                raise ValueError("no page")
+            cut = [x for x in doc[i].get_contents() if x >= doc.xref_length() or not doc.xref_is_stream(x)]
+            if cut:                                   # the end of the page is missing: what is left of it
+                doc.xref_set_key(doc[i].xref, "Contents", "[" + " ".join(f"{x} 0 R" for x in doc[i].get_contents() if x not in cut) + "]")
+            doc[i].get_pixmap(matrix=fitz.Matrix(0.1, 0.1))
+        except Exception:
+            bad.append(i)
+    if not bad:
+        return doc, []
+    out, good = fitz.open(), []
+    for i in range(len(doc)):
+        if i not in bad:
+            try:
+                insert(out, doc, from_page=i, to_page=i, annots=True, links=True, join_duplicates=True)
+                good.append(i)
+            except Exception:
+                bad.append(i)
+    if not good:
+        raise RuntimeError("Nessuna pagina leggibile in questo file.")
+    try:
+        carry_document(doc, out, pages=good)
+    except Exception:
+        pass
+    try:
+        toc = sub_toc(doc.get_toc(simple=False), good)
+        if toc:
+            out.set_toc(toc)
+        out.set_metadata({k: v for k, v in doc.metadata.items() if k in ("title", "author", "subject", "keywords") and v})
+    except Exception:
+        pass
+    return out, sorted(bad)
 
 
 def table_page(page):

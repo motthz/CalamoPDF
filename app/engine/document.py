@@ -294,6 +294,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         self.ignored = {}        # page index -> [rect]: "this is not writing", said by the user
         self.learning = Learning()
         self.resolver = None
+        self.lost = []           # pages of a damaged file that could not be read
         self.repaired = False    # the file was damaged: MuPDF rebuilt it in memory
         self.title = None        # name of a document not saved yet (converted, translated...)
         self.version = 0         # bumps on every change, per page versions below
@@ -325,8 +326,12 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 if not self._auth:
                     raise RuntimeError("PASSWORD_WRONG")
                 self._perm = doc.permissions
-            self.doc, self.path = PG.settle(doc), path
             self.repaired = bool(doc.is_repaired)
+            doc, self.lost = PG.settle(doc), []
+            if self.repaired:
+                doc, self.lost = PG.mend(doc)
+                password = None if self.lost else password    # (a new document, without it)
+            self.doc, self.path = doc, path
             self._password = password
             self.dirty = False
             self.undo_stack, self.redo_stack = [], []
@@ -375,7 +380,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 "pages": pages, "dirty": self.dirty, "canUndo": bool(self.undo_stack),
                 "canRedo": bool(self.redo_stack), "analyzed": sorted(self.ink.keys()),
                 "protected": bool(getattr(self, "_password", None)), "forms": bool(self.doc.is_form_pdf),
-                "repaired": self.repaired}
+                "repaired": self.repaired, "lost": [i + 1 for i in self.lost]}
 
     def save(self, path=None):
         with self.lock:
