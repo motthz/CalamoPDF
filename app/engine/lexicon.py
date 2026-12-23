@@ -11,6 +11,7 @@ import threading
 import numpy as np
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "it_words.txt")
+MORE = os.path.join(os.path.dirname(DATA), "it_more.txt")
 WORD_RE = re.compile(r"^([^\wàèéìíòóùú]*)([\wàèéìíòóùú']+?)([^\wàèéìíòóùú]*)$", re.I)
 
 # letters handwriting OCR confuses: substituting them is a small mistake
@@ -37,6 +38,15 @@ much go good well way even because here why how when which there their would bee
 make made many very your its just see him yes us thing things right think going want got really""".split())
 
 
+# short forms and initials found on every form: they are not misread words
+SHORT = set("""iban isbn pec cf srl srls spa iva cap tel fax spid inps inail irpef ires imu tari isee istat asl usl enel
+snc sas sapa onlus aps cig cup piva ral tfr ccnl cud ddt pdf usb cad pc sms ue eur usa aci pra cie urp dia scia cila ape
+durc rspp dvr pos fgas ups dhl gls sda bic swift pin puk imei led hdmi ssd gps abs suv gpl
+int ecc dott dottssa ing avv fatt rag prov fraz loc civ sig sigg sigra gent spett egr geom arch prof nr num pag pagg art
+artt vol fig tab cod rif prot est cell mitt dest vs ns cfr min max std pz qta kg mq mc ml gg mm cm hh qt lt gr km
+www http https com net org gmail hotmail libero""".split())
+
+
 class Lexicon:
     def __init__(self, path=DATA):
         self._path = path
@@ -56,6 +66,14 @@ class Lexicon:
                         w, n = line.split()
                         freq[w] = int(n)
                         words.append(w)
+            except OSError:
+                pass
+            try:
+                with open(MORE, encoding="utf-8") as f:
+                    for line in f:
+                        if not line.startswith("#") and line.strip() and line.strip() not in freq:
+                            freq[line.strip()] = 2000
+                            words.append(line.strip())
             except OSError:
                 pass
             self.words = words
@@ -100,7 +118,7 @@ class Lexicon:
         w = word.lower()
         if w in ENGLISH:
             return False          # in the word list (it comes from films' subtitles), but not Italian
-        return w in self.freq or not w.isalpha()
+        return w in self.freq or w in SHORT or not w.isalpha()
 
     def ratio(self, text):
         """Share of the words of a text that are Italian words (0..1)."""
@@ -152,7 +170,7 @@ class Lexicon:
         name: a capitalised word inside a sentence, probably a proper name."""
         self._load()
         w = word.lower()
-        if len(w) < 3 or not w.isalpha() or w in self.freq or not self.freq:
+        if len(w) < 3 or not w.isalpha() or w in self.freq or w in SHORT or not self.freq:
             return None
         best, best_score = None, None
         # a word that reads like Italian may simply be missing from the list: only fix it

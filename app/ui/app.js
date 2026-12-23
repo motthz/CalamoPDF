@@ -1819,6 +1819,7 @@ const COMMANDS = {
   rotatePage: () => guarded(async () => afterChange(await call("rotate_page", S.current))),
   insertPage: () => guarded(async () => { await afterChange(await call("insert_blank", S.current)); goToPage(S.current + 1); }),
   deletePage: async () => {
+    if (S.pages.length <= 1) return toast("Il documento deve avere almeno una pagina.", "warn");
     const ok = await modal("Eliminare la pagina?", `La pagina ${S.current + 1} verrà rimossa. Puoi annullare con Ctrl+Z.`, [["Annulla", false, "ghost"], ["Elimina", true, "primary"]]);
     if (ok) guarded(async () => afterChange(await call("delete_page", S.current)));
   },
