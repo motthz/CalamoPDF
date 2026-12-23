@@ -8,6 +8,7 @@ signatures already in the file stay valid."""
 import datetime
 import io
 import os
+import sys
 
 from .storage import path as data_path, work_folder
 
@@ -255,7 +256,8 @@ def verify(data, opened=""):
                 item["changedAfter"] = False           # only signatures and filled fields came after it
                 item["later"] = True
         except Exception as e:
-            item["summary"] = f"Non verificabile: {e}"
+            print(f"signature: {e!r}", file=sys.stderr, flush=True)
+            item["summary"] = "Non verificabile: la firma è danneggiata o di un tipo che Calamo non conosce."
         if not item["summary"]:
             if not item["intact"]:
                 item["summary"] = "Non valida: il documento è stato modificato dopo la firma."

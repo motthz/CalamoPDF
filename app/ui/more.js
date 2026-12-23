@@ -510,7 +510,7 @@ $("#convUrlGo").onclick = () => guarded(async () => {
   const r = await call("convert_url", url);
   $("#filesModal").hidden = true;
   loadDoc(r.info);
-  toast("Pagina web convertita in PDF.", "ok");
+  toast("Ora è un PDF. Salvalo per tenerlo.", "ok");
 }, "Scarico la pagina…");
 $("#convUrl").onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") $("#convUrlGo").click(); };
 $("#imgPages").onkeydown = e => e.stopPropagation();

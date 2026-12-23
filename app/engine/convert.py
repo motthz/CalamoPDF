@@ -470,6 +470,34 @@ def _whole_links(text, base):
     return re.sub(r"""(?i)(<a\b[^>]*?\shref\s*=\s*)(["'])(?!#)(.*?)\2""", one, text) if re.match("(?i)https?:", base or "") else text
 
 
+def _web_file(raw, kind, url, out_path):
+    """The address of a file, not of a page: a PDF is taken as it is, pictures, texts and Office
+    documents are converted. False if it is a page."""
+    ext = _ext(urllib.parse.unquote(urllib.parse.urlsplit(url).path))
+    if b"%PDF-" in raw[:1024]:
+        d = fitz.open(stream=raw, filetype="pdf")
+        if d.needs_pass:
+            raise RuntimeError("Il PDF di questo indirizzo è protetto da password: scaricalo con il browser e poi aprilo con Calamo.")
+        if not len(d):
+            raise RuntimeError("Il PDF di questo indirizzo è danneggiato.")
+        with open(out_path, "wb") as f:
+            f.write(raw)
+        return True
+    image = next((e for start, e in ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF8", "gif"), (b"BM", "bmp"), (b"II*\0", "tif"), (b"MM\0*", "tif"))
+                  if raw.startswith(start)), "webp" if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP" else None)
+    if image or kind == "text/plain":
+        ext = image or (ext if ext in ("md", "csv") else "txt")
+    elif kind in ("text/html", "application/xhtml+xml") or ext not in OFFICE_EXT | MUPDF_EXT:
+        if b"\0" in raw[:4096] and raw[:2] not in (b"\xff\xfe", b"\xfe\xff"):
+            raise RuntimeError("Questo indirizzo non è di una pagina web né di un file che Calamo sa convertire.")
+        return False
+    src = os.path.join(work_folder("web"), "file." + ext)
+    with open(src, "wb") as f:
+        f.write(raw)
+    files_to_pdf([src], out_path)
+    return True
+
+
 def url_to_pdf(url, out_path=None):
     if not re.match(r"^https?://", url, re.I):
         url = "https://" + url
@@ -478,7 +506,9 @@ def url_to_pdf(url, out_path=None):
     with urllib.request.urlopen(req, timeout=30) as r:
         raw = r.read()
         charset = r.headers.get_content_charset()
-        final = r.geturl() or url              # after the redirects
+        final, kind = r.geturl() or url, r.headers.get_content_type()              # after the redirects
+    if _web_file(raw, kind, final, out_path):
+        return
     text = _decode_html(raw, charset)
     tmp = work_folder("web")
     # pictures are fetched (relative addresses from the page's own); the page keeps text, headings, tables

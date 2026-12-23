@@ -1695,7 +1695,7 @@ async function checkUpdate(manual) {
       if (!manual) toast(`È disponibile Calamo ${u.version}.`, "", { label: "Scarica", run: () => call("open_release_page") });
     }
   } catch (e) {
-    if (manual) st.textContent = "Impossibile contattare GitHub: " + e.message.slice(0, 80);
+    if (manual) st.textContent = "Non riesco a cercare gli aggiornamenti. " + e.message;
   }
 }
 async function restartToUpdate() {

@@ -66,12 +66,26 @@ def file_error(e):
     return OSError(code, os.strerror(code), name.group(1) if name else None)
 
 
+def _network(e):
+    """The same for what goes wrong while something is fetched from the Internet, or ""."""
+    import http.client
+    import urllib.error
+    if isinstance(e, urllib.error.HTTPError):
+        return f"Il sito non dà quello che serve (errore {e.code}): riprova più tardi."
+    if isinstance(e, (urllib.error.URLError, ConnectionError, TimeoutError, http.client.HTTPException)):
+        return "La connessione a Internet manca o si è interrotta: controllala e riprova."
+    return ""
+
+
 def friendly(e):
     """What to tell the user about an error: ours are already sentences in Italian, those of
     Python and of the libraries are not."""
     if type(e) is RuntimeError and str(e):
         return str(e)
     e = file_error(e)
+    net = _network(e)
+    if net:
+        return net
     whole = str(getattr(e, "filename", None) or "")
     name, folder = os.path.basename(whole).removesuffix(".calamo-tmp"), os.path.dirname(whole)
     if isinstance(e, FileNotFoundError):

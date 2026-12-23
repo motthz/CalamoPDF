@@ -8,6 +8,7 @@ import traceback
 
 import ctypes
 from ctypes import wintypes
+from urllib.parse import unquote
 
 
 from engine.cppruntime import load_newest  # noqa: E402  (before anything that loads C++ libraries)
@@ -590,8 +591,11 @@ class Api:
             raise RuntimeError("Non riesco a scaricare la pagina: controlla l'indirizzo e la connessione a Internet.")
         with open(out, "rb") as f:
             data = f.read()
-        host = re.sub(r"^https?://", "", url).split("/")[0] or "Pagina web"
-        return {"info": self._adopt_bytes(data, host + ".pdf")}
+        host, _, rest = re.split(r"[?#]", re.sub(r"^https?://", "", url.strip(), flags=re.I))[0].partition("/")
+        name, ext = os.path.splitext(unquote(rest).rsplit("/", 1)[-1])
+        if ext.lower().lstrip(".") in {"pdf", *CONVERT.ALL_EXT} - {"html", "htm", "xhtml"}:       # a file: its own name
+            host = re.sub(r'[\\:*?"<>|]', "_", name)
+        return {"info": self._adopt_bytes(data, (host or "Pagina web") + ".pdf")}
 
     @safe
     def export_images(self, spec, fmt="png", dpi=150):
@@ -1200,7 +1204,7 @@ class Api:
                 READER.error = None
             except Exception as e:
                 traceback.print_exc()
-                self._model["error"] = str(e)
+                self._model["error"] = friendly(e)
             finally:
                 self._model["downloading"] = False
         threading.Thread(target=run, daemon=True).start()
