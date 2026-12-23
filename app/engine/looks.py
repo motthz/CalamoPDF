@@ -16,6 +16,7 @@ LIGATURES = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", 
 # the bullets of Word and LibreOffice are signs of the fonts Symbol and Wingdings
 SIGNS = {"\uf0b7": "•", "\uf0a7": "▪", "\uf0d8": "➢", "\uf0fc": "✓", "\uf0a8": "□", "\uf06f": "□", "\uf071": "□",
          "\uf076": "❖", "\uf0e0": "→", "\uf0e8": "➔", "\uf06e": "■", "\uf06c": "●", "\uf02d": "−", "\uf0fe": "☑", "\uf0fb": "✗"}
+LED = re.compile(r"[^\s.]\s*(\.{6,}|(\. ){5,})\s*(\w{1,5}|[€$]?\s*-?\d[\d.,]*\s*[€$%]?)\s*$")           # a line of an index, or of a price list: dots, and a number at the end
 MARK = re.compile(r"^\s*([☐•◦▪■●○‣∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
 _control = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 

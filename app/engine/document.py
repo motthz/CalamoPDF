@@ -1254,7 +1254,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _paragraph(lines, block_rect):
         """Join visual lines into paragraph text. Returns (text, styles, starts)
         where styles[i] is the span of char i and starts[j] the char offset of line j."""
-        from .looks import by_hand, ended_by_hand, raised_number, set_right
+        from .looks import LED, by_hand, ended_by_hand, raised_number, set_right
         chars, styles, starts = [], [], []
         # an address: its lines are near to the same length, but they do not go on
         own = len(lines) > 2 and not any(l["flows"] for l in lines) and by_hand([(l["bbox"], l["text"]) for l in lines])
@@ -1276,6 +1276,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             txt = l["text"].rstrip()
             full = not own and (l["bbox"].width >= block_rect.width * 0.82 or l["flows"])
             high, low = (max((s["size"] for s in q["spans"] if s["text"].strip()), default=1) for q in (l, lines[j + 1]))
+            if LED.search(txt):
+                full = False                        # an entry of an index, a thing and its price
             if not l["flows"] and max(high, low) > min(high, low) * 1.25:
                 full = False                        # a title and what is under it
             if not l["flows"] and heavy(l) and not heavy(lines[j + 1]) and lines[j + 1]["text"].strip()[:1].isupper() and not txt.endswith((":", ",")):
@@ -1617,6 +1619,23 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             return "right"
         return "center" if abs(q.x0 + q.x1 - W) < 2 and q.x0 > W * 0.12 and not any(by(r.x0, q.x0) and r != q for r in texts) else None
 
+    def _dots_again(self, page, span, old, new):
+        """The lines of an index or of a price list (new, old before) with fewer dots, or more, when what is
+        before them changes: the number at their end stays under the others."""
+        from .looks import LED
+        rows, was = new.split("\n"), old.split("\n")
+        if len(rows) != len(was):
+            return new
+        for k, (a, b) in enumerate(zip(was, rows)):
+            p, q = LED.search(a), LED.search(b)
+            if a == b or not p or not q or p[1] != q[1] or p[2]:
+                continue
+            font = self._font_for(page, span, a + b, {})
+            more = text_width(font, b, 10) - text_width(font, a, 10)
+            many = max(len(q[1]) - round(more / text_width(font, ".", 10)), 3)
+            rows[k] = b[:q.start(1)] + "." * many + b[q.end(1):]
+        return "\n".join(rows)
+
     def edit_block(self, index, block_ref, new_text, style=None, checkpoint=True, room=None, was=None):
         """Replace the text of a block like a word processor: only the lines that
         change are rewritten, inline styles are preserved, paragraphs re-wrap.
@@ -1645,6 +1664,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 raise RuntimeError("Il testo è cambiato nel frattempo: riprova.")
             if new_text == old and not style:
                 return self.blocks(index)
+            new_text = self._dots_again(page, lines[0]["spans"][0], old, new_text)
             if F.why_not(new_text):
                 raise RuntimeError(F.why_not(new_text))
             cells = not style and self._edit_cells(index, page, lines, starts, old, new_text, checkpoint)

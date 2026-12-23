@@ -63,6 +63,7 @@
 - **Locandine e tesi**: nelle scritte con le lettere distanziate le parole restano intere («COMUNE DI», non «C OMU N E D I»); in Word i titoli grandi su più righe restano stretti come sulla pagina e la linea sopra le note a piè di pagina c'è sempre.
 - **Buste paga, listini e cataloghi**: in Word e in Excel ogni importo resta sulla riga della sua voce anche quando la tabella ha solo le linee fra le colonne; le foto e i disegni degli articoli finiscono in Word dentro la loro cella; i codici spezzati dopo il trattino («UT-1001») tornano interi.
 - **Verbali e fatture**: le firme affiancate restano ognuna sotto la propria carica, nel testo e in Word; il mittente scritto a destra conserva le sue righe quando lo si corregge o lo si traduce.
+- **Importi dopo i puntini**: ogni riga resta una riga in Word, in Excel l'importo ha la sua cella, e quando si corregge una voce i puntini si accorciano da soli perché gli importi restino in colonna.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

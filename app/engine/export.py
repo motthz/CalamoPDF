@@ -126,7 +126,7 @@ def _paragraphs(b, upright):
                 sign = l.get("sign") or bool(_mark.fullmatch(text.strip() + " "))          # (some boxes to tick on a row)
                 near = q[0] - p[2] <= h * (0.5 if sign or LK.odd(prev, l) else 0.9)
                 out[-1].append((" " if near and not (alone and len(out[-1]) == 1) else "\t", l))
-            elif own or l.get("item") or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
+            elif own or l.get("item") or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
                 out[-1].append((" ", l))
@@ -304,7 +304,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
                 else:
                     para.add_run(join)
             _write_runs(para, pieces)
-        if upright and len(lines) == 1 and re.search(r"\w\s*\.{5,}\s*\w{1,5}\s*$", para.text):         # a line of an index: the number at the margin
+        if upright and len(lines) == 1 and (re.search(r"\w\s*\.{5,}\s*\w{1,5}\s*$", para.text) or LK.LED.search(para.text)):         # a line of an index: the number at the margin
             for run in para.runs:
                 if re.search(r"\.{5,}", run.text):
                     run.text = re.sub(r"\s*\.{5,}\s*", "\t", run.text, count=1)
@@ -1461,7 +1461,18 @@ def _layout_rows(page, ink_lines):
     if ink_lines:
         hidden = _hidden_rects(page)
         words = [w for w in words if not _inside(fitz.Rect(w[:4]), hidden)]
-    items = [(w[0], w[1], w[2], w[3], w[4]) for w in words]
+    items = []
+    for w in words:                                 # "2026........€", with a price after the dots: two cells
+        led = re.fullmatch(r"([^.].*?)?\.{6,}([^.].*)?", w[4])
+        if not led or not (led[1] or led[2]):
+            if not led or not any(abs(q[1] - w[1]) < 3 and -1 < q[0] - w[2] < 6 for q in words) or not any(abs(q[1] - w[1]) < 3 and -1 < w[0] - q[2] < 6 for q in words):
+                items.append(tuple(w[:5]))
+            continue
+        each = (w[2] - w[0]) / fitz.get_text_length(w[4], "helv", 10)
+        if led[1]:
+            items.append((w[0], w[1], w[0] + each * fitz.get_text_length(led[1], "helv", 10), w[3], led[1]))
+        if led[2]:
+            items.append((w[2] - each * fitz.get_text_length(led[2], "helv", 10), w[1], w[2], w[3], led[2]))
     for w in [w for w in items if len(w[4]) == 1 and w[4].isupper()]:       # the big first letter of an article, and the rest of its word
         rest = next((q for q in items if q[4][:1].islower() and 0 <= q[0] - w[2] < (w[3] - w[1]) * 0.35 and w[3] - w[1] > (q[3] - q[1]) * 1.6 and w[1] - 2 < (q[1] + q[3]) / 2 < (w[1] + w[3]) / 2 + 2), None)
         if rest:
