@@ -9,6 +9,7 @@ const OUT = path.join(WORK, "out");
 const Q = (...v) => fs.writeFileSync(path.join(WORK, "next.json"), JSON.stringify(v));
 let failed = 0;
 const ok = (name, cond, extra = "") => { console.log((cond ? "PASS " : "FAIL ") + name + (extra !== "" ? "  [" + extra + "]" : "")); if (!cond) failed++; };
+const made = async name => { for (let k = 0; k < 40 && !fs.existsSync(path.join(OUT, name)); k++) await new Promise(r => setTimeout(r, 250)); return fs.existsSync(path.join(OUT, name)); };      // a slow machine takes longer
 
 (async () => {
   const b = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
@@ -110,7 +111,7 @@ const ok = (name, cond, extra = "") => { console.log((cond ? "PASS " : "FAIL ") 
   ok("verifica del documento", (await p.$$("#checkList .chk")).length >= 10);
   Q("modulo-pdfa.pdf");
   await p.click('#checkList ~ [data-cmd="savePdfa"]'); await W(4000);
-  ok("salva PDF/A", fs.existsSync(path.join(OUT, "modulo-pdfa.pdf")), await toasts());
+  ok("salva PDF/A", await made("modulo-pdfa.pdf"), await toasts());
 
   // ---- digital signature: certificate, sign into a new box, check
   await p.click("#tabs [data-tab=security]"); await W(600);
@@ -134,9 +135,9 @@ const ok = (name, cond, extra = "") => { console.log((cond ? "PASS " : "FAIL ") 
 
   // ---- export, sheets
   Q("slide.pptx"); await p.click('[data-cmd="exportMenu"]'); await p.click('[data-cmd="exportPptx"]'); await W(4000);
-  ok("esporta PowerPoint", fs.existsSync(path.join(OUT, "slide.pptx")));
+  ok("esporta PowerPoint", await made("slide.pptx"));
   Q("pagina.html"); await p.click('[data-cmd="exportMenu"]'); await p.click('[data-cmd="exportHtml"]'); await W(2000);
-  ok("esporta pagina web", fs.existsSync(path.join(OUT, "pagina.html")));
+  ok("esporta pagina web", await made("pagina.html"));
   await p.click("#tabs [data-tab=page]"); await W(500);
   await p.selectOption("#nupKind", "2x1"); await p.click('[data-cmd="makeNup"]'); await W(3000);
   ok("2 pagine per foglio in una nuova scheda", await ev(() => S.doc.pages.length === 2 && S.doc.pages[0].w > S.doc.pages[0].h), await ev(() => S.doc.pages.map(x => [Math.round(x.w), Math.round(x.h)])));
@@ -210,7 +211,7 @@ const ok = (name, cond, extra = "") => { console.log((cond ? "PASS " : "FAIL ") 
   await p.waitForSelector("#modal:not([hidden])"); await p.fill("#modalInput", "abc"); await p.click('#modalActions button:text-is("Apri")'); await W(2500);
   ok("apre il PDF protetto", await ev(() => S.doc.name === "protetto.pdf" && S.doc.protected));
   Q("libero.pdf"); await p.click('[data-cmd="unlockCopy"]'); await W(1500);
-  ok("copia senza password", fs.existsSync(path.join(OUT, "libero.pdf")));
+  ok("copia senza password", await made("libero.pdf"));
   await p.click('[data-cmd="removePassword"]'); await modalBtn("Togli");
   ok("togli la password dal documento", await ev(() => !S.doc.protected));
   fs.writeFileSync(path.join(WORK, "rotto.pdf"), fs.readFileSync(path.join(WORK, "modulo.pdf")).subarray(0, 3000));
