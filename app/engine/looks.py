@@ -500,6 +500,33 @@ def drawn_bullets(page):
     return out if len(out) < 400 else []
 
 
+def combs(page, lines):
+    """The little boxes in a row, one for each letter of a tax code, still empty: a line (page_lines) of squares each."""
+    boxes = {}
+    for d in PG.drawings(page):
+        for i in d["items"] if d.get("color") and d["type"] != "f" else ():
+            r = _shown(page, i[1] if i[0] == "re" else d["rect"])
+            if 7 < r.width < 28 and 9 < r.height < 32 and r.height > r.width * 0.6 and (i[0] == "re" or len(d["items"]) == 4 and i is d["items"][0]):
+                boxes.setdefault(round(r.y0), []).append(r)
+    out = []
+    like = next((l["chars"][0][2] for l in lines), None)
+    for row in boxes.values() if like else ():
+        run = []
+        for r in sorted(row, key=lambda r: r.x0) + [None]:
+            if run and r and abs(r.x0 - run[-1].x1) < 2.5 and abs(r.width - run[-1].width) < 1.5 and abs(r.y1 - run[-1].y1) < 1.5:
+                run.append(r)
+                continue
+            if len(run) > 3:
+                box = fitz.Rect(run[0].x0, run[0].y0, run[-1].x1, run[0].y1)
+                if not any((q := l["bbox"]).x0 < box.x1 and q.x1 > box.x0 and box.y0 < (q.y0 + q.y1) / 2 < box.y1 for l in lines):
+                    base = box.y1 - box.height * 0.2
+                    span = dict({k: v for k, v in like.items() if k not in ("chars", "spread")}, text="☐" * len(run), size=min(round(run[0].width * 1.12 * 2) / 2, 20.0),
+                                font="Arial", flags=0, color=0, origin=(box.x0, base), bbox=tuple(box))
+                    out.append({"bbox": box, "chars": [("☐", fitz.Rect(q), span, (False, False, None)) + ((base,) if len(lines[0]["chars"][0]) > 4 else ()) for q in run]})
+            run = [r] if r else []
+    return out
+
+
 def with_bullets(lines, dots):
     """The lines of a block, each one with a dot drawn before it after a line that is that dot."""
     out = []
@@ -882,8 +909,8 @@ def by_cards(page, items, box, tall):
     rows = [box(it) for it in items if id(it) not in held]
     cards = [(r, own) for r, own in cards if sum(any(abs(box(it)[3] - q[3]) < 1.5 for q in rows) for it in own) < 2]
     held = {id(it) for _, own in cards for it in own}
-    if not any(len(own) > 1 for _, own in cards):
-        return reading_order(items, box, tall)
+    if not any(len(own) > 1 for _, own in cards):   # (the texts in a row of boxes are not columns)
+        return reading_order(items, box, (lambda it: id(it) not in held and tall(it)) if len(cards) > 2 else tall)
     whole = [(tuple(r), own) for r, own in cards] + [(tuple(box(it)), [it]) for it in items if id(it) not in held]
     out = reading_order(whole, lambda w: w[0], lambda w: len(w[1]) == 1 and tall(w[1][0]))
     return [it for _, own in out for it in (reading_order(own, box, tall) if len(own) > 1 else own)]

@@ -119,7 +119,9 @@ def _paragraphs(b, upright):
             first = (q[2] - q[0]) * (len(word) + 1) / max(len(text), 1)
             room = wide - (p[2] - p[0]) if middle else right - p[2]
             if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= p[2] - 2:       # the same row of the page
-                out[-1].append(("\t" if alone or q[0] - p[2] > h * (0.5 if LK.odd(prev, l) else 0.9) else " ", l))
+                sign = l.get("sign") or bool(_mark.fullmatch(text.strip() + " "))          # (some boxes to tick on a row)
+                near = q[0] - p[2] <= h * (0.5 if sign or LK.odd(prev, l) else 0.9)
+                out[-1].append((" " if near and not (alone and len(out[-1]) == 1) else "\t", l))
             elif own or l.get("item") or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
@@ -220,8 +222,11 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         gap = None
         boxes = _ends([l for _, l in lines]) if upright else [l["bbox"] for _, l in lines]
         x0, x1 = (min(q[0] for q in boxes), max(q[2] for q in boxes)) if upright else (bb[0], bb[2])
-        mode = _set(boxes, W, left, left + usable) if upright else "left"
-        if mode == "left" and whole in ("center", "right"):
+        one = upright and 1 < len(lines) and all(j != "\t" for j, _ in lines) and max(q[1] for q in boxes) < min(q[3] for q in boxes) - 2      # the pieces of one row
+        mode = _set([(x0, boxes[0][1], x1, boxes[0][3])] if one else boxes, W, left, left + usable) if upright else "left"
+        if b.get("side") and not any(j == "\t" for j, _ in lines):
+            mode = b["side"]
+        elif mode == "left" and whole in ("center", "right"):
             mode = whole
         elif mode == "center" and (whole == "right" or _mark.match(_line_text(lines[0][1]))):       # (the items of a list are never centred)
             mode = "right" if whole == "right" else "left"
@@ -275,9 +280,9 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         rows = sum(1 for k, (j, l) in enumerate(lines) if not k or j != "\t" and not (upright and abs(l["bbox"][3] - lines[k - 1][1]["bbox"][3]) < 3))
         tall_ += rows * (pf.line_spacing.pt if isinstance(pf.line_spacing, Pt) or hasattr(pf.line_spacing, "pt") else 1.2 * max(sp["size"] for _, l in lines for sp in l["spans"]))
         for li, (join, l) in enumerate(lines):
-            if join == "\t" and not hang and l["bbox"][0] - left > 1:            # side by side: where it was
-                if li == len(lines) - 1 and boxes[li][2] - left > usable * 0.95:       # up to the margin: it would not fit
-                    pf.tab_stops.add_tab_stop(Pt(min(boxes[li][2] - left, usable)), WD_TAB_ALIGNMENT.RIGHT)
+            if join == "\t" and (not hang or li > 1) and l["bbox"][0] - left > 1:            # side by side: where it was
+                if all(j == " " for j, _ in lines[li + 1:]) and boxes[-1][2] - left > usable * 0.95 and abs(boxes[-1][3] - boxes[li][3]) < 4:       # up to the margin: it would not fit
+                    pf.tab_stops.add_tab_stop(Pt(min(boxes[-1][2] - left, usable)), WD_TAB_ALIGNMENT.RIGHT)
                 else:
                     pf.tab_stops.add_tab_stop(Pt(l["bbox"][0] - left))
             pieces = LK.runs(l["chars"]) if l.get("chars") else [(LK.plain(sp["text"]), sp, (False, False, None)) for sp in l["spans"]]
@@ -590,6 +595,11 @@ def _write_zone(word, zone, W, left, usable):
         if c["fill"] or c["line"]:
             tbl.rows[0].height = Pt(max(min(box.height, W * 1.2, _tallest(word)), tbl.rows[0].height.pt if tbl.rows[0].height else 0))        # at least
         first._p.getparent().remove(first._p)
+        texts = [it for it in c["items"] if it["kind"] == "text" and all(l["dir"][0] > 0.99 for l in it["block"]["lines"])]
+        ends = [_ends(it["block"]["lines"]) for it in texts]
+        if len(texts) > 1 and len(texts) == len(c["items"]) and _set([(min(q[0] for q in e), e[0][1], max(q[2] for q in e), e[0][3]) for e in ends]) == "right":
+            for it in texts:                        # some lines against the right side, the longest too
+                it["block"] = dict(it["block"], side="right")
         room = max(wide - inner - after, 10)
         top = zone["bbox"][1]
         if len(cols) > 1 and not (c["fill"] or c["line"]) and box.y0 - top > 2 and abs(box.y0 + box.y1 - top - zone["bbox"][3]) < 3:

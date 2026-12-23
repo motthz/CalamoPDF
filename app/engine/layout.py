@@ -220,8 +220,9 @@ def page_items(session, index, with_background=False):
         dots = [] if scan else LK.drawn_bullets(page)
         trects = [fitz.Rect(t.bbox) for t in dtables]
         written = LK.page_lines(page)
+        spaces = [] if scan else LK.combs(page, written)          # (for the letters of a tax code)
         for t, tr in zip(dtables, trects):
-            cells = LK.cells_of(LK.with_signs(written, dots), [row.cells for row in t.rows])
+            cells = LK.cells_of(LK.with_signs(written, dots) + spaces, [row.cells for row in t.rows])
             for c in (c for r in cells for c in r if c and not c["text"]):
                 c["text"] = next((sign for r, sign in dots if sign in "☐○" and fitz.Rect(c["bbox"]).contains(r)), "")     # a box to tick
             LK.cell_lines(page, cells)
@@ -271,6 +272,10 @@ def page_items(session, index, with_background=False):
                 box = (r.x0, row[0]["bbox"][1], r.x1, row[0]["bbox"][3])
                 blocks.append((fitz.Rect(box), {"type": 0, "bbox": box, "lines": [{"bbox": box, "dir": (1.0, 0.0), "chars": None, "spans": [
                     dict({k: v for k, v in like.items() if k != "chars"}, text=sign, font="Arial", flags=0)]}]}))
+        for l in spaces:
+            if not any(LK.in_table(l["bbox"], tr) for tr in trects):
+                box = tuple(l["bbox"])
+                blocks.append((l["bbox"], {"type": 0, "bbox": box, "lines": [{"bbox": box, "dir": (1.0, 0.0), "chars": l["chars"], "spans": [l["chars"][0][2]]}]}))
         for r, span in gaps:
             line = {"bbox": tuple(r), "spans": [span], "dir": (1.0, 0.0), "chars": None}
             for n, (q, b) in enumerate(blocks):
@@ -318,7 +323,7 @@ def page_items(session, index, with_background=False):
                 if (r.width >= 12 and r.height >= 12 and abs(r) < area * 0.5
                         and not any((r & tr).is_valid and not (r & tr).is_empty for tr in trects)
                         and not any((r & b).is_valid and abs(r & b) > abs(b) * 0.4 for b in said)):      # (a caption may touch it)
-                    drawings.append(r)
+                    drawings.append((r + (-0.7, -0.7, 0.7, 0.7)) & R)          # (its outline is drawn half outside)
             k = 0
             while k < len(drawings):                 # the line of a chart and its axes, one over the other
                 j = next((j for j in range(k + 1, len(drawings)) if (drawings[j] & drawings[k]).is_valid and not (drawings[j] & drawings[k]).is_empty), None)

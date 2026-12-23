@@ -186,7 +186,7 @@ def _apart(cols):
     said = [_lines(c) for c in cols]
     if any(any(l["dir"][0] < 0.99 for l in s) for s in said if s):
         return False
-    if any(s and all(LK.MARK.fullmatch("".join(sp["text"] for sp in l["spans"]).strip() + " ") for l in s) for s in said):
+    if sum(c[0]["kind"] == "zone" for c in cols) < 2 and any(s and all(LK.MARK.fullmatch("".join(sp["text"] for sp in l["spans"]).strip() + " ") for l in s) for s in said):
         return False                                # the signs of a list
     if None in said and sum(any(it["kind"] == "rule" for it in c) and any(it["kind"] == "text" for it in c) for c in cols) > 1:
         return True                                 # the lines to sign on, with a name each
@@ -223,10 +223,35 @@ def _order(items):
     return LK.reading_order(items, lambda it: it["bbox"], lambda it: it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"])))
 
 
+def _in_boxes(items, boxes):
+    """The items, the texts read together with what is in a box beside them ("-> Evacuation", a scheme) cut there."""
+    out = []
+    for it in items:
+        lines = it["block"]["lines"] if it["kind"] == "text" else ()
+        if len(lines) < 2 or any(l["dir"][0] < 0.99 for l in lines):
+            out.append(it)
+            continue
+        where = [next((k for k, p in enumerate(boxes) if fitz.Point((l["bbox"][0] + l["bbox"][2]) / 2, (l["bbox"][1] + l["bbox"][3]) / 2) in p["bbox"]
+                       and p["bbox"].x0 - 1 < l["bbox"][0] and l["bbox"][2] < p["bbox"].x1 + 1), None) for l in lines]
+        parts = []
+        for l, k in zip(lines, where):
+            if parts and parts[-1][0] == k:
+                parts[-1][1].append(l)
+            else:
+                parts.append((k, [l]))
+        if len(parts) < 2 or any(p["bbox"].contains(fitz.Rect(it["bbox"])) for p in boxes if p["fill"] or p["line"]):
+            out.append(it)
+            continue
+        for _, ls in parts:
+            r = _whole(ls)
+            out.append(dict(it, bbox=list(r), block=dict(it["block"], lines=ls, bbox=tuple(r))))
+    return out
+
+
 def arrange(items, boxes):
     """The items of a page (layout.page_items) with the ones that stand side by side, or in a box, put
     together: {"kind": "zone", "bbox", "cells": [{"bbox", "items", "fill", "line"}]}."""
-    items, boxes = list(items), list(boxes)
+    items, boxes = _in_boxes(items, boxes), list(boxes)
     made = False
     while boxes:
         p = boxes.pop(0)
@@ -270,7 +295,11 @@ def arrange(items, boxes):
         for it in part:                             # a few short words one under the other are lines ended by hand
             if it["kind"] == "text" and len(it["block"]["lines"]) < 5 and max(len(t) for _, t in LK.said(it["block"]["lines"])) < 26:
                 it["block"] = dict(it["block"], loose=True)
-        for c in _columns(part):
+        cols = _columns(part)
+        if len(cols) > 2:                           # a strip of colour down the side of a slide: the rest is one page beside it
+            slim = lambda c: len(c) == 1 and c[0]["kind"] == "image" and _whole(c).width < 60 and _whole(c).height > _whole(part).height * 0.8     # noqa: E731
+            cols = [cols[0], sum(cols[1:], [])] if slim(cols[0]) else [sum(cols[:-1], []), cols[-1]] if slim(cols[-1]) else cols
+        for c in cols:
             r = _whole(c)
             if len(c) == 1 and c[0]["kind"] == "zone" and len(c[0]["cells"]) == 1 and r.height > _whole(part).height * 0.8:
                 cells.append(c[0]["cells"][0])
