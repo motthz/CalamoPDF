@@ -864,6 +864,10 @@ class EditingMixin:
                         x0, y0, x1, y1 = l["bbox"]
                         step = (x1 - x0) / max(len(t), 1)
                         rows.append((t, [(x0 + k * step, y0, x0 + (k + 1) * step, y1) for k in range(len(t))], True))
+                for a in page.annots(types=[t for t in range(28) if t not in (fitz.PDF_ANNOT_LINK, fitz.PDF_ANNOT_POPUP, fitz.PDF_ANNOT_FREE_TEXT, fitz.PDF_ANNOT_WIDGET)]):
+                    note = a.info.get("content") or ""              # not on the page: its icon stands for it
+                    if note and any(rx.search(note) for _, rx in pats):
+                        rows.append((note, [tuple(self._shown(page, a.rect))] * len(note), True))
                 hits = []
                 for row in rows:
                     text, boxes, shown = row[0], row[1], len(row) > 2
@@ -894,6 +898,31 @@ class EditingMixin:
                 out.extend(sorted(kept, key=lambda h: (h["bbox"][1], h["bbox"][0])))
             return out
 
+    def _black_comments(self, page, rects):
+        """The fields, stamps and comments under the black boxes: what they show becomes part of
+        the page, to be removed with it; the notes go. Otherwise they stay on top, readable."""
+        shown, gone = [], []
+        for a in list(page.widgets()) + list(page.annots()):
+            r = fitz.Rect(a.rect) * page.rotation_matrix
+            covered = max((abs(r & b) for b in rects if (r & b).is_valid), default=0)
+            kind = "Widget" if isinstance(a, fitz.Widget) else a.type[1]
+            if covered < 1 or kind in ("Link", "Popup", "Redact"):
+                continue
+            if kind in ("Widget", "FreeText", "Stamp"):
+                shown.append(a.xref)
+            elif covered > abs(r) * 0.3:
+                gone.append(a.xref)
+            elif kind in ("Highlight", "Underline", "StrikeOut", "Squiggly") and a.info.get("content"):
+                a.set_info(content="")              # often the words it marks
+        if gone:
+            PG.drop(page, gone)
+        if shown:
+            try:
+                PG.bake(page, shown)
+            except Exception:
+                PG.drop(page, shown)                # nothing readable may be left
+        return self.doc.reload_page(page) if shown or gone else page
+
     def redact(self, areas, metadata=False):
         """Black out areas for good: the text under them is removed (not just covered),
         the pixels of scans are blacked out. areas: [{page, bbox}]."""
@@ -909,7 +938,7 @@ class EditingMixin:
             else:
                 self._checkpoint()
             for i, rects in by_page.items():
-                page = self.doc[i]
+                page = self._black_comments(self.doc[i], rects)
                 for r in rects:
                     page.add_redact_annot(self._text_rect(page, fitz.Rect(r.x0 - 1, r.y0 - 1, r.x1 + 1, r.y1 + 1)),
                                           fill=(0, 0, 0))

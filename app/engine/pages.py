@@ -30,6 +30,9 @@ def straighten(page):
     return set_box(page, "CropBox", page.mediabox)
 
 
+THEIRS = "CalamoKeep"            # on the redaction marks that were already in the file
+
+
 def settle(doc):
     """Small things some programs leave out, that make PyMuPDF go wrong when a page is changed
     or copied: fonts kept in the page tree and not in the page (what is written on the page hid
@@ -49,6 +52,10 @@ def settle(doc):
                 one = mupdf.pdf_array_get(those, k)
                 if mupdf.pdf_is_dict(one) and not mupdf.pdf_is_indirect(one):
                     mupdf.pdf_array_put(those, k, mupdf.pdf_add_object(pdf, one))
+                # the marks "to be blacked out" of another program wait for who made them: any
+                # change to the text of the page would carry them out
+                if mupdf.pdf_to_name(mupdf.pdf_dict_get(mupdf.pdf_array_get(those, k), fitz.PDF_NAME("Subtype"))) == "Redact":
+                    mupdf.pdf_dict_put_bool(mupdf.pdf_array_get(those, k), mupdf.pdf_new_name(THEIRS), 1)
             # a sheet measured in larger units (a drawing of a machine, of a building)
             unit = mupdf.pdf_dict_get_real(page, fitz.PDF_NAME("UserUnit"))
             if unit and abs(unit - 1) > 1e-6:
@@ -208,6 +215,42 @@ def _append(doc, x, key, refs):
         val = doc.xref_object(int(val.split()[0]))
     inside = val.strip()[1:-1] if kind in ("array", "xref") else ""
     doc.xref_set_key(x, key, "[" + inside + " " + " ".join(f"{r} 0 R" for r in refs) + "]")
+
+
+def bake(page, xrefs):
+    """Draw some comments, stamps or fields (by xref) into the page, as they look, and forget
+    them."""
+    one = fitz.open()
+    insert(one, page.parent, from_page=page.number, to_page=page.number, annots=True, links=False, widgets=True)
+    # (the copy lists them in another order)
+    what = lambda doc, a: (a[1], doc.xref_get_key(a[0], "Rect"), doc.xref_get_key(a[0], "Contents"), doc.xref_get_key(a[0], "V"))      # noqa: E731
+    left = [what(page.parent, a) for a in page.annot_xrefs() if a[0] in xrefs]
+    keep = []
+    for a in one[0].annot_xrefs():
+        if what(one, a) in left:
+            left.remove(what(one, a))
+            keep.append(a[0])
+    if left:
+        raise RuntimeError("annotations not copied")
+    one.xref_set_key(one[0].xref, "Annots", "[" + " ".join(f"{x} 0 R" for x in keep) + "]")
+    one.xref_set_key(one[0].xref, "Contents", "null")
+    one = fitz.open(stream=one.tobytes(), filetype="pdf")
+    one.bake()
+    box, turn = page.rect, page.rotation
+    p = straighten(one[0])
+    drop(page, xrefs)
+    from .document import _unrot
+    if p.read_contents().strip():
+        page.show_pdf_page(_unrot(page, box), one, 0, clip=p.rect, rotate=turn, keep_proportion=False)
+
+
+def drop(page, xrefs):
+    """Take comments and fields off a page, by xref."""
+    for w in [w for w in page.widgets() if w.xref in xrefs]:
+        page.delete_widget(w)
+    for a in [a for a in page.annots() if a.xref in xrefs]:
+        page.delete_annot(a)
+    _prune_fields(page.parent)
 
 
 def mend(doc):

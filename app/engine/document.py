@@ -124,12 +124,17 @@ def _redact(page, keep_links=True, **kw):
     boxes in the wrong place, so the page is put straight meanwhile. MuPDF also deletes every
     link the boxes touch: they are set aside, unless what is under them must go for good."""
     links = MK.hide_links(page) if keep_links else None
-    rot = page.rotation
+    doc, rot = page.parent, page.rotation
+    theirs = [a[0] for a in page.annot_xrefs() if a[1] == fitz.PDF_ANNOT_REDACT and doc.xref_get_key(a[0], PG.THEIRS)[1] == "true"]
+    for x in theirs:
+        doc.xref_set_key(x, "Subtype", "/Square")
     if rot:
         page.set_rotation(0)
     try:
         page.apply_redactions(**kw)
     finally:
+        for x in theirs:
+            doc.xref_set_key(x, "Subtype", "/Redact")
         if rot:
             page.set_rotation(rot)
         if links:
