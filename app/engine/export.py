@@ -998,6 +998,7 @@ def _number_from(sec, start, pi):
 def _write_items(word, items, W, left, usable, top, inside=False):
     """The things of a page one after the other, in a document or in a cell (inside) of a table:
     left and usable are the side and the width of the text, top is where it begins."""
+    from .zones import _rows
     items = _one_row(_side_by_side(items))
     tall = [it["bbox"] for it in items if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"]))]
     columns = [(q[0], q[2]) for q in tall if q[0] - left > 20 and q[2] - q[0] < usable * 0.6
@@ -1012,6 +1013,8 @@ def _write_items(word, items, W, left, usable, top, inside=False):
     for it in items:
         kind, bb = it["kind"], it["bbox"]
         space = max(bb[1] - last_bottom, 0)
+        if kind == "text" and (before is None or len(it["block"]["lines"]) == 1) and bb[1] < last_bottom - 30 and it is not items[0]:
+            space = 8                               # (the top of the next column: a title, or what is after a table or a picture)
         late, space = max(late - space, 0), max(space - late, 0)            # (a little less where it is wide: the page must not spill over)
         gap = Pt(max(0, min(space, 40), space - 12 - bb[1] * 0.06))
         ruled = ruled if kind == "rule" else 0
@@ -1063,6 +1066,10 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                     para.paragraph_format.left_indent, para.paragraph_format.right_indent = Pt(max(bb[0] - left, 0)), Pt(max(left + usable - bb[2], 0))
                 elif text_to <= bb[2] + 2 and bb[2] < left + usable * 0.9 and not para.alignment:       # as long as the text, not as the page
                     para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0))
+                pf = para.paragraph_format
+                if before is not None and len(_rows(before["block"]["lines"])) == 1 and not para.alignment and pf.left_indent and not pf.first_line_indent and pf.left_indent.pt > bb[0] - left + 3:
+                    pf.first_line_indent = Pt(pf.left_indent.pt - max(bb[0] - left, 0))        # it begins before the words over it
+                    pf.left_indent = Pt(max(bb[0] - left, 0))
                 _rule(para, it["width"], it["color"])
             else:
                 para = word.add_paragraph()
@@ -1111,6 +1118,8 @@ def _write_items(word, items, W, left, usable, top, inside=False):
             last_bottom, row_para = bb[3], None
         elif kind == "image":
             try:
+                off = next((x0 - left for x0, x1 in columns if not inside and x0 - 12 < bb[0] and bb[2] < x1 + 12), 0)
+                bb = [bb[0] - off, bb[1], bb[2] - off, bb[3]]               # (in the second column of an article)
                 w = min(bb[2] - bb[0], usable)
                 if beside and min(beside[3], bb[3]) - max(beside[1], bb[1]) > (bb[3] - bb[1]) * 0.7 and bb[0] >= beside[2] - 1 and bb[2] - beside[0] < usable:
                     para = word.paragraphs[-1]          # one beside the other

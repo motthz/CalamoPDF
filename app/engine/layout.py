@@ -456,7 +456,7 @@ def _schemes(s, page, index, lines, tables):
             continue
         if not inside or sum(map(abs, inside)) > abs(r) * 0.35 or any(q.width > r.width * 0.75 and q.width > 200 for q in inside) or not LK.is_diagram(page, r):
             continue
-        box = r + (-1, -1, 1, 1)
+        box, along = r + (-1, -1, 1, 1), 0
         for q in lines:
             near = r + (-q.height * 1.2, -q.height * 1.2, q.height * 1.2, q.height * 1.2)
             mid = fitz.Point((q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2)
@@ -464,6 +464,12 @@ def _schemes(s, page, index, lines, tables):
                                      or 0 <= q.y0 - r.y1 + q.height * 0.4 < q.height * 1.5 and r.x0 - q.height < mid.x < r.x1 + q.height)
             if (near.contains(q) or axis) and q.width < r.width * 0.2:
                 box |= q
+                along = max(along, q.height)
+        for q in lines:                             # what the numbers are, under them ("Time (h)")
+            if along and abs(q.height - along) < along * 0.12 and q.width < r.width * 0.4 and abs(q.x0 + q.x1 - r.x0 - r.x1) < r.width * 0.3 \
+                    and -q.height * 0.5 < q.y0 - box.y1 < q.height * 0.6:
+                box |= q
+                break
         out.append(box)
     return out
 

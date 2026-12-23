@@ -1190,13 +1190,19 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if LIST_MARK.match(la[0]["text"]) and not LIST_MARK.match(first["text"]) and all(abs(l["bbox"].x0 - B.x0) < 1.5 for l in la[1:] + lb) \
                 and size * 0.4 < B.x0 - la[0]["bbox"].x0 < size * 4:
             return A.x1 > max(ra.x1, rb.x1) - size * 6          # the item of a list goes on under its text
-        if set_in and A.width > size * 30 and all(abs(l["bbox"].x0 - B.x0) < 1.5 for l in lb):
+        if set_in and (A.width > size * 30 or A.width > size * 18 and self._full_line(page, A, B)) and all(abs(l["bbox"].x0 - B.x0) < 1.5 for l in lb):
             return A.x1 > max(l["bbox"].x1 for l in lb) - size * 6
         # centred, or against the right edge, all of them
         lines = la + lb
         middle = [(l["bbox"].x0 + l["bbox"].x1) / 2 for l in lines]
         right = [l["bbox"].x1 for l in lines]
         return max(middle) - min(middle) < size * 0.3 or max(right) - min(right) < size * 0.3
+
+    @staticmethod
+    def _full_line(page, first, second):
+        """Does this line, the first of a paragraph (the second begins further left), end where the column does?"""
+        near = [_shown(page, b[:4]) for b in page.get_text("blocks") if b[6] == 0]
+        return any(abs(r.x0 - second.x0) < 1.5 and abs(r.x1 - first.x1) < 1.5 and r.height > first.height * 1.6 and not r.intersects(first) for r in near)
 
     @staticmethod
     def _paragraph(lines, block_rect):
@@ -1627,7 +1633,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 common, edges = "right", []                     # who signs, against the right margin
             # a paragraph with its first line set in
             set_in = len(lines) > 1 and old[starts[1] - 1] != "\n" and 4 < left[0] - left[1] < first["size"] * 6 and max(left[1:]) - brect.x0 < 1.5 \
-                and brect.x1 - right[0] < first["size"] * 6 and brect.width > first["size"] * 25
+                and brect.x1 - right[0] < first["size"] * 6 and brect.width > first["size"] * (25 if len(lines) == 2 else 12)
             if not style.get("align") and (capped or set_in or LIST_MARK.match(lines[0]["text"]) and len(left) > 1 and left[1] - left[0] > first["size"] * 0.4):
                 common = None                                   # (nor is the item of a list in the middle)
                 plain = True

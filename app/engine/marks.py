@@ -395,11 +395,16 @@ def _stripes(page, fills, drawn):
 
 def _rows_under(page, t, drawn):
     """A table where only the header has its cells coloured, and each row under it just a line at its foot
-    (as style sheets draw them, a piece for each cell): those rows are of the table too."""
-    last = t.rows[-1].cells
+    (as style sheets draw them, a piece for each cell): those rows are of the table too. So are the
+    coloured ones all of one cell (the name of a group of rows)."""
     x0, _, x1, y = t.bbox
+    head = list(t.rows)
+    whole = lambda c: c and abs(c[0] - x0) < 1.5 and abs(c[2] - x1) < 1.5       # noqa: E731
+    while len(head) > 1 and any(whole(c) for c in head[-1].cells):
+        head.pop()
+    last, end = head[-1].cells, max(c[3] for c in head[-1].cells if c)
     # the columns: of the last row of the header, with what goes down to it from above
-    cols = sorted({(round(c[0], 1), round(c[2], 1)) for row in t.rows for c in row.cells if c and abs(c[3] - y) < 1.5})
+    cols = sorted({(round(c[0], 1), round(c[2], 1)) for row in head for c in row.cells if c and abs(c[3] - end) < 1.5})
     if len(cols) < 2 or abs(cols[0][0] - x0) > 1.5 or abs(cols[-1][1] - x1) > 1.5 or any(abs(a[1] - b[0]) > 1.5 for a, b in zip(cols, cols[1:])) or len(last) != len(cols):
         return t
     feet = {}
@@ -413,12 +418,14 @@ def _rows_under(page, t, drawn):
             steps.append(min(r.y0 for r in rs))
     words = [w for w in page.get_text("words") if w[4].strip()]
     rows, top = list(t.rows), y
+    groups = [d["rect"] for d in drawn if d.get("fill") and whole(d["rect"]) and d["rect"].height > 6]
     for low in steps:
         own = [w for w in words if top < (w[1] + w[3]) / 2 < low and x0 < (w[0] + w[2]) / 2 < x1]
-        if not own or low - top > max(90, 8 * (own[0][3] - own[0][1])) or any(w[0] < a[1] - 2 and w[2] > a[1] + 2 for w in own for a in cols[:-1]) \
+        one = any(abs(r.y0 - top) < 2 and abs(r.y1 - low) < 2 for r in groups)
+        if not own or low - top > max(90, 8 * (own[0][3] - own[0][1])) or not one and any(w[0] < a[1] - 2 and w[2] > a[1] + 2 for w in own for a in cols[:-1]) \
                 or min(w[1] for w in own) - top > 3 * (own[0][3] - own[0][1]):
             break
-        rows.append(SimpleNamespace(cells=[(a, top, b, low) for a, b in cols]))
+        rows.append(SimpleNamespace(cells=[(x0, top, x1, low)] + [None] * (len(cols) - 1) if one else [(a, top, b, low) for a, b in cols]))
         top = low
     if len(rows) == len(t.rows):
         return t

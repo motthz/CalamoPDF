@@ -16,6 +16,8 @@ def by_rows(items, box=lambda it: it, tol=4):
         b = box(it)
         for row in rows[:-4:-1]:
             a = box(row[0])
+            if min(a[3] - a[1], b[3] - b[1]) < 3 and min(a[3], b[3]) < max(a[1], b[1]) and min(a[2], b[2]) > max(a[0], b[0]):
+                continue                            # (a line drawn over some words, or under them)
             if b[1] - a[1] < tol or abs(b[1] + b[3] - a[1] - a[3]) < 3 and b[3] - b[1] > (a[3] - a[1]) * 0.5 or abs(b[3] - a[3]) < tol and a[3] - a[1] < (b[3] - b[1]) * 2.5:
                 row.append(it)
                 break

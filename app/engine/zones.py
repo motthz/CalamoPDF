@@ -1,6 +1,7 @@
 """The parts of a page that stand side by side, and the boxes drawn around some text, for exporting
 it to Word: there each becomes a table without lines, that keeps every part in its place (the side
 column of a curriculum, a chart with a table beside it, the cards of a catalogue, a framed notice)."""
+from collections import Counter
 import numpy as np
 import pymupdf as fitz
 
@@ -197,7 +198,8 @@ def _goes_on(cols):
         if min(it["bbox"][1] for it in tall) > top + high * 0.4 and any(sum(it["kind"] == "rule" for it in o) > 1 for o in cols):
             return False                            # (a chart and a little table, with some text under them)
         wide.append(max(it["bbox"][2] - it["bbox"][0] for it in tall))
-        sizes.add(round(max(tall, key=lambda it: len(it["block"]["lines"]))["block"]["lines"][-1]["spans"][0]["size"]))
+        lines = [l for it in tall for l in it["block"]["lines"]]            # (the sources at the end are smaller)
+        sizes.add(Counter(round(l["spans"][0]["size"]) for l in lines).most_common(1)[0][0])
     return len(sizes) == 1 and min(wide) > 0.75 * max(wide)
 
 

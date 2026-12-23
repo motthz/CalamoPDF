@@ -3559,6 +3559,77 @@ def t_policy_slides_application():
     assert {"Cognome", "Nome", "Comune di nascita", "Cittadinanza", "Codice fiscale"} <= names, names
 
 
+def t_laboratory_report_and_paper():
+    """A table with the names of its groups in coloured rows is whole; in a paper with two columns the table and
+    the references do not go side by side in Word, and a first line with an index is of its paragraph."""
+    from docx import Document
+    from engine import export
+    d = fitz.open()
+    p = d.new_page(width=595, height=842)
+    cols, y = (49, 206, 282, 397, 547), 170
+    grey, dark = (0.8, 0.8, 0.87), (0.2, 0.33, 0.47)
+    def row(words, foot, fill=None, whole=False):
+        nonlocal y
+        for a, b in zip(cols, cols[1:]):
+            if fill and not whole:
+                p.draw_rect((a, y, b, y + 18), color=None, fill=fill)
+            p.draw_rect((a, y + 18, b, y + 18.7), color=None, fill=foot)
+        if whole:
+            p.draw_rect((cols[0], y, cols[-1], y + 18), color=None, fill=fill)
+        for a, t in zip(cols, words):
+            p.insert_text((a + 5, y + 12.5), t, fontsize=10)
+        y += 18
+    row(("Esame", "Risultato", "Unit\u00e0", "Valori"), dark, (0.87, 0.91, 0.95))
+    for name, tests in (("EMATOLOGIA", (("Emoglobina", "11,4", "g/dL", "12,0 - 16,0"), ("Piastrine", "245", "10", "150 - 400"))),
+                        ("CHIMICA CLINICA", (("Glicemia", "92", "mg/dL", "70 - 100"), ("Creatinina", "0,78", "mg/dL", "0,50 - 0,95")))):
+        row((name,), grey, (0.95, 0.97, 0.98), True)
+        for t in tests:
+            row(t, grey)
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    t = s.tables(0)
+    assert len(t) == 1 and len(t[0]["rows"]) == 7, t
+
+    d = fitz.open()
+    p = d.new_page(width=595, height=842)
+    size = lambda t, z=9.5, f="tiro": fitz.get_text_length(t, fontname=f, fontsize=z)
+    def lines(x, y, rows, z=9.5, first=0, full=234.0):
+        for k, t in enumerate(rows):
+            a = x + (first if k == 0 else 0)
+            last, words = k == len(rows) - 1, t.split(" ")
+            gap = size(" ", z) if last else (full - (a - x) - sum(size(w, z) for w in words)) / (len(words) - 1)
+            for w in words:
+                p.insert_text((a, y + k * z * 1.32), w + " ", fontsize=z, fontname="tiro")
+                a += size(w, z) + gap
+    body = ["Clay slopes change quickly after rain, and direct sampling", "is slow. Capacitive sensors are cheap, but their response", "depends on salinity and temperature. This work asks",
+            "how much accuracy can be recovered with a simple model."]
+    lines(54, 200, body, first=11)
+    lines(54, 262, ["Table I lists the sites. Each one had four probes at depths", "of ten, twenty, forty and sixty centimetres, all the year."], first=11)
+    lines(54, 302, ["Errors grew when salinity exceeded four units, which agrees", "with earlier findings. A second calibration after six", "months gave no significant change to the three models."], first=11)
+    lines(308, 200, ["The quadratic model was the best at two sites out of three.", "The figure shows one storm: the reading rose within twelve", "minutes and fell slowly over the next two days of work."], first=11)
+    lines(308, 250, ["A quadratic calibration is enough for most uses. Future", "work will add a correction for salinity and, for the sites", "with more sand than clay, one for the depth of the probe."], first=11)
+    p.insert_text((400, 330), "References", fontsize=9.5, fontname="tibo")
+    lines(308, 352, ["[1] A. Author, Landslides in clay, J. Example Geol., vol. 12, no. 3,", "pp. 201-215, 2019.", "[2] B. Writer and C. Penn, Salinity and capacitive probes, Sample", "Sens., vol. 7, pp. 44-52, 2021."], z=8.3)
+    p.draw_line((54, 360), (288, 360), width=0.9)
+    for k, r in enumerate((("Site", "Linear", "Quadratic"), ("Aliano", "5.8", "2.2"), ("Craco", "6.4", "2.5"))):
+        for x, t in zip((70, 150, 220), r):
+            p.insert_text((x, 371 + 12.5 * k), t, fontsize=8.3, fontname="tiro")
+    p.draw_line((54, 374), (288, 374), width=0.6)
+    p.draw_line((54, 401), (288, 401), width=0.9)
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    export.to_docx(s, P("articolo.docx"))
+    w = Document(P("articolo.docx"))
+    said = [q.text for q in w.paragraphs]
+    at = lambda t: next(k for k, q in enumerate(said) if t in q)       # noqa: E731
+    assert not w.tables and at("Clay slopes") < at("Craco") < at("The quadratic") < at("[1] A. Author"), said
+    found = s.blocks(0)
+    b = next(b for b in (found if isinstance(found, list) else found["blocks"]) if "Clay slopes" in b["text"])
+    s.edit_block(0, b["bbox"], b["text"].replace("Capacitive", "Modern capacitive"))
+    left = {w[4]: w[0] for w in s.doc[0].get_text("words") if w[0] < 70 and 185 < w[1] < 250}
+    assert "Clay" in left and sum(abs(v - 54) < 1 for v in left.values()) > 2, left
+
+
 def t_long_lines_and_right_margins():
     """Two long lines that end together by chance are no justified or right-set paragraph; what ends at the right
     margin (a date under a rule, a line under the others of a sender) stays there when it grows."""
@@ -4497,7 +4568,7 @@ def t_second_audit():
 make_form()
 _listed = re.findall(r"\bt_\w+", open(__file__, encoding="utf-8").read().rsplit("\nmake_form()", 1)[1])
 ok("tutte le prove sono in elenco", {n for n in globals() if n.startswith("t_")} <= set(_listed), {n for n in globals() if n.startswith("t_")} - set(_listed))
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("affiancati in Word", t_word_side_by_side_boxes), ("catalogo", t_cards_of_a_catalogue), ("polizza, presentazione e domanda", t_policy_slides_application), ("righe lunghe e margine destro", t_long_lines_and_right_margins), ("pagina di un libro", t_page_of_a_book), ("comunicato stampa e rendiconto", t_press_release_and_accounts), ("circolare e fattura estera", t_school_notice_and_foreign_invoice), ("contratto e scheda tecnica", t_lease_and_data_sheet), ("busta paga e menu di due colonne", t_payslip_and_menu), ("bolletta e regolamento", t_bill_and_rules), ("curriculum e orario", t_curriculum_timetable), ("documento di trasporto, perizia e manifesto", t_delivery_note_survey_poster), ("riparto, programma e autocertificazione", t_shares_programme_declaration), ("capitolato e diffida", t_specification_and_formal_notice), ("biglietto, etichetta e verbale", t_ticket_label_minutes), ("ricevuta, preventivo e tagliando", t_receipt_estimate_coupon), ("tesi, dépliant e questionario", t_thesis_leaflet_questionnaire), ("scansione non letta", t_scan_not_read), ("carattere a passo fisso", t_mono_font_of_a_browser), ("attestato, manuale e compito", t_certificate_manual_homework), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo letto ad alta voce", t_form_read_aloud), ("parole da copiare", t_words_to_copy), ("lavori fermati", t_stopped), ("file cambiato da altri", t_changed_outside), ("parole sui certificati", t_certificate_words), ("da un indirizzo", t_from_an_address), ("lettura lasciata com'è", t_reading_left_right), ("etichette e valori", t_small_label_big_value), ("Word: pagine piene", t_word_full_pages), ("niente da leggere", t_nothing_to_read), ("Word: fattura", t_word_invoice), ("Excel: estratto conto", t_excel_bank_statement), ("pagina stampata da un browser", t_page_with_its_own_scale), ("righe sopra i totali", t_rows_over_totals), ("Word: intestazioni e piè di pagina", t_word_running_heads), ("Word: colonne, indice e tabelle di una relazione", t_word_columns_of_a_report), ("Word da scansioni", t_word_from_scans), ("articoli ed elenchi cambiati", t_edits_of_articles_and_lists), ("campi e titoli di pagine stampate", t_fields_and_titles_of_printed_pages), ("caselle da spuntare", t_boxes_to_tick), ("apici", t_raised_numbers_stay_raised), ("menu e cedolino", t_menu_and_payslip), ("ricetta: due elenchi affiancati", t_two_lists_side_by_side), ("giornale", t_newspaper), ("solo testo: celle vicine", t_text_of_close_cells), ("Word da una presentazione", t_word_from_slides), ("modulo di carta: provincia e note", t_form_born_and_notes), ("file con password e CSV", t_locked_office), ("copie protette", t_copies_stay_locked), ("PDF/A: nascosti", t_pdfa_hidden), ("modulo di carta", t_paper_form), ("modulo di carta: posti", t_paper_form_places), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("Word senza Office", t_word_without_office), ("testo, Markdown e collegamenti", t_text_and_links), ("pagina web intera", t_web_page_whole), ("immagine quadrata", t_square_picture), ("ritaglio di un'immagine", t_crop_picture), ("testo nuovo nella pagina", t_new_text_in_the_page), ("password lunga", t_long_password), ("cartella che non c'è più", t_folder_gone), ("copia tradotta", t_translated_copy), ("immagini uguali", t_same_picture_twice), ("firma di un PDF protetto", t_sign_protected), ("dove arrivano i segnalibri", t_bookmark_places), ("scritte sulla pagina", t_stamps_on_the_page), ("tabella girata", t_table_on_its_side), ("gruppo dopo eliminazione", t_group_after_delete), ("PDF/A uguale", t_pdfa_same_look), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("affiancati in Word", t_word_side_by_side_boxes), ("catalogo", t_cards_of_a_catalogue), ("polizza, presentazione e domanda", t_policy_slides_application), ("referto e articolo scientifico", t_laboratory_report_and_paper), ("righe lunghe e margine destro", t_long_lines_and_right_margins), ("pagina di un libro", t_page_of_a_book), ("comunicato stampa e rendiconto", t_press_release_and_accounts), ("circolare e fattura estera", t_school_notice_and_foreign_invoice), ("contratto e scheda tecnica", t_lease_and_data_sheet), ("busta paga e menu di due colonne", t_payslip_and_menu), ("bolletta e regolamento", t_bill_and_rules), ("curriculum e orario", t_curriculum_timetable), ("documento di trasporto, perizia e manifesto", t_delivery_note_survey_poster), ("riparto, programma e autocertificazione", t_shares_programme_declaration), ("capitolato e diffida", t_specification_and_formal_notice), ("biglietto, etichetta e verbale", t_ticket_label_minutes), ("ricevuta, preventivo e tagliando", t_receipt_estimate_coupon), ("tesi, dépliant e questionario", t_thesis_leaflet_questionnaire), ("scansione non letta", t_scan_not_read), ("carattere a passo fisso", t_mono_font_of_a_browser), ("attestato, manuale e compito", t_certificate_manual_homework), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo letto ad alta voce", t_form_read_aloud), ("parole da copiare", t_words_to_copy), ("lavori fermati", t_stopped), ("file cambiato da altri", t_changed_outside), ("parole sui certificati", t_certificate_words), ("da un indirizzo", t_from_an_address), ("lettura lasciata com'è", t_reading_left_right), ("etichette e valori", t_small_label_big_value), ("Word: pagine piene", t_word_full_pages), ("niente da leggere", t_nothing_to_read), ("Word: fattura", t_word_invoice), ("Excel: estratto conto", t_excel_bank_statement), ("pagina stampata da un browser", t_page_with_its_own_scale), ("righe sopra i totali", t_rows_over_totals), ("Word: intestazioni e piè di pagina", t_word_running_heads), ("Word: colonne, indice e tabelle di una relazione", t_word_columns_of_a_report), ("Word da scansioni", t_word_from_scans), ("articoli ed elenchi cambiati", t_edits_of_articles_and_lists), ("campi e titoli di pagine stampate", t_fields_and_titles_of_printed_pages), ("caselle da spuntare", t_boxes_to_tick), ("apici", t_raised_numbers_stay_raised), ("menu e cedolino", t_menu_and_payslip), ("ricetta: due elenchi affiancati", t_two_lists_side_by_side), ("giornale", t_newspaper), ("solo testo: celle vicine", t_text_of_close_cells), ("Word da una presentazione", t_word_from_slides), ("modulo di carta: provincia e note", t_form_born_and_notes), ("file con password e CSV", t_locked_office), ("copie protette", t_copies_stay_locked), ("PDF/A: nascosti", t_pdfa_hidden), ("modulo di carta", t_paper_form), ("modulo di carta: posti", t_paper_form_places), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("Word senza Office", t_word_without_office), ("testo, Markdown e collegamenti", t_text_and_links), ("pagina web intera", t_web_page_whole), ("immagine quadrata", t_square_picture), ("ritaglio di un'immagine", t_crop_picture), ("testo nuovo nella pagina", t_new_text_in_the_page), ("password lunga", t_long_password), ("cartella che non c'è più", t_folder_gone), ("copia tradotta", t_translated_copy), ("immagini uguali", t_same_picture_twice), ("firma di un PDF protetto", t_sign_protected), ("dove arrivano i segnalibri", t_bookmark_places), ("scritte sulla pagina", t_stamps_on_the_page), ("tabella girata", t_table_on_its_side), ("gruppo dopo eliminazione", t_group_after_delete), ("PDF/A uguale", t_pdfa_same_look), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)
