@@ -900,7 +900,7 @@ def test_clipboard():
     want = "Perché no?\r\nCittà € 45,00 ș"
     subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:CALAMO_CLIP"],
                    env={**os.environ, "CALAMO_CLIP": want}, check=True)
-    check("clipboard text", clipboard.text() == want, repr(clipboard.text()))
+    check("clipboard text", clipboard.text() == want, ascii(clipboard.text()))
 
 
 def test_print_now():
