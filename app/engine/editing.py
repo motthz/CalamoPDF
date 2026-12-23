@@ -416,7 +416,9 @@ class EditingMixin:
             for b in p.get_text("dict", flags=self.TEXT_FLAGS)["blocks"]:
                 for l in b.get("lines", []):
                     if not any(same(_shown(p, l["bbox"]), q) for q in mine):
-                        p.add_redact_annot(self._shrink(fitz.Rect(l["bbox"])), fill=False)
+                        r, d = fitz.Rect(l["bbox"]), l.get("dir", (1, 0))
+                        w, h = (0, r.height * 0.18) if abs(d[0]) >= abs(d[1]) else (r.width * 0.18, 0)      # thinner, never shorter
+                        p.add_redact_annot(r + (w, h, -w, -h), fill=False)
             _redact(p, **REDACT_KW)
         box = fitz.Rect(mine[0])
         for q in mine:
@@ -427,10 +429,30 @@ class EditingMixin:
         to = fitz.Rect(*place(box.x0, box.y0), *place(box.x1, box.y1))
         return lambda: page.show_pdf_page(_unrot(page, to), one, 0, clip=box, rotate=page.rotation)
 
-    def move_block(self, index, bbox, dx, dy, checkpoint=True):
+    def _shift_lines(self, page, lines, dx, dy, links=True):
+        """These lines (Session._line_list), with what underlines them, dx/dy further on."""
+        from .document import _write_upright
+        pieces = self._spans_of(page, lines)
+        marks = [m for m in MK.find(page, lines, self.TEXT_FLAGS) if links or m["kind"] != "link"]
+        whole = LIFT.form(page, lines, [], self.TEXT_FLAGS, fitz.Matrix(1, 0, 0, 1, dx, dy))        # laid here before, in one piece
+        lay = self._lay_as_drawn(page, lines, lambda x, y: (x + dx, y + dy)) if not whole and self._drawn_only(page, lines) else None
+        if whole:
+            pieces = []
+        else:
+            LIFT.lines(page, lines, self.TEXT_FLAGS)
+        tws = []
+        if lay:
+            lay()
+            pieces = []
+        for sp in pieces:
+            self._write_again(page, tws, sp, (sp["origin"][0] + dx, sp["origin"][1] + dy))
+        for tw in tws:
+            _write_upright(page, tw)
+        MK.place(page, marks, lambda m: [m["rect"] + (dx, dy, dx, dy)])
+
+    def move_block(self, index, bbox, dx, dy, checkpoint=True, along=True):
         """Drag a block of digital text: every piece is written again, with its own font,
         size and colour, dx/dy further on (displayed coordinates); the original is removed."""
-        from .document import REDACT_KW, _redact, _to_text, _write_upright
         with self.lock:
             page = self.doc[index]
             b, lines = self._raw_block(page, bbox)
@@ -444,23 +466,11 @@ class EditingMixin:
                 return self.blocks(index)
             if checkpoint:
                 self._checkpoint(index)
-            pieces = self._spans_of(page, lines)
-            marks = MK.find(page, lines, self.TEXT_FLAGS)
-            whole = LIFT.form(page, lines, [], self.TEXT_FLAGS, fitz.Matrix(1, 0, 0, 1, dx, dy))        # laid here before, in one piece
-            lay = self._lay_as_drawn(page, lines, lambda x, y: (x + dx, y + dy)) if not whole and self._drawn_only(page, lines) else None
-            if whole:
-                pieces = []
-            else:
-                LIFT.lines(page, lines, self.TEXT_FLAGS)
-            tws = []
-            if lay:
-                lay()
-                pieces = []
-            for sp in pieces:
-                self._write_again(page, tws, sp, (sp["origin"][0] + dx, sp["origin"][1] + dy))
-            for tw in tws:
-                _write_upright(page, tw)
-            MK.place(page, marks, lambda m: [m["rect"] + (dx, dy, dx, dy)])
+            if along:                                 # what is highlighted or underlined stays so
+                area = old + (-3, -3, 3, 3)
+                PG.shift(page, [a.xref for a in page.annots(types=(fitz.PDF_ANNOT_HIGHLIGHT, fitz.PDF_ANNOT_UNDERLINE, fitz.PDF_ANNOT_SQUIGGLY, fitz.PDF_ANNOT_STRIKE_OUT))
+                                if a.vertices and _shown_rect(page, fitz.Quad(a.vertices[:4]).rect | fitz.Quad(a.vertices[-4:]).rect) in area], dx, dy)
+            self._shift_lines(page, lines, dx, dy)
             self._keep_whole(page, old + (dx, dy, dx, dy), "".join(l["text"] for l in lines))
             self._touch(index)
             res = self.blocks(index)

@@ -1191,6 +1191,66 @@ def t_replace_everywhere():
     ok("sostituisci tutto: si annulla", s.doc[0].get_text().count("gatto") == 3 and [w.field_value for w in s.doc[0].widgets()] == ["gatto"])
 
 
+def t_rows_with_things():
+    """A table's rows go up and down with their fields, pictures, comments and bold words."""
+    for rot in (0, 90, 270):
+        d = fitz.open()
+        p = d.new_page(width=600, height=800)
+        for r in range(4):
+            p.draw_line((60, 100 + 30 * r), (460, 100 + 30 * r))
+        for c in range(3):
+            p.draw_line((60 + 200 * c, 100), (60 + 200 * c, 190))
+        for r in range(3):
+            p.insert_htmlbox((72, 104 + 30 * r, 200, 128 + 30 * r), f'<p style="font-size:11px">Voce <b>{r}</b> <i>in corsivo</i></p>')
+            w = fitz.Widget()
+            w.field_name, w.field_type, w.rect, w.field_value = f"n{r}", fitz.PDF_WIDGET_TYPE_TEXT, fitz.Rect(270, 104 + 30 * r, 450, 126 + 30 * r), f"val{r}"
+            p.add_widget(w)
+        p.insert_image((210, 167, 250, 187), pixmap=fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 8, 4), False))
+        a = p.add_highlight_annot((72, 166, 100, 184))
+        a.set_info(content="ev")
+        p.insert_text((72, 215), "Sotto", fontsize=11)
+        p.add_freetext_annot((300, 204, 400, 222), "casella")
+        q = d[0]
+        if rot:                                       # the same page, seen upright on a turned sheet
+            e = fitz.open()
+            n = e.new_page(width=800, height=600)
+            n.show_pdf_page(n.rect, d, 0, rotate=rot)
+            n.set_rotation(rot)
+            w = fitz.Widget()
+            w.field_name, w.field_type, w.rect, w.field_value = "n2", fitz.PDF_WIDGET_TYPE_TEXT, fitz.Rect(270, 164, 450, 186) * n.derotation_matrix, "val2"
+            n.add_widget(w)
+            d = e
+        s = Session()
+        s.open_bytes(d.tobytes(), "x.pdf")
+
+        def seen():
+            p = s.doc[0]
+            t = {"".join(z["text"] for z in l["spans"]).strip()[:6]: (round((l["bbox"] * p.rotation_matrix).x0), round((l["bbox"] * p.rotation_matrix).y0), len(l["spans"]))
+                 for b in p.get_text("dict", flags=3)["blocks"] for l in [dict(q, bbox=fitz.Rect(q["bbox"])) for q in b.get("lines", [])]}
+            f = {w.field_name: round((w.rect * p.rotation_matrix).y0) for w in p.widgets()}
+            return t, f, sorted((o["type"], round(o["rect"][1])) for o in s.objects(0))
+        t0, f0, o0 = seen()
+        s.table_row(0, 0, 1, "add")
+        t1, f1, o1 = seen()
+        near = lambda a, b, dy: abs(a[0] - b[0]) <= 1 and abs(b[1] - a[1] - dy) <= 1 and a[2] == b[2]
+        ok(f"riga in più, pagina a {rot}°: scritte, campi, immagini e note la seguono", near(t0["Voce 2"], t1["Voce 2"], 30) and near(t0["Voce 1"], t1["Voce 1"], 0)
+           and abs(f1["n2"] - f0["n2"] - 30) <= 1 and [(k, y + 30) for k, y in o0] == o1, (t0, t1, f1, o0, o1))
+        s.undo()
+        s.table_row(0, 0, 1, "delete")
+        t2, f2, o2 = seen()
+        ok(f"riga tolta, pagina a {rot}°: le altre salgono con tutto", near(t0["Voce 2"], t2["Voce 2"], -30) and "Voce 1" not in t2 and "n1" not in f2
+           and abs(f2["n2"] - f0["n2"] + 30) <= 1 and [(k, y - 30) for k, y in o0] == o2 and len(t2) == len(t0) - (1 if rot else 2), (t0, t2, f2, o0, o2))
+    d = fitz.open()
+    p = d.new_page()
+    p.insert_text((72, 100), "Frase evidenziata")
+    p.add_highlight_annot((72, 88, 160, 104))
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    y = s.objects(0)[0]["rect"][1]
+    s.move_block(0, s.blocks(0)["blocks"][0]["bbox"], 0, 50)
+    ok("l'evidenziazione segue la frase spostata", abs(s.objects(0)[0]["rect"][1] - y - 50) < 1, s.objects(0))
+
+
 def t_as_drawn():
     """Text that cannot be written again the same is moved as it is drawn, and not changed."""
     d = fitz.open()
@@ -1328,7 +1388,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

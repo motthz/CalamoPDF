@@ -253,6 +253,28 @@ def drop(page, xrefs):
     _prune_fields(page.parent)
 
 
+def shift(page, xrefs, dx, dy):
+    """Move comments and fields as they are, look included, by so much on the screen."""
+    doc, m = page.parent, page.derotation_matrix * ~page.transformation_matrix
+    v = fitz.Point(dx, dy) * m - fitz.Point(0, 0) * m
+
+    def move(x, key):
+        t, val = doc.xref_get_key(x, key)
+        if t == "xref":
+            val = doc.xref_object(int(val.split()[0]), compressed=True)
+        elif t != "array":
+            return
+        k = iter(range(len(val)))                       # x and y in turn, whatever the nesting
+        doc.xref_set_key(x, key, re.sub(r"-?\d*\.?\d+", lambda n: f"{float(n.group()) + (v.y if next(k) % 2 else v.x):.4f}", val))
+
+    for x in xrefs:
+        for key in ("Rect", "QuadPoints", "Vertices", "L", "CL", "InkList"):
+            move(x, key)
+        t, val = doc.xref_get_key(x, "Popup")
+        if t == "xref":
+            move(int(val.split()[0]), "Rect")
+
+
 def mend(doc):
     """(document, pages left out) - a damaged file whose list of pages names some that are not
     there cannot be changed or saved: the pages that can be read, in a new document."""

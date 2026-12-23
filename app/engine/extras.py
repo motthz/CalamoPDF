@@ -202,7 +202,7 @@ class ExtrasMixin:
         self.resolver.note(page)
         out = []
         m = page.rotation_matrix
-        for b in page.get_text("rawdict", flags=fitz.TEXT_PRESERVE_WHITESPACE)["blocks"]:
+        for b in PG.text(page, "rawdict", fitz.TEXT_PRESERVE_WHITESPACE)["blocks"]:
             for l in b.get("lines", []):
                 chars = [(c["c"], _shown(page, c["bbox"]), s, fitz.Point(c["origin"]) * m)
                          for s in l["spans"] if s.get("alpha", 255) > 0 for c in s["chars"]]
@@ -221,7 +221,11 @@ class ExtrasMixin:
                 spans[-1]["sbbox"] |= r
             else:
                 spans.append(dict({k: v for k, v in s.items() if k != "chars"}, text=c, origin=tuple(at), sbbox=fitz.Rect(r), of=s))
-        return {"bbox": box, "spans": [s for s in spans if s["text"].strip()], "chars": chars}
+        while spans and not spans[0]["text"].strip():
+            spans.pop(0)
+        while spans and not spans[-1]["text"].strip():
+            spans.pop()
+        return {"bbox": box, "spans": spans, "chars": chars}
 
     def _cell_lines(self, spans, cell):
         """The lines of a cell. With narrow columns a line runs over more than one: each has
@@ -386,6 +390,40 @@ class ExtrasMixin:
             pass
         return color, float(width)
 
+    def _things(self, page):
+        """[(displayed box, xref, kind)] of what lies on the page besides text and drawings:
+        "image", "solid" (fields, text boxes, stamps), "mark" (the other comments)."""
+        out = [(fitz.Rect(o["rect"]), o["id"], "image" if o["src"] == "image" else "solid" if o["type"] in ("FreeText", "Stamp", "signature") else "mark")
+               for o in self.objects(page.number)]
+        return out + [(_shown(page, w.rect), w.xref, "solid") for w in page.widgets() or []]
+
+    def _row_as_it_is(self, page, row, dy, room):
+        """The text of a row taken dy up or down without writing it again: bold words, sizes
+        and places stay. False if the row it goes to is too low for it."""
+        self.resolver.note(page)
+        lines = []
+        for b in PG.text(page, "dict", self.TEXT_FLAGS)["blocks"]:
+            for l in b.get("lines", []):
+                r = _shown(page, l["bbox"])
+                if row[0].y0 - 0.5 <= (r.y0 + r.y1) / 2 <= row[0].y1 + 0.5 and row[0].x0 - 1 <= r.x0 and r.x1 <= row[-1].x1 + 1:
+                    own = self._line_list(dict(b, lines=[l], bbox=l["bbox"]), page)
+                    if not own and any(s["text"].strip() and s.get("alpha", 255) > 0 for s in l["spans"]):
+                        return False                    # it reads upwards
+                    lines += own
+        if any(l["bbox"].y1 - (l["bbox"].height * 0.15) + dy > room for l in lines):
+            return False
+        if lines:
+            self._shift_lines(page, lines, 0, dy, links=False)
+        return True
+
+    def _carry(self, page, things, dy):
+        """The pictures, fields and comments of a table's row go up or down with it."""
+        from .graphics import _mapping
+        PG.shift(page, [x for _, x, kind in things if kind != "image"], 0, dy)
+        for r, x, kind in things:
+            if kind == "image":
+                self._move_image(page, x, r, _mapping(r, r + (0, dy, 0, dy)))
+
     def _shift_below(self, index, page, t, dy):
         """Move the text under the table by dy (a row added or removed), as far as the first
         drawing or picture: another table, a line, a photo stay where they are and so does
@@ -411,11 +449,13 @@ class ExtrasMixin:
                 stop = b["bbox"][1]
                 continue
             below.append(b)
-        if dy > 0 and max([box.y1] + [b["bbox"][3] for b in below]) + dy > stop:
+        notes = [t for t in self._things(page) if t[2] != "image" and t[0].y0 >= box.y1 - 1]
+        if dy > 0 and max([box.y1] + [b["bbox"][3] for b in below] + [r.y1 for r, _, kind in notes if kind == "solid" and r.y1 <= stop + 1]) + dy > stop:
             raise RuntimeError(f"Sotto la tabella c'è {what}: non c'è spazio per una riga in più." if what
                                else "Sotto la tabella non c'è spazio per una riga in più.")
+        PG.shift(page, [x for r, x, _ in notes if r.y1 <= stop + 1], 0, dy)
         for b in sorted(below, key=lambda b: -b["bbox"][1] if dy > 0 else b["bbox"][1]):
-            self.move_block(index, b["bbox"], 0, dy, checkpoint=False)
+            self.move_block(index, b["bbox"], 0, dy, checkpoint=False, along=False)
 
     def table_row(self, index, tid, r, op):
         """Add a row under row r ('add') or delete row r ('delete'). The rows below keep
@@ -442,6 +482,8 @@ class ExtrasMixin:
             box = t["bbox"]
             self._checkpoint(index)
             links = {j: [m for c in rows[j] for m in MK.links_in(page, c)] for j in range(r if op == "delete" else r + 1, len(rows))}
+            inside = {j: [o for o in self._things(page) if rows[j][0].y0 - 2 <= o[0].y0 and o[0].y1 <= rows[j][0].y1 + 2
+                          and box.x0 - 2 <= o[0].x0 and o[0].x1 <= box.x1 + 2] for j in range(r, len(rows))}
             if op == "add":
                 self._shift_below(index, page, t, h)
                 color, lw = self._table_lines(page, t)
@@ -465,24 +507,33 @@ class ExtrasMixin:
                 shape.commit(overlay=True)
                 new_rows = [list(x) for x in rows] + [[fitz.Rect(c.x0, c.y0 + h, c.x1, c.y1 + h) for c in rows[-1]]]
                 moved = list(range(r + 1, len(rows)))           # these rows go one down
-                cleared = sum(self._clear_cell(page, spans, c) for j in moved for c in rows[j])
-                if cleared:
-                    _redact(page, **REDACT_KW)
-                for j in moved:
-                    MK.place(page, links[j], lambda m: [m["rect"] + (0, h, 0, h)])
-                    for c, cell in enumerate(new_rows[j + 1]):
-                        self._write_cell(page, cell, texts[j][c], styles[j][c])
+                for j in reversed(moved):
+                    down = new_rows[j + 1][0].y0 - rows[j][0].y0
+                    MK.place(page, links[j], lambda m: [m["rect"] + (0, down, 0, down)])
+                    self._carry(page, inside[j], down)
+                    if not self._row_as_it_is(page, rows[j], down, new_rows[j + 1][0].y1):
+                        if sum(self._clear_cell(page, spans, c) for c in rows[j]):
+                            _redact(page, **REDACT_KW)
+                        for c, cell in enumerate(new_rows[j + 1]):
+                            self._write_cell(page, cell, texts[j][c], styles[j][c])
             else:
                 moved = list(range(r + 1, len(rows)))           # these rows go one up
-                cleared = sum(self._clear_cell(page, spans, c) for j in [r] + moved for c in rows[j])
-                if cleared:
+                if sum(self._clear_cell(page, spans, c) for c in rows[r]):
                     _redact(page, **REDACT_KW)
                 MK.place(page, links[r], lambda m: [])
+                for _, x, kind in inside[r]:
+                    if kind == "image":
+                        self._drop_image(index, x, "Nella riga c'è un'immagine usata anche altrove: togli prima quella.")
+                PG.drop(page, [x for _, x, kind in inside[r] if kind != "image"])
                 for j in moved:
                     up = rows[j - 1][0].y0 - rows[j][0].y0
+                    self._carry(page, inside[j], up)
                     MK.place(page, links[j], lambda m: [m["rect"] + (0, up, 0, up)])
-                    for c, cell in enumerate(rows[j - 1]):
-                        self._write_cell(page, cell, texts[j][c], styles[j][c])
+                    if not self._row_as_it_is(page, rows[j], up, rows[j - 1][0].y1):
+                        if sum(self._clear_cell(page, spans, c) for c in rows[j]):
+                            _redact(page, **REDACT_KW)
+                        for c, cell in enumerate(rows[j - 1]):
+                            self._write_cell(page, cell, texts[j][c], styles[j][c])
                 # the last row goes: its own lines are removed, what is left of the borders
                 # crossing it is covered with the paper
                 _, lw = self._table_lines(page, t)

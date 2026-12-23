@@ -152,6 +152,15 @@ def _map_rect(page, f, r):
     return f.rect(fitz.Rect(r) * page.rotation_matrix) * page.derotation_matrix
 
 
+def _place_field(page, w, f):
+    """A field moved by f; drawn again only if its size changes."""
+    if abs(f.sx - 1) < 1e-3 and abs(f.sy - 1) < 1e-3:
+        PG.shift(page, [w.xref], f.target.x0 - f.box.x0, f.target.y0 - f.box.y0)
+        return
+    w.rect = _map_rect(page, f, fitz.Rect(w.rect))
+    update_field(w)
+
+
 def _image_turn(im):
     """How a picture of the page is turned (0, 90, 180, 270, as insert_image wants it), None if
     it is on a slant or mirrored. A page scanned on its side has them turned."""
@@ -475,8 +484,7 @@ class GraphicsMixin:
                 w = next((w for w in page.widgets() if w.xref == int(item["xref"])), None)
                 if w is None:
                     raise RuntimeError("Campo non trovato.")
-                w.rect = _map_rect(page, f, fitz.Rect(w.rect))
-                update_field(w)
+                _place_field(page, w, f)
             elif kind == "scan":
                 self._move_scan(page, box, f)
             else:
@@ -611,7 +619,7 @@ class GraphicsMixin:
                 and ((p.get("seqno"), tuple(p["rect"])) in ours or _inside(fitz.Rect(p["rect"]), area))]
         # text wholly inside (a table's cells, the label of a box)
         self.resolver.note(page)
-        d = page.get_text("dict", flags=self.TEXT_FLAGS)
+        d = PG.text(page, "dict", self.TEXT_FLAGS)
         lines, turned = [], []
         for b in d["blocks"]:
             if b.get("type") != 0 or not _inside(fitz.Rect(b["bbox"]), area):
@@ -689,8 +697,7 @@ class GraphicsMixin:
             nx = page.insert_image(_map_drawn(page, f, fitz.Rect(r)), stream=_fresh(png), keep_proportion=False, rotate=turn)
             tag_image(self.doc, nx, image_role(self.doc, xref) or "Graphic")
         for w in fields:
-            w.rect = _map_rect(page, f, fitz.Rect(w.rect))
-            update_field(w)
+            _place_field(page, w, f)
         tws = []
         for sp in pieces:
             self._write_again(page, tws, sp, tuple(f.point(sp["origin"])), min(f.sx, f.sy))

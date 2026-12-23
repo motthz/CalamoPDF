@@ -18,7 +18,7 @@ def _shown(page, r):
 def _chars(page, flags):
     """{box of a line: [(x0, x1, origin) of its characters]}, displayed coordinates."""
     out = {}
-    for b in page.get_text("rawdict", flags=flags)["blocks"]:
+    for b in PG.text(page, "rawdict", flags)["blocks"]:
         for l in b.get("lines", []):
             boxes = [(_shown(page, c["bbox"]), (fitz.Point(c["origin"]) * page.rotation_matrix).x) for s in l["spans"] if s.get("alpha", 255) > 0 for c in s["chars"]]
             out[tuple(round(v, 1) for v in _shown(page, l["bbox"]))] = [(r.x0, r.x1, x) for r, x in boxes]
