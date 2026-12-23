@@ -583,7 +583,7 @@ def _md_blocks(lines):
         k += 1
         if not line.strip():
             continue
-        m = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        m = re.match(r"^ {0,3}(`{3,}|~{3,})(?!.*`)", line)
         if m:                                          # code, as it is written
             end = k
             while end < len(lines) and not re.match(rf"^ {{0,3}}{re.escape(m.group(1))}[`~]* *$", lines[end]):
