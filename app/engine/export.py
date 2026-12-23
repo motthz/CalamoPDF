@@ -4,6 +4,7 @@ import copy
 import io
 import math
 import re
+from collections import Counter
 from xml.sax.saxutils import escape
 
 import pymupdf as fitz
@@ -264,10 +265,16 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             pf.left_indent = Pt(boxes[1][0] - left)          # the lines of an item under its text
             pf.first_line_indent = Pt(x0 - boxes[1][0])
         elif mode in ("left", "justify") and indent > 6 and (len(lines) == 1 or len(parts) > 1 or x1 - x0 > usable * 0.6 or indent < usable * 0.15 or lines[1][0] == "\t"):
-            pf.left_indent = Pt(min(indent, max(usable * 0.6, usable - (x1 - x0) * 1.08)))        # (not a column: its text takes the whole line)
+            pf.left_indent = Pt(min(indent, max(usable * 0.6, usable - (x1 - x0) * (1 if any(j == "\t" for j, _ in lines) else 1.08))))        # (not a column: its text takes the whole line)
         elif mode == "left" and len(lines) < 4 and indent > usable * 0.4 and x1 - x0 < usable * 0.4:      # a few words on the right
             pf.left_indent = Pt(min(indent, usable - (x1 - x0) * 1.08))
             pf.right_indent = Pt(max(usable - indent - (x1 - x0) * 1.08, 0))
+        elif mode == "left" and len(lines) == 1 and -9 < indent < -3:
+            pf.left_indent = Pt(indent)
+        if mode in ("left", "justify") and upright and not hang and not sign and len(boxes) > 1 and not pf.first_line_indent and all(j != "\t" for j, _ in lines) \
+                and max(q[0] for q in boxes[1:]) - min(q[0] for q in boxes[1:]) < 1.6 and 4 < boxes[1][0] - x0 < 60:         # (the entry of a dictionary)
+            pf.left_indent = Pt(max(boxes[1][0] - left, 6))
+            pf.first_line_indent = Pt(x0 - boxes[1][0])
         if first_in and not hang and not sign:
             pf.first_line_indent = Pt(first_in)
         if upright and len(lines) > 1:              # as far apart as on the page
@@ -837,6 +844,9 @@ def _margins(session, first, run=None):
         boxes += [q for q in (_on_page(page, im["bbox"]) for im in PG.pictures(page)) if 0 < abs(q) < W * H * 0.5]
         if boxes:
             room = (min(q[0] for q in boxes), min(q[1] for q in boxes), W - max(q[2] for q in boxes), H - max(q[3] for q in boxes))
+            begin, many = Counter(round(q[0]) for q in boxes if q[0] < room[0] + 9).most_common(1)[0]        # (a small head that begins a little before the text)
+            if 3 < begin - room[0] < 9 and many > 3 and all(q[3] < H * 0.08 or q[1] > H * 0.92 for q in boxes if q[0] < begin - 2):
+                room = (min(q[0] for q in boxes if q[0] > begin - 2), *room[1:])
             if room[2] > room[0] + 4 and any(abs((q[0] + q[2]) / 2 - W / 2) < 1.5 and q[0] > room[0] + 4 for q in boxes):
                 room = (room[0], room[1], room[0], room[3])        # a title in the middle of the page: as much room on both sides
             out = [min(a, b) for a, b in zip(out, room)] if out else room
@@ -1054,6 +1064,7 @@ def _write_items(word, items, W, left, usable, top, inside=False):
     last_bottom, late = top, 0.0               # late: how much lower than on the page Word is by now
     row_para, row_bottom = None, None
     beside = None                               # the pictures just written
+    usual = 0                                   # how far a paragraph is from the one before
     before = None                               # the text just written, if the last thing is text
     ruled = 0                                   # how many lines to write on, one after the other
     text_below, text_to = None, 0               # where the text just written ends, if the last thing is text
@@ -1062,6 +1073,10 @@ def _write_items(word, items, W, left, usable, top, inside=False):
         space = max(bb[1] - last_bottom, 0)
         if kind == "text" and (before is None or len(it["block"]["lines"]) == 1) and bb[1] < last_bottom - 30 and it is not items[0]:
             space = 8                               # (the top of the next column: a title, or what is after a table or a picture)
+        elif kind == "text" and before is not None and bb[1] < last_bottom - 30 and it is not items[0] and not _goes_on(before, it):
+            space = usual                           # (as between the other paragraphs)
+        elif kind == "text" and before is not None:
+            usual = min(space, 12)
         late, space = max(late - space, 0), max(space - late, 0)            # (a little less where it is wide: the page must not spill over)
         gap = Pt(max(0, min(space, 40), space - 12 - bb[1] * 0.06))
         ruled = ruled if kind == "rule" else 0
@@ -1138,7 +1153,8 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                 word.paragraphs[-1].paragraph_format.space_after = gap
             elif gap is not None or not inside:
                 _space(word, gap or Pt(1))
-            _write_zone(word, it, W, left, usable)
+            # (in the second column of an article, that is written under the first)
+            _write_zone(word, it, W, next((x0 for x0, x1 in columns if not inside and x0 - 3 < bb[0] and bb[2] < x1 + 3), left), usable)
             last_bottom, row_para = bb[3], None
         elif kind == "table" and it.get("cells"):
             if text_below is not None and gap is not None:

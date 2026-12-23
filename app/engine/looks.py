@@ -990,7 +990,7 @@ def by_cards(page, items, box, tall):
     if not any(len(own) > 1 for _, own in cards):   # (the texts in a row of boxes are not columns)
         return reading_order(items, box, (lambda it: id(it) not in held and tall(it)) if len(cards) > 2 else tall)
     whole = [(tuple(r), own) for r, own in cards] + [(tuple(box(it)), [it]) for it in items if id(it) not in held]
-    out = reading_order(whole, lambda w: w[0], lambda w: len(w[1]) == 1 and tall(w[1][0]))
+    out = reading_order(whole, lambda w: w[0], lambda w: len(w[1]) == 1 and tall(w[1][0]) and not (len(cards) > 2 and id(w[1][0]) in held))
     return [it for _, own in out for it in (reading_order(own, box, tall) if len(own) > 1 else own)]
 
 
