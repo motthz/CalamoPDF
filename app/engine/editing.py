@@ -1044,7 +1044,7 @@ class EditingMixin:
         None)]. A page added or taken away does not make all the following ones different."""
         from collections import Counter
         mine = [[w for w, _ in self._page_words(i, p)] for i, p in enumerate(self.doc)]
-        theirs = [p.get_text().split() for p in other]
+        theirs = [_plain(p.get_text()).split() for p in other]
         thumbs = {}
 
         def thumb(doc, k):
@@ -1095,18 +1095,40 @@ class EditingMixin:
     def _compare_page(self, i, opage):
         page = self.doc[i]
         wa = self._page_words(i, page)
-        wb = [(w[4], self._shown(opage, fitz.Rect(w[:4]))) for w in opage.get_text("words")]
+        wb = [(_plain(w[4]), self._shown(opage, fitz.Rect(w[:4]))) for w in opage.get_text("words")]
         if len(wa) >= 5 or len(wb) >= 5:
-            sm = difflib.SequenceMatcher(None, [w for w, _ in wa], [w for w, _ in wb], autojunk=False)
+            # columns, tables, words written again at the end of the file: of the ways to read
+            # both, the one with the fewest differences
+            best = None
+            for order in (lambda ws: ws, _as_seen, _by_rows):
+                xa, xb = order(wa), order(wb)
+                m = difflib.SequenceMatcher(None, [w for w, _ in xa], [w for w, _ in xb], autojunk=False)
+                off = sum(a1 - a0 + b1 - b0 for op, a0, a1, b0, b1 in m.get_opcodes() if op != "equal")
+                if best is None or off < best[0]:
+                    best = off, xa, xb, m
+                if not off:
+                    break
+            _, wa, wb, sm = best
             boxes, added, removed = [], [], []
-            for op, a0, a1, b0, b1 in sm.get_opcodes():
-                if op == "equal":
-                    continue
-                if a1 > a0:
+            # a word found where it was is the same, whatever was read before it
+            ops = [op for op in sm.get_opcodes() if op[0] != "equal"]
+            still, lone = set(), {}
+            for k in (k for op in ops for k in range(op[3], op[4])):
+                lone.setdefault(wb[k][0], []).append(k)
+            for k in (k for op in ops for k in range(op[1], op[2])):
+                r = wa[k][1]
+                twin = next((q for q in lone.get(wa[k][0], ()) if abs(wb[q][1].x0 - r.x0) + abs(wb[q][1].x1 - r.x1) < 4 and abs(wb[q][1].y0 + wb[q][1].y1 - r.y0 - r.y1) < 5), None)
+                if twin is not None:
+                    lone[wa[k][0]].remove(twin)
+                    still.update((("a", k), ("b", twin)))
+            for _, a0, a1, b0, b1 in ops:
+                was = [w for k, w in enumerate(wa[a0:a1], a0) if ("a", k) not in still]
+                now = [w for k, w in enumerate(wb[b0:b1], b0) if ("b", k) not in still]
+                if was:
                     # one box per line (a union across lines would cover half the page);
                     # rotated text (a watermark) has a huge box: listed, not boxed
                     lines = []
-                    for _, b in wa[a0:a1]:
+                    for _, b in was:
                         if abs(b) > abs(page.rect) / 12:
                             continue
                         if lines and min(b.y1, lines[-1].y1) - max(b.y0, lines[-1].y0) > 0.5 * min(b.height, lines[-1].height):
@@ -1114,13 +1136,13 @@ class EditingMixin:
                         else:
                             lines.append(fitz.Rect(b))
                     boxes.extend(list(r) for r in lines)
-                    removed.append(" ".join(w for w, _ in wa[a0:a1]))
-                elif wa:
+                    removed.append(" ".join(w for w, _ in was))
+                elif wa and now:
                     # inserted text: mark where it goes on this page
                     near = wa[min(a0, len(wa) - 1)][1]
                     boxes.append([near.x0 - 2, near.y0, near.x0 + 2, near.y1])
-                if b1 > b0:
-                    added.append(" ".join(w for w, _ in wb[b0:b1]))
+                if now:
+                    added.append(" ".join(w for w, _ in now))
             if boxes or added or removed:
                 return {"page": i, "status": "changed", "boxes": boxes, "added": added[:30], "removed": removed[:30]}
         # the same words, or pages without text (scans): compare the pictures
@@ -1145,13 +1167,12 @@ class EditingMixin:
                 "added": [], "removed": [], "pixels": True, "look": len(wa) >= 5}
 
     def _page_words(self, i, page):
-        words = [(w[4], self._shown(page, fitz.Rect(w[:4]))) for w in page.get_text("words")]
+        words = [(_plain(w[4]), self._shown(page, fitz.Rect(w[:4]))) for w in page.get_text("words")]
         for l in self.ink.get(i, []):
             if l.get("text") and l.get("source") != "unread":
                 for w in (l.get("words") or []):
                     if w.get("text"):
-                        words.append((w["text"], fitz.Rect(w["bbox"])))
-        words.sort(key=lambda w: (round(w[1].y0 / 4), w[1].x0))
+                        words.append((_plain(w["text"]), fitz.Rect(w["bbox"])))
         return words
 
     # ================================================================== optimise and protect
@@ -1205,6 +1226,52 @@ def _luhn(s):
             v -= 9 if v > 9 else 0
         tot += v
     return tot % 10 == 0
+
+
+_TWINS = str.maketrans({"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl", "\xad": "-", "\u2010": "-", "\u2011": "-", "\xa0": " "})
+
+
+def _plain(text):
+    """The letters as they are typed: a program may write "fi" as one sign, another as two."""
+    return text.translate(_TWINS)
+
+
+def _by_rows(words):
+    """[(word, box)] row after row, from side to side."""
+    return sorted(words, key=lambda w: (round(w[1].y0 / 4), w[1].x0))
+
+
+def _as_seen(words):
+    """[(word, box)] in the order they are read: a column after the other."""
+    segs = []                                          # the words of a line, up to a wide gap
+    for w, r in words:
+        last = segs[-1] if segs else None
+        if last and abs(last[0].y0 - r.y0) < r.height * 0.4 and -1 < r.x0 - last[0].x1 < max(r.height * 0.9, 8):
+            last[0].include_rect(r)
+            last[1].append((w, r))
+        else:
+            segs.append((fitz.Rect(r), [(w, r)]))
+
+    def gap(group, a, b):
+        """The widest empty strip across the group: (width, where)."""
+        end, best = None, (0, 0)
+        for s in sorted(group, key=lambda s: getattr(s[0], a)):
+            if end is not None and getattr(s[0], a) - end > best[0]:
+                best = getattr(s[0], a) - end, getattr(s[0], a)
+            end = max(getattr(s[0], b), end if end is not None else -1e9)
+        return best
+    out, todo = [], [segs]
+    while todo:
+        group = todo.pop()
+        side = gap(group, "x0", "x1")
+        down = gap(group, "y0", "y1")
+        if len(group) > 1 and side[0] > 8:
+            todo += [[s for s in group if s[0].x0 >= side[1]], [s for s in group if s[0].x0 < side[1]]]
+        elif len(group) > 1 and down[0] > 0:
+            todo += [[s for s in group if s[0].y0 >= down[1]], [s for s in group if s[0].y0 < down[1]]]
+        else:
+            out += [w for s in sorted(group, key=lambda s: (round(s[0].y0 / 4), s[0].x0)) for w in s[1]]
+    return out
 
 
 def _page_text(page):

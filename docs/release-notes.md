@@ -47,6 +47,7 @@
 - **Testo lungo in una cella stretta**: usciva sopra le celle vicine senza dirlo. Ora si rimpicciolisce finché ci sta, e se proprio non ci sta Calamo lo dice.
 - **Correzioni con lettere che il carattere della pagina non ha**: la riga poteva uscire con le lettere distanziate e la sottolineatura spostata accanto alla parola. Ora no, e un paragrafo allineato a sinistra non viene più giustificato quando due sue righe finiscono per caso nello stesso punto.
 - **Trattini nel testo scritto da Calamo**: con i caratteri di Windows, copiando dal PDF salvato i trattini di «e-mail», date e codici sparivano e la ricerca non li trovava. Ora si copiano e si trovano.
+- **Confronta con un'altra versione**: nelle pagine a colonne segnava quasi tutto come cambiato, anche confrontando un file con se stesso, e vedeva differenze finte nelle parole con «fi» e «fl». Ora segna solo ciò che è cambiato davvero.
 - **Parole con le lettere distanziate** (T i t o l o): si leggono, cercano, sostituiscono ed esportano come parole intere.
 - Un menu aperto non viene più coperto dagli avvisi in basso nelle finestre piccole.
 - **File danneggiati**: un PDF tagliato a metà si apre con le pagine che si possono leggere, dice quali mancano, e si può modificare, salvare e unire (prima le modifiche fallivano).
