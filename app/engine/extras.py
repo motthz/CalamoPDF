@@ -451,6 +451,7 @@ class ExtrasMixin:
                     return st if abs(c.x0 - cell.x0) < 1.5 else dict(st, align="left", pad=min(st["pad"], 4))
             return {"span": None, "align": "left", "pad": 3, "base": None}
         first = min(lines, key=lambda l: l["bbox"].y0)
+        last = max(lines, key=lambda l: l["bbox"].y1)
         s = first["spans"][0]
         lb = first["bbox"]
         left, right = lb.x0 - cell.x0, cell.x1 - lb.x1
@@ -480,7 +481,8 @@ class ExtrasMixin:
                         for l in self._cell_lines(spans, c):
                             if abs(l["bbox"].x0 - lb.x0) < 1 < abs(l["bbox"].x1 - lb.x1):
                                 align = "left"
-        return {"span": s, "align": align, "pad": max(min(right if align == "right" else left, 12 if align == "right" else 8), 2), "base": s["origin"][1] - cell.y0}
+        return {"span": s, "align": align, "pad": max(min(right if align == "right" else left, 12 if align == "right" else 8), 2), "base": s["origin"][1] - cell.y0,
+                "foot": last["spans"][0]["origin"][1] - cell.y0, "off": (lb.y0 + last["bbox"].y1 - cell.y0 - cell.y1) / 2}
 
     def _clear_cell(self, page, spans, cell):
         from .document import _to_text
@@ -549,6 +551,12 @@ class ExtrasMixin:
             y = cell.y0 + st["base"]
         else:
             y = cell.y0 + (cell.height - lh * len(lines)) / 2 + size * 0.9
+            # what was at the top of a tall cell stays there, and so what was at its foot
+            low = cell.y1 - 1 - size * 0.25 - (len(lines) - 1) * lh
+            if st["base"] is not None and st.get("off", 0) < -3 and cell.y0 + st["base"] <= low:
+                y = min(y, cell.y0 + st["base"])
+            elif st["base"] is not None and st.get("off", 0) > 3:
+                y = max(y, min(low, cell.y0 + st["foot"] - (len(lines) - 1) * lh))
         tws, put = [], []
         for k, (a, b) in enumerate(lines):
             w = measure(a, b, size)

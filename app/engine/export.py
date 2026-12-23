@@ -1403,9 +1403,13 @@ def to_xlsx(session, path, progress=None):
 
     def write(ws, rows, header=True):
         widths = {}
+        # a column of codes, some with zeros in front ("0010", "4000"): none of them is an amount
+        codes = {ci for row in rows for ci, val in enumerate(row, start=1) if re.fullmatch(r"0\d+", str(val or "").strip())}
         for ri, row in enumerate(rows, start=1):
             for ci, val in enumerate(row, start=1):
                 v, fmt = _cell(val)
+                if ci in codes and isinstance(v, (int, float)) and str(val).strip().isdigit():
+                    v, fmt = str(val).strip(), "@"
                 c = ws.cell(row=ri, column=ci, value=v)
                 if isinstance(v, str):
                     c.data_type = "s"            # a text that starts with "=" is not a formula
