@@ -481,7 +481,7 @@ class ExtrasMixin:
                         for l in self._cell_lines(spans, c):
                             if abs(l["bbox"].x0 - lb.x0) < 1 < abs(l["bbox"].x1 - lb.x1):
                                 align = "left"
-        return {"span": s, "align": align, "pad": max(min(right if align == "right" else left, 12 if align == "right" else 8), 2), "base": s["origin"][1] - cell.y0,
+        return {"span": s, "align": align, "pad": max(min(right if align == "right" else left, 12 if align == "right" else 40 if align == "left" and right > left else 8), 2), "base": s["origin"][1] - cell.y0,
                 "foot": last["spans"][0]["origin"][1] - cell.y0, "off": (lb.y0 + last["bbox"].y1 - cell.y0 - cell.y1) / 2}
 
     def _clear_cell(self, page, spans, cell):
@@ -519,7 +519,7 @@ class ExtrasMixin:
             size = top = min(10.0, cell.height * 0.6)
             measure = lambda i, e, sz: font.text_length(text[i:e], fontsize=sz)
         pad = st["pad"]
-        width = max(cell.width - 2 * pad, 6)
+        width = max(cell.width - pad - min(pad, 8 if st["align"] == "left" else pad), 6)
 
         def wrap(sz):
             """The lines, as (start, end) in the text."""

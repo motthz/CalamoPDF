@@ -24,9 +24,9 @@ def panels(page, tables):
             continue
         same = next((p for p in out if max(abs(a - b) for a, b in zip(p["bbox"], r)) < 3), None)
         if same:
-            same["fill"], same["line"] = fill or same["fill"], line or same["line"]
+            same["fill"], same["line"], same["cap"] = fill or same["fill"], line or same["line"], same["cap"] or d.get("cap")
         else:
-            out.append({"bbox": r, "fill": fill, "line": line, "faded": "mean" in d})
+            out.append({"bbox": r, "fill": fill, "line": line, "faded": "mean" in d, "cap": d.get("cap")})
     for p in out:                                   # a coloured bar down its left side
         for d in PG.drawings(page):
             r = _shown(page, d["rect"])
@@ -55,7 +55,7 @@ def _four_sides(page):
     flat, up = [], []
     for d in PG.drawings(page):
         r, color = d["rect"], d.get("fill") or d.get("color")
-        if color and r.height < 3 and r.width > 30:
+        if color and r.height < 7 and r.width > 30:
             flat.append((r, color, max(r.height, (d.get("width") or 0) if d.get("color") else 0)))
         elif color and r.width < 3 and r.height > 14:
             up.append(r)
@@ -64,10 +64,14 @@ def _four_sides(page):
         return out
     flat.sort(key=lambda f: f[0].y0)
     for n, (a, color, t) in enumerate(flat):
-        for b, _, _ in flat[n + 1:]:
+        for b, *low in flat[n + 1:]:
             if abs(a.x0 - b.x0) < 2 and abs(a.x1 - b.x1) < 2 and b.y0 - a.y1 > 10:
                 if all(any(abs(u.x0 - x) < 2.5 and abs(u.y0 - a.y0) < 3 and abs(u.y1 - b.y1) < 3 for u in up) for x in (a.x0, a.x1)):
-                    out.append({"rect": fitz.Rect(a.x0, a.y0, b.x1, b.y1), "side": (t or 0.5, color)})
+                    side = {"rect": fitz.Rect(a.x0, a.y0, b.x1, b.y1), "side": (t or 0.5, color)}
+                    if t > 1.5 * (low[1] or 0.5):           # (thicker at the top, in a colour)
+                        side.update(side=(low[1] or 0.5, low[0]), cap=(t, color))
+                    if min(t, low[1]) < 3:
+                        out.append(side)
                 break
     return out
 

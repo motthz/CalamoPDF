@@ -163,7 +163,7 @@ def _spread(chars):
         mid = sorted(gaps)[len(gaps) // 2]
         if len(gaps) > 2 and -0.3 < mid / max(high, 1) < -0.17 and sum(abs(g - mid) < high * 0.04 for g in gaps) > len(gaps) * 0.8:
             s["flags"] |= 2                         # upright letters made to slant by the browser: each box covers the next
-        if len(gaps) > 2 and s["font"][:5] != "Type3" and s["size"] * 0.04 < abs(mid) and mid > s["size"] * -0.09 and sum(abs(g - mid) < s["size"] * 0.05 for g in gaps) > len(gaps) * 0.8:
+        if len(gaps) > 2 and s["font"][:5] != "Type3" and s["size"] * 0.04 < abs(mid) and mid > s["size"] * -0.09 and sum(abs(g - mid) < s["size"] * 0.05 for g in gaps) > len(gaps) * (0.6 if mid > s["size"] * 0.1 else 0.8):
             s["spread"] = mid
 
 

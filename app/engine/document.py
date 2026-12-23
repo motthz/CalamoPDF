@@ -1408,7 +1408,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                         elif track == np.median(own):
                             more = own
                         # the same everywhere: not another font, not the pairs drawn closer
-                        if abs(track) > size * 0.04 and sum(abs(m - track) < size * 0.02 for m in more) >= len(more) * 0.8:
+                        if abs(track) > size * 0.04 and sum(abs(m - track) < size * 0.02 for m in more) >= len(more) * (0.6 if track > size * 0.1 else 0.8):          # ("AT", "TA" are nearer to each other)
                             sp["track"] = track
                     if not sp.get("track"):
                         sp["few"] = more                # too short to tell

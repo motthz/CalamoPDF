@@ -489,6 +489,11 @@ def _write_table(word, cells, box, left, line=None):
                        and side(o[ci]["lines"], o[ci]["bbox"]) is None for o in cells if len(o) > ci):
                     mode = None
             para.alignment = ALIGN.get(mode)
+            if mode is None and regular:            # one set in under the others of its column
+                x = lambda o: min(l[0][1].x0 for l in o["lines"]) - o["bbox"].x0                       # noqa: E731
+                far = x(c) - min(x(o[ci]) for o in cells if len(o) > ci and o[ci] and o[ci]["lines"] and side(o[ci]["lines"], o[ci]["bbox"]) is None)
+                if 3 < far < q.width * 0.4 and "".join(ch[0] for ch in c["lines"][0]).strip()[:1].isalpha():
+                    para.paragraph_format.left_indent = Pt(far)
             # a small name on the left and its amount on the right, under it: a paragraph each
             apart = mode != "center" and "\n" in c["joins"] and " " not in c["joins"] and [side([l]) for l in c["lines"]]
             if apart and len(set(apart)) > 1:
@@ -587,8 +592,8 @@ def _write_zone(word, zone, W, left, usable):
         if c["line"]:
             bdr = OxmlElement("w:tcBorders")
             for side in ("top", "left", "bottom", "right"):
-                e = OxmlElement("w:" + side)
-                for n, v in (("val", "single"), ("sz", str(min(max(round(c["line"][0] * 8), 2), 48))), ("space", "0"), ("color", _hex(c["line"][1]))):
+                e, (thick, color) = OxmlElement("w:" + side), c.get("cap") if side == "top" and c.get("cap") else c["line"]
+                for n, v in (("val", "single"), ("sz", str(min(max(round(thick * 8), 2), 48))), ("space", "0"), ("color", _hex(color))):
                     e.set(qn("w:" + n), v)
                 bdr.append(e)
             part.append(bdr)
@@ -1339,6 +1344,14 @@ def _cell(v):
 def _layout_rows(page, ink_lines):
     """No ruled tables: rebuild a grid from word positions."""
     words = page.get_text("words")
+    for l in (l for b in PG.together(page.get_text("rawdict", flags=LK.FLAGS))["blocks"] for l in b.get("lines", []) if l.get("wide") and l["dir"][0] > 0.99):
+        box, own = fitz.Rect(l["bbox"]), [[]]       # (set wide, "T I T L E": a word is one)
+        for c in (c for s in l["spans"] for c in s["chars"]):
+            own += [[]] if c["c"].isspace() else []
+            if not c["c"].isspace():
+                own[-1].append(c)
+        words = [w for w in words if not (box.x0 - 1 < (w[0] + w[2]) / 2 < box.x1 + 1 and box.y0 < (w[1] + w[3]) / 2 < box.y1)] + [
+            (min(c["bbox"][0] for c in w), box.y0, max(c["bbox"][2] for c in w), box.y1, "".join(c["c"] for c in w)) for w in own if w]
     if ink_lines:
         hidden = _hidden_rects(page)
         words = [w for w in words if not _inside(fitz.Rect(w[:4]), hidden)]
