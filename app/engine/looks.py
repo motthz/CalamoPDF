@@ -298,8 +298,8 @@ def join(before, after):
     before = before.rstrip()
     if re.search(r"[^\W\d_][-\u00ad\u2010]$", before) and after[:1].isalpha():
         return (before[:-1] if after[0].islower() or before[-1] in "\u00ad\u2010" else before), ""      # (\u2010: put there by a browser)
-    if re.search(r"\w[-\u2010]$", before) and after[:1].isdigit():
-        return before, ""                           # a code, some years
+    if re.search(r"\w[-\u2010]$|\d\u2013$", before) and after[:1].isdigit():
+        return before, ""                           # a code, some years, from an hour to another
     return before, " "
 
 
@@ -709,10 +709,20 @@ def raised_number(spans):
         and some[0]["origin"][1] < some[1]["origin"][1] - some[1]["size"] * 0.12
 
 
+def set_right(rows):
+    """The name and the address of who writes, some short lines [(box, text)] against the right margin."""
+    ends, begins = ([q[k] for q, _ in rows] for k in (2, 0))
+    return len(rows) > 2 and all(re.match(r"\s*[^\Wa-zà-ÿ_]", t) for _, t in rows) and max(ends) - min(ends) < 0.8 and len({round(x / 2) for x in begins}) > 2 and max(ends) - min(begins) < 260
+
+
 def ended_by_hand(rows):
-    """Do these centred lines, [(box, text)], end where who wrote them wanted? One of them says so for all:
-    the first word of the next line would have fit in it."""
+    """Do these centred lines, or set at the right, [(box, text)], end where who wrote them wanted? One of
+    them says so for all: the first word of the next line would have fit in it."""
     wide = max(q[2] - q[0] for q, _ in rows)
+    if any(re.fullmatch(r"[\s._\u2026]{6,}", t) for _, t in rows):
+        return True                                 # who signs, over the dots
+    if set_right(rows):
+        return True
     for (p, _), (q, t) in zip(rows, rows[1:]):
         word = (t.split() or [""])[0]
         if word and p[2] - p[0] + (q[2] - q[0]) * (len(word) + 1) / len(t.strip()) <= wide + 0.5:

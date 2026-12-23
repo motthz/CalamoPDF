@@ -626,7 +626,7 @@ def _write_zone(word, zone, W, left, usable):
         if not any(o["fill"] or o["line"] for o in (last, c)) and all(it["kind"] == "text" and all(l["dir"][0] > 0.99 for l in it["block"]["lines"]) for it in c["items"]):
             rows = [e for it in c["items"] for e in _ends(it["block"]["lines"])]
             free = q.x0 - max(it["bbox"][2] for it in last["items"])
-            if len(rows) > 1 and _set(rows) == "right" and free > 30:
+            if len(rows) > 1 and (_set(rows) == "right" or min(e[2] for e in rows) > left + usable - 2) and free > 30:
                 cells[k] = dict(c, bbox=q + (-min(free * 0.4, 40), 0, 0, 0), right=True)
     for c, then in zip(cells, cells[1:] + [None]):
         a, b = c["bbox"].x0, c["bbox"].x1

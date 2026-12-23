@@ -23,7 +23,13 @@ def by_rows(items, box=lambda it: it, tol=4):
                 break
         else:
             rows.append([it])
-    return [it for row in rows for it in sorted(row, key=lambda it: box(it)[0])]
+
+    def at(row, it):
+        """One under another of its row (the name of who signs, a price) comes right after it."""
+        b = box(it)
+        over = min((box(o)[0] for o in row if o is not it and box(o)[3] <= b[1] + 1 and min(box(o)[2], b[2]) > max(box(o)[0], b[0])), default=b[0])
+        return over, b[1]
+    return [it for row in rows for it in sorted(row, key=lambda it: at(row, it) if len(row) > 2 else (box(it)[0], 0))]
 
 
 def write_text(tw, page, **how):

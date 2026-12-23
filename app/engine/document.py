@@ -1128,7 +1128,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         # by the top edge: what was written again is at the end of the page, not in its place
         tops = sorted(((_shown(page, b["bbox"]), b) for b in out if b.get("type") == 0), key=lambda t: t[0].y0)
         written = [_shown(page, l["bbox"]) for _, b in tops for l in b["lines"]]
-        from .looks import drawn_bullets
+        from .looks import drawn_bullets, set_right
         dots = [r for r, _ in drawn_bullets(page)] if len(tops) > 1 else []
         i = 0
         while i < len(tops):
@@ -1140,7 +1140,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 i += 1
                 continue
             rb, b = tops.pop(k)
-            lines = a["lines"][:-1] + [dict(a["lines"][-1], flows=True)] + b["lines"]
+            lines = a["lines"] + b["lines"]
+            if not set_right([(_shown(page, l["bbox"]), "".join(s["text"] for s in l["spans"])) for l in lines]):
+                lines[len(a["lines"]) - 1] = dict(a["lines"][-1], flows=True)
             out = self._as_one(out, [a, b], lines)
             tops[i] = (ra | rb, next(x for x in out if x.get("lines") is lines))
         from .looks import with_initials
@@ -1252,14 +1254,14 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _paragraph(lines, block_rect):
         """Join visual lines into paragraph text. Returns (text, styles, starts)
         where styles[i] is the span of char i and starts[j] the char offset of line j."""
-        from .looks import by_hand, ended_by_hand, raised_number
+        from .looks import by_hand, ended_by_hand, raised_number, set_right
         chars, styles, starts = [], [], []
         # an address: its lines are near to the same length, but they do not go on
         own = len(lines) > 2 and not any(l["flows"] for l in lines) and by_hand([(l["bbox"], l["text"]) for l in lines])
         if len(lines) == 2 and not lines[0]["flows"] and max(len(l["text"].strip()) for l in lines) < 31:       # two short things, not a title that goes on
             own = by_hand([(l["bbox"], l["text"]) for l in lines]) and not re.search(r"(?:^|\s)(?:[a-zà-ÿ]{1,3}|[a-z]{2,3}l[aeo]|degli|dagli|negli|sugli|agli)\s*$", lines[0]["text"])
         middle = [l["bbox"].x0 + l["bbox"].x1 for l in lines]
-        if 1 < len(lines) < 9 and not own and not any(l["flows"] for l in lines) and max(middle) - min(middle) < 5 \
+        if 1 < len(lines) < 9 and not own and not any(l["flows"] for l in lines) and (max(middle) - min(middle) < 5 or set_right([(l["bbox"], l["text"]) for l in lines])) \
                 and max(l["bbox"].x0 for l in lines) - min(l["bbox"].x0 for l in lines) > 4:
             own = ended_by_hand([(l["bbox"], l["text"]) for l in lines])
         heavy = lambda q: all(s["flags"] & 16 or "bold" in s["font"].lower() for s in q["spans"] if s["text"].strip())      # noqa: E731
@@ -1586,6 +1588,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         W = page.rect.width
         mid = lambda r, a=0.0, b=W: abs(r.x0 + r.x1 - a - b)                    # noqa: E731
         if q.x0 > W * 0.12 and mid(q) < 4 and any(mid(r) < 6 and r.x0 > W * 0.12 and abs(r.x0 - q.x0) > 2 for r in near):
+            return "center"
+        # in the middle of its cell, under a word as long as it is
+        sides = [x for x, y0, y1 in PG.bars(page) if y0 < (q.y0 + q.y1) / 2 < y1]
+        a, z = max((x for x in sides if x < q.x0 + 1), default=None), min((x for x in sides if x > q.x1 - 1), default=None)
+        if a is not None and z is not None and mid(q, a, z) < 1 and q.x0 - a > max((z - a) * 0.12, 8):
             return "center"
         # some lines almost as long as each other that end with the page, far from where the text begins
         far = [r.x1 for r in texts] + [r.x1 for r in (_shown(page, d["rect"]) for d in PG.drawings(page)) if W * 0.5 < r.width < W * 0.96]
