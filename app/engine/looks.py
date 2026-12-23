@@ -387,7 +387,7 @@ def side_bars(page, items, panels):
                and min(it["bbox"][3], r.y1) - max(it["bbox"][1], r.y0) > (it["bbox"][3] - it["bbox"][1]) * 0.8]
         # (it is of these texts only: not a line between two columns)
         if own and max(it["bbox"][3] for it in own) - min(it["bbox"][1] for it in own) > r.height * 0.45 and not any(
-                it["kind"] in ("text", "image") and 0 <= r.x0 - it["bbox"][2] < 60 and it["bbox"][1] < r.y1 and it["bbox"][3] > r.y0 for it in items):
+                it["kind"] in ("text", "image") and 0 <= r.x0 - it["bbox"][2] < 24 and it["bbox"][1] < r.y1 and it["bbox"][3] > r.y0 for it in items):
             for it in own:
                 it["block"] = dict(it["block"], bar=(wide, color, it["bbox"][0] - r.x1))
 
@@ -983,6 +983,30 @@ def as_read(session, pages=None):
     return other
 
 
+def _grids(page):
+    """[(box, [(box of the row, its text, True)])] of the ruled tables with cells of more lines (a timetable)."""
+    if page.rotation or len({round(x) for x, y0, y1 in PG.bars(page)}) < 3:
+        return []
+    from .export import _tables
+    out, written = [], None
+    for t in _tables(page):
+        written = page_lines(page) if written is None else written
+        cells = cells_of(written, [row.cells for row in t.rows])
+        most = max((len(c["lines"]) for r in cells for c in r if c), default=0)
+        if len(cells) < 3 or len(cells[0]) < 3 or None in cells[0] or not 1 < most < 5:
+            continue
+        rows = []
+        for r in cells:
+            own = [c for c in r if c]
+            if any(c["text"] for c in own):
+                box = fitz.Rect(t.bbox)
+                box.y0, box.y1 = min(c["bbox"].y0 for c in own), min(c["bbox"].y1 for c in own)
+                rows.append((box, "\t".join(" ".join(c["text"].split()) if c else "" for c in r).rstrip("\t"), True))
+        if rows:
+            out.append((fitz.Rect(t.bbox), rows))
+    return out
+
+
 def page_text(page):
     """The text of a page in the order it is read, a row of the page on a line: what is far
     apart on the row (the cells of a table, the sign of a list and its item) after a tab."""
@@ -1000,6 +1024,10 @@ def page_text(page):
             for r, _, _ in part:
                 box |= r
             blocks.append((box, part))
+    for box, rows in _grids(page):                  # cells of some lines each: a row of the table on a line all the same
+        inside = lambda r: fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2) in box      # noqa: E731,B023
+        blocks = [(b, [l for l in part if not inside(l[0])]) for b, part in blocks]
+        blocks = [(b, part) for b, part in blocks if part] + [(box, rows)]
     blocks = by_cards(page, blocks, lambda b: b[0], lambda b: tall([l[:2] for l in b[1]]))
     out, last, bars, met = [], None, None, []
     def parted(a, b):

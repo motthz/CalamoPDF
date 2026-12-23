@@ -311,7 +311,8 @@ def page_items(session, index, with_background=False):
                 continue
         # drawings made of lines (a logo, a chart, a stamp) that hold no text: they become pictures too
         drawings = []
-        fades = [r for r in PG.shades(page) if r.width > 12 and r.height > 12 and abs(r) < area * 0.5 and sum(abs(r & b) for b, _ in blocks) < abs(r) * 0.2]
+        fades = [r for r in PG.shades(page) if r.width > 12 and r.height > 12 and abs(r) < area * 0.5 and sum(abs(r & b) for b, _ in blocks) < abs(r) * 0.2
+                 and not any(LK.in_table(r, t) for t in trects)]
         if not scan:
             fades += LK.fractions(page, written, trects) + _schemes(s, page, index, [fitz.Rect(l["bbox"]) for _, b in blocks for l in b["lines"]], trects)
         pictures += [(r, _shot(page, r)) for r in fades]

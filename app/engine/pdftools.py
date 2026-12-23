@@ -756,7 +756,7 @@ class PdfToolsMixin:
                         filled_dark = d.get("fill") and sum(d["fill"][:3]) < 2.4
                         if not filled_dark:
                             boxes.append(r)
-        pictures = [fitz.Rect(q["bbox"]) for q in page.get_image_info()]
+        pictures = [fitz.Rect(q["bbox"]) for q in PG.pictures(page)]
         # little boxes in a row, one for each letter (a tax code): a single field
         boxes = PG.by_rows(boxes, tol=3)
         k = 0
@@ -1771,7 +1771,11 @@ class PdfToolsMixin:
                 if end:                             # every run where it is, also after a word in a little frame
                     own = (end[1] - end[0] - natural[k]) / text.count(" ") if text.count(" ") else 0.0
                     own = own if 0.05 < abs(own) < l["h"] * 2 else 0.0
-                    if text.strip():
+                    if text.strip() and own < -0.1 * s["size"]:         # (another font, a wider one: every letter nearer)
+                        closer = max((end[1] - end[0] - natural[k]) / len(text), -0.07 * s["size"])
+                        css += f";margin-left:{end[0] - at:.2f}pt;letter-spacing:{s.get('spread', 0) + closer:.2f}pt"
+                        at = end[0] + natural[k] + closer * len(text)
+                    elif text.strip():
                         css += f";margin-left:{end[0] - at:.2f}pt;word-spacing:{own:.2f}pt"
                         at = end[0] + natural[k] + own * text.count(" ")
                     else:

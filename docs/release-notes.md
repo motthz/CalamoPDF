@@ -41,6 +41,8 @@
 - **Documenti di trasporto e fatture senza linee tra le righe**: ogni merce è una riga sua in Word, in Excel e nelle modifiche alla tabella.
 - **Word**: il foglio colorato di un manifesto resta colorato, la barra accanto a un titolo o a una citazione resta; un'etichetta con il testo bianco su sfondo scuro in mezzo a una riga non diventa più invisibile.
 - **Testi un po' inclinati e maiuscoletti**: cambiandoli o traducendoli restano inclinati e in maiuscoletto (prima il vecchio titolo in maiuscoletto poteva restare sotto il nuovo); la scritta sotto un cerchio resta centrata.
+- **Curriculum, volantini e orari**: in Word le fasce di colore e le foto partono dal bordo del foglio; una tabella con una cella a strisce non esce più due volte; cambiando o traducendo le voci di un elenco i pallini disegnati le seguono.
+- **Solo testo**: le tabelle con celle su più righe (un orario, un calendario) escono una riga per riga di tabella, con ogni valore nella sua colonna.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

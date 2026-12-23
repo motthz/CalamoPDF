@@ -425,6 +425,19 @@ def drawings(page):
     return out[:len(one[0].get_drawings())]
 
 
+def pictures(page):
+    """page.get_image_info() without the pictures repeated as a pattern (the stripes behind a cell), which it
+    says are as large as all the page."""
+    all_ = page.get_image_info()
+    if not all_:
+        return all_
+    own = {(im[2], im[3]) for im in page.get_images(full=True)}
+    if all((i["width"], i["height"]) in own for i in all_):
+        return all_
+    written = bool(re.search(rb"\sBI\s.{1,400}?\sID\s", page.read_contents(), re.S))      # (in the page itself)
+    return [i for i in all_ if written or (i["width"], i["height"]) in own]
+
+
 def shades(page):
     """Where the page has a colour that fades into another one, or a picture repeated as a pattern or
     written in the page itself (no drawing of get_drawings, no picture with a number): the boxes, as displayed."""

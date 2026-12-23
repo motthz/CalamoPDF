@@ -1035,7 +1035,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if any(o is not b and len(o["lines"]) > 2 and abs(o["bbox"][0] - q[0]) < 2 and abs(o["bbox"][2] - q[2]) < (q[2] - q[0]) * 0.15 for o in texts):
                 continue                            # (the foot of a column)
             if pictures is None:
-                pictures = [im["bbox"] for im in page.get_image_info()] + [tuple(d["rect"]) for d in PG.drawings(page) if d["rect"].height > 14]
+                pictures = [im["bbox"] for im in PG.pictures(page)] + [tuple(d["rect"]) for d in PG.drawings(page) if d["rect"].height > 14]
             if not any(o[0] < q[2] + 250 and o[2] > q[0] + 2 and o[1] < q[3] and o[3] > q[1] for o in [t["bbox"] for t in texts if t is not b] + pictures):
                 for l in b["lines"][1:]:
                     l["item"] = True
@@ -1216,8 +1216,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if not l["flows"] and len(lines) < 5 and _OF_ADDRESS.match(lines[j + 1]["text"]):
                 full = False
             q, r = l["bbox"], lines[j + 1]["bbox"]
-            if lines[j + 1].get("item") or raised_number(lines[j + 1]["spans"]) or not l["flows"] and r.x0 - q.x1 > high * 1.5 and abs(l["spans"][-1]["origin"][1] - lines[j + 1]["spans"][0]["origin"][1]) < high * 0.35:
-                full = False                        # after a drawn dot, or on the other side of a blank to fill in
+            if lines[j + 1].get("item") or raised_number(lines[j + 1]["spans"]) or not l["flows"] and r.x0 - q.x1 > high * (0.5 if set(colour[0]).isdisjoint(colour[1]) and heavy(l) != heavy(lines[j + 1]) else 1.5) and abs(l["spans"][-1]["origin"][1] - lines[j + 1]["spans"][0]["origin"][1]) < high * 0.35:
+                full = False                        # after a drawn dot, on the other side of a blank to fill in, or (the dates) in another colour
             elif LIST_MARK.match(lines[0]["text"]):
                 if LIST_MARK.match(lines[j + 1]["text"]):
                     full = False                    # the next item of a list
@@ -1790,6 +1790,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     out.append((to(i) + m["left"], dy(r.y0), to(e) + m["right"], dy(r.y1)))
                 return out
             MK.place(page, marks, follow, _rgb(style["color"]) if style.get("color") else None)
+            if any(l.get("item") for l in lines) and not page.rotation and not pre:
+                self._dots_follow(page, lines, old, starts, pieces, trace, {start: y for _, y, _, _, start in reversed(writers)}, len(new_text), redact)
             whole = fitz.Rect(brect)
             for x, y, runs, wider, _ in writers:
                 whole |= fitz.Rect(x, y - lh * 0.6, x + self._measure(page, runs, style) + wider * sum(t.count(" ") for t, _ in runs), y + lh * 0.3)
@@ -1809,6 +1811,42 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 if beside or any(over(r, q) and not over(brect, q) and not q.contains(r) for r in line for q in near):
                     res["warning"] = "Il testo è più lungo dell'originale e finisce sopra quello accanto."
             return res
+
+    @staticmethod
+    def _dots_follow(page, lines, old, starts, pieces, trace, rows, end, redact):
+        """The dots drawn before the items of a list go where their items are now, and with one taken away
+        goes its own. rows: {first character: how high} of the lines written again."""
+        from .looks import drawn_bullets
+        dots, todo, like, given = [r for r, _ in drawn_bullets(page)], {}, None, set()
+        for k, l in enumerate(lines):
+            if k and old[starts[k] - 1] != "\n" or l["bbox"] not in redact:
+                continue
+            q, high = l["bbox"], l["bbox"].height
+            own = [r for r in dots if 0 < q.x0 - r.x1 < high * 1.6 and q.y0 + high * 0.2 < (r.y0 + r.y1) / 2 < q.y1 - high * 0.1]
+            if not own:
+                continue
+            stop = next((s for s, m in zip(starts[k + 1:], lines[k + 1:]) if old[s - 1] == "\n"), len(old) + 1)
+            at = next((a for a, b in zip(pieces, pieces[1:] + [end + 1]) if any(o is not None and starts[k] <= o < stop - 1 for o in trace.origin[a:b])), None)
+            like, given = like or (own[0], l["base"]), given | {at}
+            y = min((v for s, v in rows.items() if at is not None and s >= at and s < next((p for p in pieces if p > at), end + 1)), default=None)
+            if at is None and k:
+                todo.setdefault(None, []).extend(own)
+            elif y is not None and abs(y - l["base"]) > 0.3:
+                todo.setdefault(round(y - l["base"], 2), []).extend(own)
+        drawn = PG.drawings(page)
+        look = next((d for d in drawn if like and d.get("fill") and max(abs(a - b) for a, b in zip(_shown(page, d["rect"]), like[0])) < 0.2), None)
+        for a, b in zip(pieces, pieces[1:] + [end + 1]) if look else ():       # one more item, one more dot
+            y = min((v for s, v in rows.items() if a <= s < b), default=None)
+            if y is not None and a not in given and not any(o is not None for o in trace.origin[a:b - 1]):
+                r = _unrot(page, like[0] + (0, y - like[1], 0, y - like[1]))
+                (page.draw_oval if look["items"][0][0] == "c" else page.draw_rect)(r, color=None, fill=look["fill"])
+        where = {}
+        for dy, own in todo.items():                # (all found before any is moved)
+            for k, d in enumerate(drawn):
+                if any(max(abs(a - b) for a, b in zip(_shown(page, d["rect"]), r)) < 0.2 for r in own):
+                    where.setdefault(dy, []).append(k)
+        for dy, mine in sorted(where.items(), key=lambda t: t[0] is None):
+            LIFT.drawings(page, mine, None if dy is None else fitz.Matrix(1, 0, 0, 1, 0, dy))
 
     @staticmethod
     def _shrink(r):

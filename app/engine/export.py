@@ -605,7 +605,7 @@ def _write_zone(word, zone, W, left, usable):
                 mar.append(e)
             part.append(mar)
         if c["fill"] or c["line"]:
-            tbl.rows[0].height = Pt(max(min(box.height, W * 1.2, _tallest(word)), tbl.rows[0].height.pt if tbl.rows[0].height else 0))        # at least
+            tbl.rows[0].height = Pt(max(min(box.height, W * 1.2 if word.part.document.sections[-1].top_margin else box.height, _tallest(word)), tbl.rows[0].height.pt if tbl.rows[0].height else 0))        # at least
         first._p.getparent().remove(first._p)
         texts = [it for it in c["items"] if it["kind"] == "text" and all(l["dir"][0] > 0.99 for l in it["block"]["lines"])]
         ends = [_ends(it["block"]["lines"]) for it in texts]
@@ -765,6 +765,7 @@ def _margins(session, first, run=None):
         W, H = page.rect.width, page.rect.height
         if abs(W - size.width) > 1 or abs(H - size.height) > 1:
             break
+        last = pi + 1
         turn = fitz.Matrix(page.rotation)           # (what is written upwards or across the page has its own place)
         boxes = [_on_page(page, b["bbox"]) for b in page.get_text("dict", flags=LK.FLAGS)["blocks"] if b.get("type") == 0
                  and any(s["text"].strip() for l in b["lines"] for s in l["spans"]) and any((fitz.Point(l["dir"]) * turn).x > 0.99 for l in b["lines"])]
@@ -772,14 +773,26 @@ def _margins(session, first, run=None):
             if v["all"] or pi != first:
                 boxes = [q for q in boxes if (q[3] > v["high"] + 1 if side == "top" else q[1] < v["high"] - 1)]
         boxes += [l["bbox"] for l in session.ink.get(pi, []) if (l.get("text") or "").strip()]
-        boxes += [q for q in (_on_page(page, im["bbox"]) for im in page.get_image_info()) if 0 < abs(q) < W * H * 0.5]
+        boxes += [q for q in (_on_page(page, im["bbox"]) for im in PG.pictures(page)) if 0 < abs(q) < W * H * 0.5]
         if boxes:
             room = (min(q[0] for q in boxes), min(q[1] for q in boxes), W - max(q[2] for q in boxes), H - max(q[3] for q in boxes))
             if room[2] > room[0] + 4 and any(abs((q[0] + q[2]) / 2 - W / 2) < 1.5 and q[0] > room[0] + 4 for q in boxes):
                 room = (room[0], room[1], room[0], room[3])        # a title in the middle of the page: as much room on both sides
             out = [min(a, b) for a, b in zip(out, room)] if out else room
     out = out or (40, 40, 40, 40)
-    return tuple(min(max(v, 18), k * 0.3) for v, k in zip(out[:3], (size.width, size.height, size.width))) + (out[3],)
+    out = tuple(min(max(v, 18), k * 0.3) for v, k in zip(out[:3], (size.width, size.height, size.width))) + (out[3],)
+    # a band of colour from the very top of every page (a slide, a curriculum) begins there in Word too
+    if "top" not in (run or {}):
+        for pi in range(first, last):
+            page = doc[pi]
+            painted = [_on_page(page, d["rect"]) for d in PG.drawings(page) if d.get("fill") and min(d["fill"]) < 0.985 and LK._solid(d)] + PG.shades(page) \
+                + [_on_page(page, im["bbox"]) for im in PG.pictures(page)]
+            painted = [r for r in painted if r.y0 < 1.5 and r.height > 20 and r.width > page.rect.width * 0.15]
+            if not painted:
+                break
+        else:
+            out = (out[0], 0, out[2], -1 if last == first + 1 and "foot" not in (run or {}) and any(r.y1 > size.height - 1.5 for r in painted) else out[3])
+    return out
 
 
 PAGE = "\ue0f1"                                     # stands for the number of the page
@@ -859,7 +872,7 @@ def _running(session, first):
                 break
     # pictures there (a logo) stay with their text, in the page
     for pi, _ in pages:
-        for im in doc[pi].get_image_info():
+        for im in PG.pictures(doc[pi]):
             q = _on_page(doc[pi], im["bbox"])
             if abs(q) < size.width * size.height * 0.5:
                 if "top" in out and q.y0 < out["top"]["high"]:
@@ -1232,7 +1245,7 @@ def to_docx(session, path, progress=None):
         if pi == 0 or sec is not known:
             running, began = _running(session, pi), pi
             left, high, right, low = _margins(session, pi, running)
-            sec.top_margin, sec.bottom_margin = Pt(high), Pt(min(max(low * 0.5, 14), 40))
+            sec.top_margin, sec.bottom_margin = Pt(high), Pt(min(max(low * 0.5, 14), 40) if low >= 0 else 0)
             sec.left_margin, sec.right_margin, known = Pt(left), Pt(right), sec
             around = frame(doc[pi]) if not info["scan"] else None
             if around:

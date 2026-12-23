@@ -331,7 +331,7 @@ class GraphicsMixin:
     @staticmethod
     def _is_scan(page):
         area = abs(page.rect)
-        return any(abs(fitz.Rect(i["bbox"]) & fitz.Rect(page.mediabox)) > area * 0.5 for i in page.get_image_info())
+        return any(abs(fitz.Rect(i["bbox"]) & fitz.Rect(page.mediabox)) > area * 0.5 for i in PG.pictures(page))
 
     def graphics(self, index):
         """The elements of a page that are not text: [{id, kind, label, bbox}] in displayed
