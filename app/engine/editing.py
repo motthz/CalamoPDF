@@ -167,6 +167,7 @@ class EditingMixin:
             self._checkpoint()
             PG.copy_pages(PG.settle(other), list(range(m)), self.doc, at)
             PG.add_toc(self.doc, other, list(range(m)), at)
+            self._name_copies(range(at, at + m))
             order = list(range(at)) + [None] * m + list(range(at, n))
             self._reorder(order)
             return {**self.info(), "added": m, "at": at}
@@ -207,10 +208,29 @@ class EditingMixin:
         with self.lock:
             self._checkpoint()
             n = len(self.doc)
-            self.doc.fullcopy_page(index, index + 1 if index + 1 < n else -1)
+            if any(a[1] == fitz.PDF_ANNOT_WIDGET for a in self.doc[index].annot_xrefs()):
+                # its fields are fields of their own, known to the form
+                PG.copy_pages(fitz.open(stream=self.doc.tobytes(), filetype="pdf"), [index], self.doc, index + 1, same=True)
+                self._name_copies(range(index + 1, index + 2))
+            else:
+                self.doc.fullcopy_page(index, index + 1 if index + 1 < n else -1)
             order = list(range(index + 1)) + [None] + list(range(index + 1, n))
             self._reorder(order)
             return self.info()
+
+    def _name_copies(self, pages):
+        """The fields of pages just copied here whose name was taken: "Nome [41]" is "Nome 2"."""
+        taken = None
+        for i in pages:
+            for x in [a[0] for a in self.doc[i].annot_xrefs() if a[1] == fitz.PDF_ANNOT_WIDGET]:
+                top = self._holder(x)
+                name = self.doc.xref_get_key(top, "T")[1]
+                base = re.sub(r" \[\d+\]$", "", name)
+                if base == name or self.doc.xref_get_key(top, "Parent")[0] == "xref":
+                    continue
+                taken = taken if taken is not None else self._field_names()
+                if base in taken:
+                    self.doc.xref_set_key(top, "T", fitz.get_pdf_str(self._unique_name(base, taken)))
 
     # ================================================================== objects on the page
     def _annot_by_id(self, page, xref):

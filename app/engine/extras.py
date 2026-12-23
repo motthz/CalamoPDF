@@ -77,9 +77,10 @@ class ExtrasMixin:
             if not pages:
                 raise RuntimeError("Nessuna pagina da copiare.")
             self._checkpoint()
-            PG.copy_pages(src, pages, self.doc, at)
+            PG.copy_pages(src, pages, self.doc, at, same=other is self)
             if other is not self:
                 PG.add_toc(self.doc, src, pages, at)
+            self._name_copies(range(at, at + len(pages)))
             self._reorder(list(range(at)) + [None] * len(pages) + list(range(at, n)))
             return {**self.info(), "added": len(pages), "at": at}
 

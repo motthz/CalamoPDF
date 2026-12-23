@@ -620,10 +620,12 @@ def _same(a, b):
     return all(abs(x - y) < 1.5 for x, y in zip(a, b))
 
 
-def _relink(src, out, pages, at):
+def _relink(src, out, pages, at, same=False):
     """The links between the copied pages, that insert_pdf leaves behind when the pages come
-    one at a time."""
-    where = {p: k for k, p in reversed(list(enumerate(pages)))}
+    one at a time. same: src is out as it was, so the links to its other pages are kept too."""
+    where = {p: at + k for k, p in reversed(list(enumerate(pages)))}
+    if same:
+        where = {p: where.get(p, p if p < at else p + len(pages)) for p in range(len(src))}
     for k, p in enumerate(pages):
         page, new = src[p], None
         for l in page.get_links():
@@ -638,7 +640,7 @@ def _relink(src, out, pages, at):
                 continue
             box = fr * ~ctm(new)
             rect = "[%g %g %g %g]" % tuple(box.normalize())
-            to, target = l.get("to"), out[at + where[t]]
+            to, target = l.get("to"), out[where[t]]
             y = "null"
             if to is not None and not target.rotation:
                 y = "%g" % (fitz.Point(to) * ~target.transformation_matrix).y
@@ -648,10 +650,10 @@ def _relink(src, out, pages, at):
             out.reload_page(new)
 
 
-def copy_pages(src, pages, out, at=None, join=False):
+def copy_pages(src, pages, out, at=None, join=False, same=False):
     """Pages of a document into another (before page `at`; at the end if None), with the links
     between them. Pages in a row go together. join: fields with the same name are the same
-    field (pages of one form), not two."""
+    field (pages of one form), not two. same: src is a copy of out."""
     at = len(out) if at is None or at >= len(out) else at
     k = 0
     while k < len(pages):
@@ -662,7 +664,7 @@ def copy_pages(src, pages, out, at=None, join=False):
         insert(out, src, from_page=pages[k], to_page=pages[k + n - 1], start_at=pos if pos < len(out) else -1,
                annots=True, links=True, join_duplicates=join)
         k += n
-    _relink(src, out, pages, at)
+    _relink(src, out, pages, at, same)
     return at
 
 

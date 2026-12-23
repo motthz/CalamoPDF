@@ -1801,6 +1801,28 @@ def t_radio_group():
     ok("scelta singola: dopo il salvataggio", [(x["name"], x["value"]) for x in again.fields()] == [("Genere", False), ("Genere", True)])
 
 
+def t_copied_form_page():
+    """A form page duplicated: fields of its own that the form knows, and the same links."""
+    d = fitz.open()
+    for k in range(3):
+        d.new_page().insert_text((60, 60), f"Pagina {k}")
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    s.add_field(1, "text", [60, 100, 200, 120], "Nome")
+    s.add_field(1, "radio", [60, 140, 72, 152], "Sesso")
+    s.add_field(1, "radio", [90, 140, 102, 152], "Sesso")
+    s.add_link(1, [60, 200, 160, 220], None, 2)
+    s.fill_fields([{"page": 1, "id": s.fields()[0]["id"], "value": "Ada"}, {"page": 1, "id": s.fields()[1]["id"], "value": True}])
+    s.duplicate_page(1)
+    ok("pagina di modulo duplicata: nomi", [x["name"] for x in s.fields(2)] == ["Nome 2", "Sesso 2", "Sesso 2"], [x["name"] for x in s.fields(2)])
+    s.fill_fields([{"page": 2, "id": s.fields(2)[0]["id"], "value": "Eva"}, {"page": 2, "id": s.fields(2)[2]["id"], "value": True}])
+    ok("pagina di modulo duplicata: una non cambia l'altra", [[x["value"] for x in s.fields(i)] for i in (1, 2)] == [["Ada", True, False], ["Eva", False, True]])
+    listed = s.doc.xref_get_key(s.doc.pdf_catalog(), "AcroForm")[1]
+    ok("pagina di modulo duplicata: il modulo la conosce", all(f"{s._holder(x['id'])} 0 R" in listed for x in s.fields()), listed)
+    s.insert_from(s, [1], 0)
+    ok("pagina copiata: i collegamenti restano", [[l["page"] for l in s.links(i)] for i in (0, 2, 3)] == [[4], [4], [4]], [s.links(i) for i in range(5)])
+
+
 def t_empty_comment():
     """A note can be emptied; nothing of a highlight's own words is left under a black box."""
     d = fitz.open()
@@ -2075,7 +2097,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo di carta", t_paper_form), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo di carta", t_paper_form), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

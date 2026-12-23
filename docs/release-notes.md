@@ -52,6 +52,7 @@
 - **Intestazioni e piè di pagina lunghi**: uscivano tagliati dai bordi della pagina. Ora si stringono un poco e, se serve, vanno a capo.
 - **Riconosci i campi** nei moduli di carta: i campi prendono il nome giusto anche quando le righe da riempire sono attaccate alla scritta o il riquadro è lontano, e le caselle da una lettera (codice fiscale) diventano un campo solo, invece di sedici caselle di spunta. Un campo con un massimo di lettere non ne accetta di più, e un campo svuotato resta vuoto (prima tornava il testo di prima).
 - **Scelta singola** nei moduli: i pulsanti nascevano già scelti, tutti insieme, e negli altri lettori PDF si accendevano insieme. Ora se ne sceglie uno alla volta ovunque, e cambiando nome al gruppo lo cambiano tutti.
+- **Duplicare o copiare una pagina di modulo**: i campi della copia sono indipendenti e funzionano in ogni lettore, con un nome chiaro («Nome 2»); i collegamenti alle altre pagine restano.
 - **Note**: si possono svuotare, e *Oscura* toglie anche le parole copiate nel commento di un'evidenziazione coperta solo in parte.
 - **Oscurare e Gomma**: cancellavano anche pezzi delle righe sopra e sotto quella scelta. Ora tolgono solo quello che è coperto, e il riquadro nero è alto quanto le lettere.
 - **Dati sensibili**: IBAN, telefoni, carte, email e nomi spezzati su due righe non erano trovati, o solo in parte, e restavano leggibili dopo l'oscuramento. Ora sono presi interi, anche con «fi» scritto come un segno solo e con l'apostrofo tipografico.
