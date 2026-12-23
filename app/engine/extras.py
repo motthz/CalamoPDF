@@ -137,7 +137,7 @@ class ExtrasMixin:
                         if part:
                             rows.append((functools.reduce(lambda r, l: r | l[0], part, fitz.Rect(part[0][0])), part))
                 rows = LK.reading_order(rows, lambda b: b[0], lambda b: LK.tall(b[1]))
-                return [{"text": re.sub(r"(?<=[^\W\d_])- (?=[a-zà-ÿ])", "", " ".join(q[1] for q in t)), "bbox": list(r), "kind": "text"} for r, t in rows]
+                return [{"text": re.sub(r"(?<=[^\W\d_])[-\u2010] (?=[a-zà-ÿ])", "", " ".join(q[1] for q in t)), "bbox": list(r), "kind": "text"} for r, t in rows]
             else:            # without a reading, a scanner's own OCR layer is what there is to read
                 words = [w for w in words if not any(abs(w[0] & h) > abs(w[0]) * 0.5 for h in hidden)]
         # words of a line, cut where a wide gap separates two columns

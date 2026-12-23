@@ -174,14 +174,14 @@ def join(before, after):
     """(the text before, what joins it to the text after) for two lines of one paragraph: a word cut
     at the end of a line is put together, Emilia-Romagna keeps its hyphen."""
     before = before.rstrip()
-    if re.search(r"[^\W\d_][-\u00ad]$", before) and after[:1].isalpha():
-        return (before[:-1] if after[0].islower() or before[-1] == "\u00ad" else before), ""
+    if re.search(r"[^\W\d_][-\u00ad\u2010]$", before) and after[:1].isalpha():
+        return (before[:-1] if after[0].islower() or before[-1] in "\u00ad\u2010" else before), ""      # (\u2010: put there by a browser)
     return before, " "
 
 
 def cut_word(before, after):
     """Does the line before end in the middle of a word?"""
-    return bool(re.search(r"[^\W\d_]{2}[-\u00ad]\s*$", before)) and after[:1].islower()
+    return bool(re.search(r"[^\W\d_]{2}[-\u00ad\u2010]\s*$", before)) and after[:1].islower()
 
 
 def _cell_joins(lines, box):
@@ -278,6 +278,45 @@ def table_line(page, box):
     return max(found, key=found.get) if found else None
 
 
+def with_initials(blocks):
+    """The blocks of get_text "dict" with the big first letter of an article, many lines high, in
+    the word it begins. The lines beside it know where it stands ("from")."""
+    lines = [(k, l) for k, b in enumerate(blocks) for l in b.get("lines", []) if l["dir"][0] > 0.99 and l["spans"]]
+    size = lambda l: max(s["size"] for s in l["spans"])      # noqa: E731
+    say = lambda l: "".join(s["text"] for s in l["spans"]).strip()      # noqa: E731
+    gone, new = set(), {}
+    for _, big in lines:
+        if len(say(big)) != 1 or not say(big).isupper():
+            continue
+        r, high = big["bbox"], size(big)
+        beside = [(k, l) for k, l in lines if l is not big and 1.8 < high / size(l) < 9 and -1 < l["bbox"][0] - r[2] < high * 0.35
+                  and r[1] - high * 0.2 < (l["bbox"][1] + l["bbox"][3]) / 2 < r[3]]
+        first = min(beside, key=lambda t: t[1]["bbox"][1], default=None)
+        rows = [l for k, l in lines if first and k == first[0] and l is not big and abs(l["bbox"][0] - first[1]["bbox"][0]) < 2
+                and (l["bbox"][1] + l["bbox"][3]) / 2 < r[3] + size(l)]
+        if len(rows) < 2 or not re.match(r"['\u2019]?[^\W\d_]", say(first[1])):
+            continue
+        gone.add(id(big))
+        for l in rows:
+            new[id(l)] = dict(l, **{"from": r[0]})
+        l = first[1]
+        new[id(l)].update(initial=say(big), spans=[dict(l["spans"][0], text=say(big) + l["spans"][0]["text"].lstrip())] + l["spans"][1:])
+    if not gone:
+        return blocks
+    out = []
+    for b in blocks:
+        if b.get("lines"):
+            b = dict(b, lines=[new.get(id(l), l) for l in b["lines"] if id(l) not in gone])
+            if not b["lines"]:
+                continue
+            box = fitz.Rect(b["lines"][0]["bbox"])
+            for l in b["lines"]:
+                box |= l["bbox"]
+            b["bbox"] = tuple(box)
+        out.append(b)
+    return out
+
+
 def one_line(row):
     """The line made by these pieces of a row (get_text "dict", with their "chars" or None)."""
     spans, chars = [], []
@@ -363,7 +402,8 @@ def stretched(lines, box, one):
         x0, x1 = box(row[0])[0], box(row[-1])[2]
         near = [(box(r[0])[0], box(r[-1])[2]) for r in rows[max(k - 1, 0):k + 2] if r is not row and len(r) == 1]
         if gaps and max(gaps) - min(gaps) < high * 0.35 and max(gaps) < high * (4 if len(gaps) > 1 else 2.5) \
-                and any(abs(x1 - b) < 1.5 and -1.5 < x0 - a < high * 4 for a, b in near):
+                and any(abs(x1 - b) < 1.5 and -1.5 < x0 - a < high * 4 or
+                        len(gaps) > 1 and max(gaps) - min(gaps) < 0.5 and abs(x0 - a) < 1 and b < x1 for a, b in near):
             out.append(one(row))
         else:
             out += row
@@ -576,7 +616,7 @@ def page_text(page):
     """The text of a page in the order it is read, a row of the page on a line: what is far
     apart on the row (the cells of a table, the sign of a list and its item) after a tab."""
     blocks, turn = [], fitz.Matrix(page.rotation)
-    for b in PG.close_cells(page, PG.together(page.get_text("dict", flags=FLAGS), page, FLAGS)["blocks"], FLAGS):      # (get_text(sort=True) is 16 times slower)
+    for b in with_initials(PG.close_cells(page, PG.together(page.get_text("dict", flags=FLAGS), page, FLAGS)["blocks"], FLAGS)):      # (get_text(sort=True) is 16 times slower)
         lines = []
         for l in b.get("lines", []):
             text = plain("".join(s["text"] for s in l["spans"])).strip()

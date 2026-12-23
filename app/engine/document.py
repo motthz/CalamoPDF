@@ -340,6 +340,8 @@ def _other_side(page, b):
     rows = stretched(b["lines"], lambda l: l["bbox"], lambda row: dict(one_line(row), row=row))
     parts = [[q for l in g for q in l.get("row", [l])] for g in apart(rows)]
     out = []
+    if len(parts) == 1 and all(len("".join(s["text"] for s in l["spans"]).strip()) == 1 and l["spans"][0]["size"] > 20 for l in b["lines"]):
+        parts = [[l] for l in b["lines"]]           # the big first letters of two articles side by side
     for g in parts if len(parts) > 1 else []:
         r = fitz.Rect(g[0]["bbox"])
         for l in g:
@@ -971,7 +973,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             lines = a["lines"][:-1] + [dict(a["lines"][-1], flows=True)] + b["lines"]
             out = self._as_one(out, [a, b], lines)
             tops[i] = (ra | rb, next(x for x in out if x.get("lines") is lines))
-        return out
+        from .looks import with_initials
+        return with_initials(out) if comments and not page.rotation else out
 
     @staticmethod
     def _as_one(blocks, parts, lines):
@@ -992,6 +995,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
 
     def _continues(self, page, a, b):
         """Is block b the rest of the paragraph a?"""
+        from .looks import cut_word
         ra, rb = _shown(page, a["bbox"]), _shown(page, b["bbox"])
         la, lb = self._line_list(a, page), self._line_list(b, page)
         if not la or not lb:
@@ -1016,7 +1020,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             word = first["text"].split(" ")[0]
             if len(la) < 2 or not word[:1].isalpha() or A.width + B.width * (len(word) + 1) / len(first["text"]) < wide:
                 return False
-        if A.width < size * 15 or A.width < wide * 0.75:
+        if A.width < size * (8 if len(la) > 1 or cut_word(text, first["text"]) else 15) or A.width < wide * 0.75:
             return False
         if abs(ra.x0 - rb.x0) < 1.5 and abs(A.x0 - ra.x0) < 1.5 and abs(B.x0 - ra.x0) < 1.5:
             # from the left edge: the line above has no room for more
@@ -1054,7 +1058,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             while chars and chars[-1] == " ":
                 chars.pop()
                 styles.pop()
-            if full and txt.endswith("-") and len(txt) > 1 and txt[-2].isalpha():
+            if full and txt.endswith(("-", "\u2010")) and len(txt) > 1 and txt[-2].isalpha():
                 chars.pop()
                 styles.pop()
             elif full:

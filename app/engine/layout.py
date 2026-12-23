@@ -239,8 +239,11 @@ def page_items(session, index, with_background=False):
                     lb = _shown(page, fitz.Rect(l["bbox"]))
                     # line by line: what is right under a table comes in the same block as its rows
                     if not any(LK.in_table(lb, tr) for tr in trects):
-                        lines.append(dict(l, spans=spans, bbox=tuple(lb), dir=tuple(fitz.Point(l["dir"]) * turn),
-                                          chars=looks.get(tuple(round(v, 1) for v in lb))))
+                        chars = looks.get(tuple(round(v, 1) for v in lb))
+                        if chars and l.get("initial"):
+                            c = chars[0]
+                            chars = [(l["initial"], fitz.Rect(l["from"], c[1].y0, c[1].x0, c[1].y1), *c[2:])] + chars
+                        lines.append(dict(l, spans=spans, bbox=(l.get("from", lb.x0), *tuple(lb)[1:]), dir=tuple(fitz.Point(l["dir"]) * turn), chars=chars))
             if not lines:
                 continue
             if all(l["dir"][0] > 0.99 for l in lines):
