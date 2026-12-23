@@ -120,7 +120,7 @@ def _paragraphs(b, upright):
             room = wide - (p[2] - p[0]) if middle else right - p[2]
             if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= p[2] - 2:       # the same row of the page
                 out[-1].append(("\t" if alone or q[0] - p[2] > h * (0.5 if LK.odd(prev, l) else 0.9) else " ", l))
-            elif own or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
+            elif own or l.get("item") or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
                 out[-1].append((" ", l))

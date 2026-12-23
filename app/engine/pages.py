@@ -695,6 +695,18 @@ def wide_words(page, term):
     return out
 
 
+def state(page):
+    """What tells if the drawings and the text of a page have changed; None where it cannot be told
+    in a moment (comments, fields, and pieces kept elsewhere)."""
+    if page.first_annot is not None or page.first_widget is not None or page.get_xobjects():
+        return None
+    try:
+        key = [page.parent.xref_get_key(page.xref, k) for k in ("Resources", "MediaBox", "CropBox", "Rotate")]
+        return id(page.parent), page.xref, page.rotation, hash(page.read_contents()), str(key), str(page.parent.get_layer())
+    except (RuntimeError, ValueError):
+        return None
+
+
 def table_page(page):
     """The page where to look for tables: find_tables() takes comments for lines of a table, and
     on a turned page it changes the page itself. A copy, so, without comments and straight: the

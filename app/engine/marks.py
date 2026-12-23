@@ -19,10 +19,10 @@ def _shown(page, r):
 
 def _chars(page, flags):
     """{box of a line: [(x0, x1, origin) of its characters]}, displayed coordinates."""
-    out = {}
+    out, m = {}, page.rotation_matrix
     for b in PG.text(page, "rawdict", flags)["blocks"]:
         for l in b.get("lines", []):
-            boxes = [(_shown(page, c["bbox"]), (fitz.Point(c["origin"]) * page.rotation_matrix).x) for s in l["spans"] if s.get("alpha", 255) > 0 for c in s["chars"]]
+            boxes = [(fitz.Rect(c["bbox"]) * m, (fitz.Point(c["origin"]) * m).x) for s in l["spans"] if s.get("alpha", 255) > 0 for c in s["chars"]]
             out[tuple(round(v, 1) for v in _shown(page, l["bbox"]))] = [(r.x0, r.x1, x) for r, x in boxes]
     return out
 
@@ -368,7 +368,10 @@ def _stripes(page, fills, drawn):
             end = b[0][1].y1
             foot = [w for w in words if end - 1 < w.y0 and w.y1 < end + (low - top) * 1.1 and a[0][1].x0 < w.x1 and w.x0 < max(c[1].x1 for c in a)]
             if sum(any(c[1].x0 - 1 < w.x0 and w.x1 < c[1].x1 + 1 for w in foot) for c in b) > 1:
-                between.append((end, end + low - top))
+                # down to the line drawn under it, if there is one
+                line = min((d["rect"].y1 for d in drawn if d["rect"].height < 3 and end + 6 < d["rect"].y1 < end + (low - top) * 1.1 + 2
+                            and d["rect"].width > (max(c[1].x1 for c in a) - a[0][1].x0) * 0.9), default=None)
+                between.append((end, line or end + low - top))
         for y0, y1 in between:
             for k, r, _ in a:
                 box = fitz.Rect(r.x0, y0, r.x1, y1)
@@ -379,7 +382,7 @@ def _stripes(page, fills, drawn):
 def _columns_again(page, t):
     """A table drawn without the lines between the cells of some rows (as the styles of Word do on
     alternate rows): such a row has its cells too, if what is written in it is lined up with the
-    columns of the others."""
+    columns of the others, or in the middle of its cells."""
     n = t.col_count
     full = [row.cells for row in t.rows if all(row.cells)]
     if n < 2 or len(full) < 2 or len(full) == len(t.rows):
@@ -404,7 +407,8 @@ def _columns_again(page, t):
                 continue
             new = [(full[0][j][0], c[1], full[0][j][2], c[3]) for j in range(k, last + 1)]
             said = [ends(q) for q in new]
-            if None not in said and all(said) and all(any(abs(e[0] - o[0]) < 2 or abs(e[1] - o[1]) < 2 for o in known[k + j]) for j, e in enumerate(said)):
+            if None not in said and all(said) and all(
+                    abs(e[0] + e[1] - new[j][0] - new[j][2]) < 4 or any(abs(e[0] - o[0]) < 2 or abs(e[1] - o[1]) < 2 for o in known[k + j]) for j, e in enumerate(said)):
                 cells[k:last + 1] = new
         rows.append(SimpleNamespace(cells=cells))
     return SimpleNamespace(bbox=t.bbox, rows=rows, row_count=t.row_count, col_count=n)

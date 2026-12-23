@@ -997,7 +997,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _items(page, blocks):
         """Mark ("item") the lines that begin on their own though they look like the end of a sentence:
         those after a dot drawn on the page, and the lines of some code in a text."""
-        from .looks import drawn_bullets, even
+        from .looks import cut_word, drawn_bullets, even
         some = [b for b in blocks if b.get("type") == 0 and len(b["lines"]) > 1 and all(l["dir"][0] > 0.99 for l in b["lines"])]
         if not some or page.rotation:
             return
@@ -1015,12 +1015,47 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 high = q[3] - q[1]
                 if any(0 < q[0] - r.x1 < high * 1.6 and q[1] + high * 0.2 < (r.y0 + r.y1) / 2 < q[3] - high * 0.1 for r in dots):
                     l["item"] = True
+        # a few short lines where the text of the page goes much further to the right were ended by hand
+        for b in some:                              # (and a line to sign on is a line)
+            for k, l in enumerate(b["lines"]):
+                if re.fullmatch(r"[\s_]{6,}", "".join(s["text"] for s in l["spans"])):
+                    for m in b["lines"][max(k, 1):k + 2]:
+                        m["item"] = True
+        texts = [b for b in blocks if b.get("type") == 0 and b["lines"] and b["lines"][0]["dir"][0] > 0.99]
+        pictures = None
+        for b in some:
+            q, say = b["bbox"], ["".join(s["text"] for s in l["spans"]).strip() for l in b["lines"]]
+            if len(say) > 4 or any(cut_word(x, y) for x, y in zip(say, say[1:])):
+                continue
+            if not any(o is not b and len(o["lines"]) > 1 and abs(o["bbox"][0] - q[0]) < 2 and o["bbox"][2] - o["bbox"][0] > 2.2 * (q[2] - q[0])
+                       and abs(o["lines"][0]["spans"][0]["size"] - b["lines"][0]["spans"][0]["size"]) < 1.5 for o in texts if o["lines"][0]["spans"] and b["lines"][0]["spans"]):
+                continue
+            if any(o is not b and len(o["lines"]) > 2 and abs(o["bbox"][0] - q[0]) < 2 and abs(o["bbox"][2] - q[2]) < (q[2] - q[0]) * 0.15 for o in texts):
+                continue                            # (the foot of a column)
+            if pictures is None:
+                pictures = [im["bbox"] for im in page.get_image_info()] + [tuple(d["rect"]) for d in PG.drawings(page) if d["rect"].height > 14]
+            if not any(o[0] < q[2] + 250 and o[2] > q[0] + 2 and o[1] < q[3] and o[3] > q[1] for o in [t["bbox"] for t in texts if t is not b] + pictures):
+                for l in b["lines"][1:]:
+                    l["item"] = True
 
     def _text_blocks(self, page, flags=None, comments=False):
         """The blocks of the page (get_text "dict"). MuPDF now and then cuts a paragraph in two
         in the middle of a sentence, and takes every line of a centred one for a paragraph:
         the parts are put together again. comments: also what fields and text boxes say."""
         flags = self.TEXT_FLAGS if flags is None and not comments else flags
+        state = PG.state(page)
+        state = state and (state, flags, comments, str(self.__dict__.get("_wholes", {}).get(page.xref)))
+        known = self.__dict__.setdefault("_blocks_seen", {})
+        if state and state in known:
+            return copy.deepcopy(known[state])
+        out = self._read_blocks(page, flags, comments)
+        if state:
+            while len(known) > 2:
+                known.pop(next(iter(known)))
+            known[state] = copy.deepcopy(out)
+        return out
+
+    def _read_blocks(self, page, flags, comments):
         read = (PG.as_seen(PG.together(page.get_text("dict", flags=flags), page, flags), page) if comments else PG.text(page, "dict", flags))["blocks"]
         out = [q for b in PG.close_cells(page, read, flags) for q in _apart(b)]
         out = [q for b in out for q in _other_side(page, b)]
@@ -1110,8 +1145,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         y = lambda l: l["spans"][0]["origin"][1]
         gap = y(first) - y(last)
         step = (y(last) - y(la[0])) / (len(la) - 1) if len(la) > 1 else (y(lb[-1]) - y(first)) / (len(lb) - 1) if len(lb) > 1 else 0
+        set_in = len(la) == 1 and 4 < last["bbox"].x0 - first["bbox"].x0 < size * 6 and first["text"][:1].islower()      # the first line of a paragraph
         if abs(gap - step) > size * 0.08 if step > 0 else not size < gap < size * (
-                2.4 if last["bbox"].width > size * 30 and abs(last["bbox"].x0 - first["bbox"].x0) < 1.5 and first["text"][:1].islower() else 1.7):
+                2.4 if last["bbox"].width > size * 30 and (set_in or abs(last["bbox"].x0 - first["bbox"].x0) < 1.5) and first["text"][:1].islower() else 1.7):
             return False
         A, B, wide = last["bbox"], first["bbox"], max(ra.width, rb.width)
         if not first["text"][:1].islower():
@@ -1130,6 +1166,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if LIST_MARK.match(la[0]["text"]) and not LIST_MARK.match(first["text"]) and all(abs(l["bbox"].x0 - B.x0) < 1.5 for l in la[1:] + lb) \
                 and size * 0.4 < B.x0 - la[0]["bbox"].x0 < size * 4:
             return A.x1 > max(ra.x1, rb.x1) - size * 6          # the item of a list goes on under its text
+        if set_in and A.width > size * 30 and all(abs(l["bbox"].x0 - B.x0) < 1.5 for l in lb):
+            return A.x1 > max(l["bbox"].x1 for l in lb) - size * 6
         # centred, or against the right edge, all of them
         lines = la + lb
         middle = [(l["bbox"].x0 + l["bbox"].x1) / 2 for l in lines]
@@ -1542,7 +1580,13 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             capped = next((k for k, x in enumerate(left) if x < left[0] - 1), 0)
             capped = capped if capped and left[0] - brect.x0 > first["size"] * 1.2 and max(left[:capped]) - min(left[:capped]) < 1 \
                 and max(left[capped:]) - brect.x0 < 1 and all(b > a for a, b in zip(rows, rows[1:])) and capped > 1 else 0
-            if not style.get("align") and (capped or LIST_MARK.match(lines[0]["text"]) and len(left) > 1 and left[1] - left[0] > first["size"] * 0.4):
+            if len(lines) == 2 and not style.get("align") and any(re.fullmatch(r"[\s_]{6,}", l["text"]) for l in lines) and brect.x0 > page.rect.x1 * 0.5 \
+                    and max(right) - min(right) < 1.5 and brect.x1 > max(_shown(page, o["bbox"]).x1 for o in self._text_blocks(page) if o.get("type") == 0) - 2:
+                common, edges = "right", []                     # who signs, against the right margin
+            # a paragraph with its first line set in
+            set_in = len(lines) > 1 and old[starts[1] - 1] != "\n" and 4 < left[0] - left[1] < first["size"] * 6 and max(left[1:]) - brect.x0 < 1.5 \
+                and brect.x1 - right[0] < first["size"] * 6 and brect.width > first["size"] * 25
+            if not style.get("align") and (capped or set_in or LIST_MARK.match(lines[0]["text"]) and len(left) > 1 and left[1] - left[0] > first["size"] * 0.4):
                 common = None                                   # (nor is the item of a list in the middle)
                 plain = True
             else:
@@ -1649,7 +1693,20 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     lo, hi = max([page.rect.x0 + 18] + [r.x0 + 1 for r in frames]), min([page.rect.x1 - 18] + [r.x1 - 1 for r in frames])
                     middle = (brect.x0 + brect.x1) / 2
                     limit = max(2 * min(middle - lo, hi - middle) if common == "center" else brect.x1 - lo, brect.width + 1.5)
-                limit = max(limit, 30)
+                lead, further = 0, 0.0                      # the item of a list: how far its words are from its sign
+                sign = LIST_MARK.match(new_text, pos) if nth == 1 and align == "left" and not cells else None
+                if sign and LIST_MARK.match(part_of(top)[3]["text"]) and len(part_of(top)[3].get("parts") or ()) > 1:
+                    old_line, said = part_of(top)[3], 0
+                    for s in old_line["spans"]:
+                        if said >= LIST_MARK.match(old_line["text"]).end() > 0:
+                            lead = sign.end() - pos
+                            at = x + (s["origin"][0] - old_line["spans"][0]["origin"][0]) * size_ratio
+                            further = at - x - self._measure(page, self._runs(new_text[pos:pos + lead], styles[pos:pos + lead]), style)
+                            break
+                        said += len(s["text"])
+                    if further < 1:
+                        lead, further = 0, 0.0
+                limit = max(limit - further, 30)
                 end, nxt = self._take_line(page, new_text, styles, pos, limit, style)
                 # re-synchronised with the original layout? keep the rest untouched
                 if not restyle and j > first_dirty and j < len(lines) and pos - shift == starts[j] \
@@ -1660,6 +1717,12 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     redact.append(lines[j]["bbox"])
                 w = self._measure(page, runs, style)
                 own = part[3]["ink"] if cells else brect
+                if lead and end > pos + lead:
+                    head = self._runs(new_text[pos:pos + lead].rstrip(" "), styles[pos:pos + lead])
+                    writers.append((x, y - up, head, 0.0, pos))
+                    runs = self._runs(new_text[pos + lead:end].rstrip(" "), styles[pos + lead:end])
+                    x += further + w - self._measure(page, runs, style)
+                    w, pos = self._measure(page, runs, style), pos + lead
                 if align == "center":
                     x = own.x0 + (own.width - w) / 2
                 elif align == "right":

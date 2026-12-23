@@ -224,6 +224,10 @@ class ExtrasMixin:
 
     def _find_tables(self, index):
         page = self.doc[index]
+        state = PG.state(page)                      # (one edit asks some times for the tables of a page that has not changed)
+        known = self.__dict__.get("_tables_seen")
+        if state and known and known[0] == state:
+            return [{"bbox": fitz.Rect(t["bbox"]), "rows": [[c and fitz.Rect(c) for c in row] for row in t["rows"]]} for t in known[1]]
         try:
             alone, _keep = table_page(page)
             found = MK.tables(alone)
@@ -238,6 +242,7 @@ class ExtrasMixin:
             if len(rows) < 1 or max(len(r) for r in rows) < 2:
                 continue
             out.append({"bbox": fitz.Rect(t.bbox), "rows": rows})
+        self._tables_seen = state, [{"bbox": tuple(t["bbox"]), "rows": [[c and tuple(c) for c in row] for row in t["rows"]]} for t in out]
         return out
 
     def _table_public(self, t, k):
@@ -329,7 +334,7 @@ class ExtrasMixin:
         m = page.rotation_matrix
         for b in PG.text(page, "rawdict", fitz.TEXT_PRESERVE_WHITESPACE)["blocks"]:
             for l in b.get("lines", []):
-                chars = [(c["c"], _shown(page, c["bbox"]), s, fitz.Point(c["origin"]) * m)
+                chars = [(c["c"], fitz.Rect(c["bbox"]) * m, s, fitz.Point(c["origin"]) * m)
                          for s in l["spans"] if s.get("alpha", 255) > 0 for c in s["chars"]]
                 if "".join(c[0] for c in chars).strip():
                     out.append(self._piece(chars))
