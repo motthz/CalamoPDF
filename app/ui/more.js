@@ -43,7 +43,7 @@ function saveTabState() {
   S.tabState[tabKey(S.doc)] = { zoom: S.zoom, scroll: $("#pages").scrollTop, page: S.current, fit: S.autoFit };
 }
 async function switchTab(i) {
-  await closeEditor(true); closePop(); stopSpeak();
+  await commitPending(); closePop(); stopSpeak();
   await guarded(async () => {
     const info = await call("switch_tab", i);
     await refreshTabs();
@@ -54,7 +54,7 @@ async function switchTab(i) {
 }
 async function closeTab(i) {
   if (!S.tabs) return;
-  await closeEditor(true);                         // a text half written makes the document "changed"
+  await commitPending();                           // a text or a field half written makes the document "changed"
   const t = S.tabs.tabs[i];
   if (t && (t.dirty || (i === S.tabs.active && S.doc && S.doc.dirty))) {
     if (i !== S.tabs.active) await switchTab(i);
@@ -108,7 +108,7 @@ updateInfo = function (info) {
 };
 // closing the window (or restarting to update): every document with changes is asked about
 confirmDiscardAll = async function () {
-  await closeEditor(true);
+  await commitPending();
   let dirty = [];
   try { dirty = await call("dirty_tabs"); } catch (e) { /* none */ }
   for (const i of dirty) {
@@ -118,6 +118,12 @@ confirmDiscardAll = async function () {
   return true;
 };
 
+// something is being written: closing from outside (Alt+F4, the taskbar) must ask here first
+document.addEventListener("input", e => {
+  if (S.writing || !S.doc || !e.target.closest || !e.target.closest(".editor, .fill-in, #inkPop, #tableModal")) return;
+  S.writing = true;
+  call("writing").catch(() => { S.writing = false; });
+}, true);
 $("#docTabs").addEventListener("wheel", e => { if (!e.deltaX) e.currentTarget.scrollLeft += e.deltaY; }, { passive: true });
 
 // ---------------------------------------------------------------- side by side

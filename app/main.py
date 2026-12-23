@@ -68,7 +68,7 @@ def _dialog_kind(name):
 UNLOCKED = {"tabs", "dirty_tabs", "boot", "check_update", "download_update", "progress", "restart_to_update",
             "open_release_page", "install_pending_update", "set_settings", "minimize", "toggle_maximize", "close",
             "analyze", "mark_ink", "cancel_analysis", "model_status", "model_download", "open_url", "reveal",
-            "languages_translate", "translate_doc", "log_error", "clipboard_text", "stop_job", "print_now", "printer",
+            "languages_translate", "translate_doc", "log_error", "writing", "clipboard_text", "stop_job", "print_now", "printer",
             "export_docx", "export_xlsx", "export_other", "image_base", "learn_page"}
 
 
@@ -116,6 +116,7 @@ class Api:
         self._closing_ok = False
         self._max = False
         self._restore_rect = None
+        self._writing = False           # texts begun in the window: closing asks there first
         self._stop = False              # the user stopped the long work in progress (stop_job)
         self._cancel_gen = 0             # bumped to stop the page readings in progress
         self._model = {"downloading": False, "progress": 0.0, "error": None}
@@ -362,8 +363,14 @@ class Api:
         self._closing_ok = True
         self._window.destroy()
 
+    @safe
+    def writing(self):
+        """Something was written in the window that may not be in a document yet."""
+        self._writing = True
+        return True
+
     def _on_closing(self):
-        if self._closing_ok or not any(t.doc and t.dirty for t in self._tabs):
+        if self._closing_ok or not (self._writing or any(t.doc and t.dirty for t in self._tabs)):
             return True
         # not from this (window) thread: it would wait for itself and the window would freeze
         threading.Thread(target=self._js, args=("app.requestClose()",), daemon=True).start()
