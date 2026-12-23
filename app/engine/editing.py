@@ -1295,6 +1295,8 @@ class EditingMixin:
         with self.lock:
             if not user_pw and not owner_pw:
                 raise RuntimeError("Scrivi almeno una password.")
+            if max(len(user_pw), len(owner_pw)) > 40:
+                raise RuntimeError("La password può avere al massimo 40 caratteri.")
             # without an owner password the limits must still hold for whoever opens the file
             owner = owner_pw or secrets.token_hex(16)
             perm = fitz.PDF_PERM_ACCESSIBILITY

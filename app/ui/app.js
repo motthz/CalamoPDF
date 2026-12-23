@@ -832,7 +832,7 @@ function startNewText(P, pt) {
   ed.contentEditable = "plaintext-only";
   ed.spellcheck = false;
   Object.assign(ed.style, {
-    left: pt.x * s + "px", top: pt.y * s + "px", minWidth: "40px", maxWidth: (P.w - pt.x - 10) * s + "px",
+    left: pt.x * s + "px", top: pt.y * s + "px", minWidth: Math.max(4, Math.min(40, (P.w - pt.x - 10) * s)) + "px", maxWidth: Math.max(4, (P.w - pt.x - 10) * s) + "px",
     fontFamily: `'${st.family}'`, fontSize: st.size * s + "px", lineHeight: st.size * 1.25 * s + "px",
     color: st.color, fontWeight: st.bold ? 700 : 400, fontStyle: st.italic ? "italic" : "normal",
     background: "transparent",
@@ -842,6 +842,22 @@ function startNewText(P, pt) {
   ed.focus();
   openEditBar({ css: st.family, size: st.size, color: st.color, bold: st.bold, italic: st.italic, align: "left" }, true);
   ed.addEventListener("keydown", editorKeys);
+  ed.addEventListener("input", fitNewText);
+}
+// near the edge of the page a word too long for the room left begins further left, as it will be written
+function fitNewText() {
+  const E = S.editing;
+  if (!E || E.kind !== "new") return;
+  const s = scale(), ed = E.ed, end = (E.P.w - 10) * s;
+  ed.style.left = E.pt.x * s + "px";
+  ed.style.maxWidth = Math.max(4, end - E.pt.x * s) + "px";
+  ed.style.wordWrap = "normal";
+  const over = ed.scrollWidth - ed.clientWidth;
+  ed.style.wordWrap = "";
+  if (over < 1) return;
+  const left = Math.max(Math.min(10, E.pt.x) * s, E.pt.x * s - over - 1);
+  ed.style.left = left + "px";
+  ed.style.maxWidth = end - left + "px";
 }
 function placeCaret(ed, ev) {
   try {
@@ -898,6 +914,7 @@ function editStyle(key, value, css) {
   if (E.kind === "new") {
     const map = { family: "family", size: "size", color: "color", bold: "bold", italic: "italic" };
     if (map[key]) S.newStyle[map[key]] = value;
+    fitNewText();
   }
   positionEditBar();
   E.ed.focus();
@@ -969,7 +986,7 @@ async function applyEditor() {
     setTimeout(restore, 120);
   } else {
     if (!text.trim()) return restore();
-    const st = { ...S.newStyle };
+    const st = { ...S.newStyle, align: E.style.align };
     await guarded(async () => { await call("add_text", E.P.i, E.pt.x, E.pt.y, text, st); await afterChange(); toast("Testo aggiunto", "ok"); });
     setTimeout(restore, 120);
   }

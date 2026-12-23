@@ -1535,8 +1535,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 x = max(page.rect.x1 - 10 - wide, page.rect.x0 + min(x, 10))
             rows = [q for r in rows for q in _rows(font, r, size, wide)]
             y = max(min(y, page.rect.y1 - 6 - size * 1.25 * len(rows)), min(y, 6))
+            widths = [text_width(font, r.rstrip(), size) for r in rows]
+            side = {"center": 0.5, "right": 1}.get(style.get("align"), 0)       # in the box as wide as its longest row
             for k, line in enumerate(rows):
-                _append_words(tw, (x, y + size * 0.8 + size * 1.25 * k), line, font, size)
+                _append_words(tw, (x + (max(widths) - widths[k]) * side, y + size * 0.8 + size * 1.25 * k), line, font, size)
             _write_upright(page, tw)
             self._touch(index)
             return self.blocks(index)
