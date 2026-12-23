@@ -135,8 +135,11 @@ def rules_apart(page, lines, taken):
     meet = lambda r, q, by: r.x0 < q[2] + by and r.x1 > q[0] - by and r.y0 < q[3] + by and r.y1 > q[1] - by
     joined = _joined(_drawn(page)[0])
     thick = [[r, r.height, c] for r, c in _drawn(page)[1] if 3 <= r.height < 9 and r.width > max(60, r.height * 14) and not any(r.intersects(g) for g in gauges(page, []))]
+    # (from 3 to 4 points: only between a title and its table, else it may be the upper side of a box)
+    slim = [(_shown(page, d["rect"]), d["fill"]) for d in PG.seen(page, True) if d.get("fill") and 3 <= _shown(page, d["rect"]).height <= 4] if taken else []
+    thick += [[r, r.height, c] for r, c in slim if r.width > 60 and any(r.y0 < q[1] - 1 and abs(r.y1 - q[1]) < 2.5 and abs(r.x0 - q[0]) < 3 and abs(r.x1 - q[2]) < 3 for q in taken)]
     for r, t, color in joined + thick:
-        if r.width < 60 or any(meet(r, q, 3) for q in taken):
+        if r.width < 60 or any(meet(r, q, 3) and not (t >= 3 and r.y0 < q[1] - 1 and r.y1 < q[1] + 2.5) for q in taken):        # (a thick one between a title and its table)
             continue
         # the one over the notes of a page touches the top of the first: it is before it
         top = min((l["bbox"].y0 for l in lines if l["bbox"].y0 <= r.y0 < l["bbox"].y0 + l["bbox"].height * 0.2 and l["bbox"].x0 < r.x1 and l["bbox"].x1 > r.x0), default=None)

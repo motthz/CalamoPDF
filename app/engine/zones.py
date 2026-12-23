@@ -45,7 +45,8 @@ def panels(page, tables):
         r = _shown(page, d["rect"]) & page.rect
         if r.is_empty or r.width < 30 or r.height < 14 or r.height < 24 and r.width < 150 and not (d.get("fill") and button(r)) or r.width < 60 and not d.get("color") and not badge(r) or abs(r) > area * 0.6 and not half(r):
             continue
-        if any(abs(r & t) > abs(r) * 0.5 or abs(r & t) > 0 and not (r + (-1, -1, 1, 1)).contains(t) for t in tables):
+        # (the frame around a table and its title is one, that of a table alone is a side of its cells)
+        if any(abs(r & t) > abs(r) * 0.5 and not (r.x0 < t[0] - 2 and r.x1 > t[2] + 2 and r.y0 < t[1] - 12 and r.y1 > t[3] + 2) or abs(r & t) > 0 and not (r + (-1, -1, 1, 1)).contains(t) for t in tables):
             continue
         fill, line = (d["mean"], None) if "mean" in d else (None, d["side"]) if "side" in d else _box(d)
         thick = _one_thicker(d)
@@ -297,6 +298,8 @@ def _apart(cols):
         return True                                 # the lines to sign on, with a name each
     if None in said:
         return any(it["kind"] != "rule" for c, s in zip(cols, said) if s is None for it in c)
+    if any(it["kind"] == "text" and it["block"].get("bar") for c in cols[1:] for it in c):
+        return True                                 # (a coloured bar down its side: of a paragraph of its own)
     most = max(said, key=len)
     foot = lambda l: l["bbox"][3] - l["spans"][0]["size"] * 0.21                # noqa: E731
     odd = [sum(all(abs(foot(l) - foot(m)) > 2.5 for m in most) for l in s) for s in said if s is not most]
@@ -321,8 +324,9 @@ def _rows(lines):
 
 
 def _whole(items):
-    # (not with |, that leaves out a line without a height)
-    return fitz.Rect(*(f(it["bbox"][k] for it in items) for k, f in enumerate((min, min, max, max))))
+    # (not with |, that leaves out a line without a height; the bar down the side of a text is a part of it)
+    bar = lambda it: it["block"]["bar"] if it.get("kind") == "text" and it["block"].get("bar") else (0, None, 0)       # noqa: E731
+    return fitz.Rect(min(it["bbox"][0] - bar(it)[0] - bar(it)[2] for it in items), *(f(it["bbox"][k] for it in items) for k, f in ((1, min), (2, max), (3, max))))
 
 
 def _order(items):

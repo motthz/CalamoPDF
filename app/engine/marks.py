@@ -633,7 +633,8 @@ def _ruled(page, drawn, found):
             last[1].append(b)
         elif not last or abs(last[0] - y) >= 0.8 or a > last[1][-1]:
             lines.append([y, [a, b]])
-    lines = [l for l in lines if len(l[1]) > 3]
+    alike = lambda l: sum(len(q[1]) == len(l[1]) and max(abs(a - b) for a, b in zip(q[1], l[1])) < 1.5 for q in lines)        # noqa: E731
+    lines = [l for l in lines if len(l[1]) > 3 or len(l[1]) == 3 and alike(l) > 3]      # (two columns: only where the lines are many)
     words = [w for w in page.get_text("words") if w[4].strip()]
     out = []
     while lines:
@@ -663,10 +664,11 @@ def _ruled(page, drawn, found):
             rows, alone = rows + alone, []
             steps = _lines_apart(own, each)
             rows += [SimpleNamespace(cells=_with_wide(cols, [w for w in own if a < (w[1] + w[3]) / 2 < b], a, b)) for a, b in zip([top, *steps], [*steps, low])]
-        if not rows:
+        if not rows or len(cols) == 2 and len(rows) < 3:
             continue
         tall = max(min(levels[1] - levels[0], 60), 14)
-        near = [w for w in inside(levels[0] - max(tall * 1.5, 30), levels[0])]
+        roof = [d["rect"].y1 for d in drawn if d["rect"].height < 6 and d["rect"].x0 < x0 + 3 and d["rect"].x1 > x1 - 3 and d["rect"].y1 < levels[0] - 5]      # (a line between them and a title)
+        near = [w for w in inside(max([levels[0] - max(tall * 1.5, 30), *roof]), levels[0])]
         head = []                                   # the names over the columns: the rows of words nearest to the first line
         for w in sorted(near, key=lambda w: -w[3]):
             if head and min(q[1] for q in head) - w[3] > (w[3] - w[1]) * 0.35:
@@ -678,7 +680,9 @@ def _ruled(page, drawn, found):
             rows.insert(0, SimpleNamespace(cells=[(a, top, b, levels[0]) for a, b in cols]))
         low = max(c[3] for c in rows[-1].cells if c)
         if low == levels[-1]:                       # the last row, often without a line
-            own = [w for w in inside(low, low + tall) if w[3] < low + tall + 2]
+            walls = [y for d in drawn for y in (d["rect"].y0, d["rect"].y1) if low + 5 < y < low + tall and d["rect"].x0 < x0 + 3 and d["rect"].x1 > x1 - 3]
+            end = min(walls, default=low + tall)    # (the frame around it, or a line across the page)
+            own = [w for w in inside(low, end) if w[3] < end + 2]
             on = each(own)
             total = len(cols) > 1 and on[0] and on[-1] and re.match(r"(?i)(sub-?)?total[ei]?\b|saldo|somma|importo", on[0][0][4])
             if sum(map(len, on)) == len(own) and (total or sum(map(bool, on)) > max(len(cols) * 0.6, 1)) and _set_alike(on, rows, words):

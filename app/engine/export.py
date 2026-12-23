@@ -232,7 +232,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
     tall_ = 0.0
     upright = all(l["dir"][0] > 0.99 for l in b["lines"])
     whole = _set([l["bbox"] for l in b["lines"]]) if upright and len(b["lines"]) > 1 else "left"
-    if whole == "center" and len(b["lines"]) < 7 and bb[2] - bb[0] < W * 0.5 and abs(bb[0] + bb[2] - W) < 6 and not any(re.search(r"[-\u00ad\u2010]\s*$", _line_text(l)) for l in b["lines"]):       # (an invitation: much narrower than the page, its lines end where they were meant to)
+    if whole == "center" and len(b["lines"]) < 7 and bb[2] - bb[0] < W * (0.6 if len(b["lines"]) < 4 else 0.5) and abs(bb[0] + bb[2] - W) < 6 and not any(re.search(r"[-\u00ad\u2010]\s*$", _line_text(l)) for l in b["lines"]):       # (an invitation: much narrower than the page, its lines end where they were meant to)
         b = dict(b, loose=True)
     parts = _paragraphs(b, upright)
     for lines in parts:
@@ -762,7 +762,8 @@ def _write_zone(word, zone, W, left, usable):
         else:
             sides = {}
         said = [it["bbox"] for it in c["items"]]
-        x0, x1 = min(q[0] for q in said), max(q[2] for q in said)
+        bars = [it["block"]["bar"] for it in c["items"] if it["kind"] == "text" and it["block"].get("bar")]
+        x0, x1 = min(q[0] for q in said) - max((b[0] + b[2] for b in bars), default=0), max(q[2] for q in said)        # (what is in the margin of a cell is not seen)
         inner = 0 if c.get("right") else max(min(x0 - box.x0, 60), 0)
         part = cell._tc.get_or_add_tcPr()
         if c["line"]:
@@ -1235,6 +1236,8 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
     columns = [(q[0], q[2]) for q in tall if q[0] - left > 20 and q[2] - q[0] < usable * 0.6
                and any(p[2] < q[0] + 3 and p[2] - p[0] > (q[2] - q[0]) * 0.6 for p in tall)]        # (else who a letter is for, or who signs it)
     edges = [q[0][2] for q in (_ends(it["block"]["lines"]) for it in items if it["kind"] == "text") if len(q) > 2 and _set(q) == "justify"]
+    pairs = [q[0] for q in (_ends(it["block"]["lines"]) for it in items if it["kind"] == "text") if len(q) == 2 and abs(q[0][0] - q[1][0]) < 1 and q[0][2] - q[0][0] > 20 * (q[0][3] - q[0][1])]
+    edges += [p[2] for p in pairs if sum(abs(p[2] - q[2]) < 0.3 and abs(p[0] - q[0]) < 1 for q in pairs) > 2]       # (three of two lines that end together)
     last_bottom, late = top, 0.0               # late: how much lower than on the page Word is by now
     real, done, wrapped = top, 0.0, False       # about how low Word is, with what the last thing takes; has the page gone on from the top of a column?
     row_para, row_bottom = None, None
