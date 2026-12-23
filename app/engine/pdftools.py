@@ -558,19 +558,29 @@ class PdfToolsMixin:
             return {**self.info(), "fields": self.fields(), "added": total}
 
     def _form_cells(self, index):
-        """The empty cells beside their label in a table made to be filled in. Where some cells
-        of the column are written, or a row has no label, it is a table of data."""
+        """[(box, label)] of the empty cells beside their label, or under the names of the columns, in a
+        table made to be filled in. Where some cells of the column are written it is a table of data."""
         page, out = self.doc[index], []
         words = [(fitz.Rect(w[:4]) * page.rotation_matrix).normalize() for w in page.get_text("words")]
         for t in self._find_tables(index):
             full = [[c is not None and any((w.tl + w.br) / 2 in c for w in words) for c in row] for row in t["rows"]]
             wide = max(len(r) for r in full)
+            first = full[0]
+            if len(full) > 1 and wide > 2 and len(first) == wide and all(first) and all(len(r) == wide and not any(r[1:]) for r in full[1:]) \
+                    and len({r[0] for r in full[1:]}) == 1:
+                # only the names of the columns are written, and perhaps the number of each row
+                names = [" ".join(w[4] for w in sorted((w for w in page.get_text("words") if (fitz.Point(w[0] + w[2], w[1] + w[3]) / 2) * page.rotation_matrix in c),
+                                                       key=lambda w: (round(w[3]), w[0]))) for c in t["rows"][0]]
+                for n, r in enumerate(t["rows"][1:], 1):
+                    out += [(c + (1.5, 1.5, -1.5, -1.5), f"{name[:36]} {n}") for k, (c, name) in enumerate(zip(r, names))
+                            if c and not full[n][k] and c.width >= 20 and c.height >= 10]
+                continue
             if any(not any(r) for r in full):
                 continue
             for k in range(1, wide):
                 rows = [(r, f) for r, f in zip(t["rows"], full) if len(r) > k and r[k]]
                 if rows and all(f[k - 1] and not f[k] for r, f in rows):
-                    out += [r[k] + (1.5, 1.5, -1.5, -1.5) for r, f in rows if r[k].width >= 30 and r[k].height >= 10]
+                    out += [(r[k] + (1.5, 1.5, -1.5, -1.5), None) for r, f in rows if r[k].width >= 30 and r[k].height >= 10]
         return out
 
     def _detect_on(self, index):
@@ -776,7 +786,8 @@ class PdfToolsMixin:
             # a line of a table (with vertical lines at its ends) is not a line to write on
             if any(abs(vx - x0) < 2.5 or abs(vx - x1) < 2.5 for vx, vy0, vy1 in vlines if vy0 - 2 <= y <= vy1 + 2):
                 continue
-            box = fitz.Rect(x0, y - 15, x1, y - 0.6)
+            # (not over the line of the row above)
+            box = fitz.Rect(x0, max([y - 15] + [h[2] + 1 for h in whole if h[0] < x1 and h[1] > x0 and y - 15 <= h[2] < y - 9]), x1, y - 0.6)
             # the foot of a chart: its bars stand on it
             if sum(abs(q.y1 - y) < 1.5 and q.height > 5 and x0 - 1 < q.x0 and q.x1 < x1 + 1 and q.width < (x1 - x0) / 2 for q in solid) > 1:
                 continue
@@ -789,7 +800,7 @@ class PdfToolsMixin:
                 continue                                # from side to side, alone: it divides the page
             cands.append(("text", box, label(box)))
 
-        cands += [("text", r, label_left(r, 160)) for r in cells]
+        cands += [("text", r, name or label_left(r, 160)) for r, name in cells]
 
         out = []
         for kind, r, label in cands:

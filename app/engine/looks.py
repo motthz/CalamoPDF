@@ -201,21 +201,41 @@ def blanks(page, lines, taken):
     """The lines drawn after a word of a form, to write on ("Data ______"), as signs of underlining:
     [(box, span)]. taken: the boxes of the tables."""
     out = []
-    for r, t, color in _drawn(page)[0]:
+    signs = lambda l, x0, x1: (fitz.Rect(x0, l["bbox"].y0, x1, l["bbox"].y1), {k: v for k, v in dict(               # noqa: E731
+        l["chars"][0][2], text="_" * max(int((x1 - x0) / (l["chars"][0][2]["size"] * 0.556)), 1), rule=fitz.Rect(r), font="Arial", flags=0).items() if k != "chars"})
+    rules = _drawn(page)[0]
+    for r, t, color in rules:
         if r.width < 14 or t > 1.6 or any(r.x0 < q.x1 + 3 and r.x1 > q.x0 - 3 and r.y0 < q.y1 + 3 and r.y1 > q.y0 - 3 for q in taken):
             continue
+        # under a word: a blank that has been filled in, if it comes after the words that ask for it and goes on empty
+        row = [l for l in lines if l["bbox"].y0 + l["bbox"].height * 0.6 < r.y0 < l["bbox"].y1 + l["bbox"].height * 0.3]
+        on = [(l, k) for l in row for k, c in enumerate(l["chars"]) if c[0].strip() and r.x0 - 1 < (c[1].x0 + c[1].x1) / 2 < r.x1 + 1]
+        asks = any(-1 < r.x0 - c[1].x1 < 12 and c[0].strip() for l in row for c in l["chars"])
+        # (the line under a row of a table comes cell by cell, each piece touching the next)
+        if on and asks and not any(q is not r and abs(q.y0 - r.y0) < 1 and min(abs(q.x0 - r.x1), abs(q.x1 - r.x0)) < 2 for q, _, _ in rules):
+            size = max(l["chars"][k][2]["size"] for l, k in on)
+            a, b = min(l["chars"][k][1].x0 for l, k in on), max(l["chars"][k][1].x1 for l, k in on)
+            if b - r.x1 < 2 and a - r.x0 > -2:
+                for l in {id(l): l for l, _ in on}.values():
+                    own = [k for q, k in on if q is l]
+                    for k in range(min(own), max(own) + 1):
+                        c = l["chars"][k]
+                        l["chars"][k] = (*c[:3], (True, *c[3][1:]), *c[4:])
+                if a - r.x0 > size * 0.6:
+                    out.append(signs(on[0][0], r.x0, a))
+                if r.x1 - b > size * 0.6:
+                    out.append(signs(on[-1][0], b, r.x1))
+                continue
         row = [l for l in lines if l["bbox"].y0 + l["bbox"].height * 0.6 < r.y0 < l["bbox"].y1 + 2 and any(c[0].strip() for c in l["chars"][:3])]
         words = [[c[1] for c in l["chars"] if not c[0].isspace()] for l in row]
         if any(q.x0 < r.x1 - 1 and q.x1 > r.x0 + 1 for some in words for q in some):
-            continue                                # (under a word)
+            continue
         near = [(min(max(r.x0 - q.x1, q.x0 - r.x1) for q in some), l) for some, l in zip(words, row) if some]
         if not near or min(near, key=lambda n: n[0])[0] > 12:
             continue
         l = min(near, key=lambda n: n[0])[1]
-        s = l["chars"][0][2]
-        n = int(r.width / (s["size"] * 0.556))
-        if n > 1:
-            out.append((fitz.Rect(r.x0, l["bbox"].y0, r.x1, l["bbox"].y1), {k: v for k, v in dict(s, text="_" * n, font="Arial", flags=0).items() if k != "chars"}))
+        if r.width / (l["chars"][0][2]["size"] * 0.556) >= 2:
+            out.append(signs(l, r.x0, r.x1))
     return out
 
 
@@ -348,6 +368,48 @@ def table_line(page, box):
             continue
         found[key] = found.get(key, 0) + much
     return max(found, key=found.get) if found else None
+
+
+def cell_lines(page, cells):
+    """The sides of the cells of a table (cells_of) that are drawn: "sides" of each cell, {side: (thickness,
+    colour)}, and the colour behind each ("fill"). Many tables have lines under the rows only, or a thicker one above the totals."""
+    flat, tall = [], []                             # (where, from, to, thickness, colour)
+    for d in PG.drawings(page):
+        ink, wide = d.get("color") if d["type"] != "f" else None, d.get("width") or 0.5
+        m, boxes = page.rotation_matrix, []
+        for i in d["items"]:
+            if i[0] == "l" and ink:
+                boxes.append((fitz.Rect(i[1] * m, i[2] * m).normalize(), wide, ink))
+            elif i[0] in ("re", "qu"):
+                r = fitz.Rect(i[1] if i[0] == "re" else i[1].rect) * m
+                if ink:
+                    boxes += [(fitz.Rect(*q), wide, ink) for q in ((r.x0, r.y0, r.x1, r.y0), (r.x0, r.y1, r.x1, r.y1), (r.x0, r.y0, r.x0, r.y1), (r.x1, r.y0, r.x1, r.y1))]
+                elif d.get("fill") and min(r.width, r.height) < 3:
+                    boxes.append((r, min(r.width, r.height), d["fill"]))
+        if not boxes and d.get("fill") and not ink:
+            r = _shown(page, d["rect"])
+            if min(r.width, r.height) < 3:
+                boxes = [(r, min(r.width, r.height), d["fill"])]
+        for r, w, color in boxes:
+            if r.height < 3 and r.width > r.height:
+                flat.append(((r.y0 + r.y1) / 2, r.x0, r.x1, round(w, 1), tuple(color)))
+            elif r.width < 3 and r.height > r.width:
+                tall.append(((r.x0 + r.x1) / 2, r.y0, r.y1, round(w, 1), tuple(color)))
+
+    def drawn(lines, v, a, b):
+        found = {}
+        for at, p, q, w, color in lines:
+            if abs(at - v) < 2.5 and min(q, b) > max(p, a):
+                found[w, color] = found.get((w, color), 0) + min(q, b) - max(p, a)
+        return max(found, key=lambda k: (found[k] > (b - a) * 0.6, k[0], -sum(k[1]))) if sum(found.values()) > (b - a) * 0.6 else None
+    areas = _drawn(page)[1]
+    for c in (c for row in cells for c in row if c):
+        q = c["bbox"]
+        behind = [color for r, color in areas if abs(r & q) > abs(q) * 0.85]
+        if behind and min(behind[-1]) < 0.985:
+            c["fill"] = behind[-1]
+        c["sides"] = {"top": drawn(flat, q.y0, q.x0, q.x1), "left": drawn(tall, q.x0, q.y0, q.y1),
+                      "bottom": drawn(flat, q.y1, q.x0, q.x1), "right": drawn(tall, q.x1, q.y0, q.y1)}
 
 
 def odd(a, b):
@@ -881,7 +943,7 @@ def page_text(page):
                 box |= r
             blocks.append((box, part))
     blocks = by_cards(page, blocks, lambda b: b[0], lambda b: tall([l[:2] for l in b[1]]))
-    out, last, bars = [], None, None
+    out, last, bars, met = [], None, None, []
     def parted(a, b):
         """True if a line of a table is drawn between two texts of a row."""
         nonlocal bars
@@ -893,8 +955,12 @@ def page_text(page):
             if last is not None and straight and r.x0 >= last.x1 - 2 and \
                     min(r.y1, last.y1) - max(r.y0, last.y0) >= 0.5 * min(r.height, last.height):
                 far = r.x0 - last.x1 > r.height * 0.7 or not any(c.isalnum() for c in out[-1]) or (r.x0 - last.x1 > 1 and parted(last, r))
+                met.append((len(out) - 1, len(out[-1]), r, far))
                 out[-1] += ("\t" if far else " ") + text
             else:
                 out.append(text)
             last = r if straight else None
+    for k, at, r, far in met:                       # the cell after "10", as near to it as a word, begins where the one after "9" does
+        if not far and any(q[3] and abs(q[2].x0 - r.x0) < 0.7 and 0 < abs(q[2].y0 - r.y0) < r.height * 6 for q in met):
+            out[k] = out[k][:at] + "\t" + out[k][at + 1:]
     return "\n".join(out)

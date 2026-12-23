@@ -354,14 +354,19 @@ def _stripes(page, fills, drawn):
         if r.height > 9 and r.width > 14:
             rows.setdefault((round(r.y0), round(r.y1)), []).append((k, r, fill))
     rows = sorted((v for v in rows.values() if len(v) > 1), key=lambda v: v[0][1].y0)
-    same = lambda a, b: len(a) == len(b) and all(p[2] == q[2] and abs(p[1].x0 - q[1].x0) < 1 and abs(p[1].x1 - q[1].x1) < 1        # noqa: E731
+    same = lambda a, b, any_ink=False: len(a) == len(b) and all((any_ink or p[2] == q[2]) and abs(p[1].x0 - q[1].x0) < 1 and abs(p[1].x1 - q[1].x1) < 1        # noqa: E731
                                                  for p, q in zip(sorted(a, key=lambda c: c[1].x0), sorted(b, key=lambda c: c[1].x0)))
     out, words = [], None
     for n, (a, b) in enumerate(zip(rows, rows[1:])):
         top, low, high = a[0][1].y1, b[0][1].y0, a[0][1].height
-        if not same(a, b) or not high * 0.5 < low - top < max(high * 3.2, 60):
-            continue
         words = words or [fitz.Rect(w[:4]) for w in page.get_text("words")]
+        if not same(a, b):                          # the first row, white, between the header and the first coloured one
+            if n or not same(a, b, True) or not 0.7 < (low - top) / b[0][1].height < 1.4 or sum(
+                    any(c[1].x0 - 1 < w.x0 and w.x1 < c[1].x1 + 1 and top - 1 < w.y0 and w.y1 < low + 1 for w in words) for c in b) < 2:
+                continue
+            a = b
+        elif not high * 0.5 < low - top < max(high * 3.2, 60):
+            continue
         between = [(top, low)]
         after = rows[n + 2] if n + 2 < len(rows) else None
         if not (after and same(b, after)):          # the last row, if it is white
@@ -373,8 +378,14 @@ def _stripes(page, fills, drawn):
                             and d["rect"].width > (max(c[1].x1 for c in a) - a[0][1].x0) * 0.9), default=None)
                 between.append((end, line or end + low - top))
         for y0, y1 in between:
-            for k, r, _ in a:
+            row = []
+            for k, r, _ in sorted(a, key=lambda c: c[1].x0):
                 box = fitz.Rect(r.x0, y0, r.x1, y1)
+                if row and any(y0 < (w.y0 + w.y1) / 2 < y1 and w.x0 < r.x0 - 2 and w.x1 > r.x0 + 2 for w in words):
+                    row[-1][1].x1 = r.x1            # (a word across two cells: they are one)
+                else:
+                    row.append((k, box))
+            for k, box in row:
                 out.append(dict(drawn[k], rect=box, items=[("re", box, 1)]))
     return out
 

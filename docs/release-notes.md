@@ -33,6 +33,9 @@
 - **Un disegno vicino a un avviso colorato** non è più preso per una tabella vuota, e tiene il suo sfondo.
 - **Biglietti, etichette e annunci in Word**: il codice quadrato o il disegno dentro un riquadro con del testo non si perde più; le barre spesse restano spesse; un'immagine larga quanto il foglio non si rimpicciolisce; due testi vicini divisi da una linea restano due.
 - **Elenchi, lettere e capitolati**: cambiando o traducendo una voce di elenco su più righe, il testo resta alla sua distanza dal pallino; i paragrafi con la prima riga rientrata restano interi e allineati a sinistra; le righe corte mandate a capo a mano restano separate; le tabelle con righe a strisce non prendono più una riga vuota in fondo.
+- **Tabelle in Word con le loro linee**: solo sotto le righe, più spesse sopra i totali o nessuna, come nella pagina, e con lo sfondo in tutta la cella; nelle tabelle a strisce la prima riga bianca sotto l'intestazione non resta più fuori e "Totali" non si divide in due celle.
+- **Moduli compilati a mano in Word**: "Il sottoscritto Rocco Rossi ______" resta sottolineato fino in fondo; le fasce di colore sfumato restano fasce.
+- **Trova campi**: riconosce le righe vuote sotto i nomi delle colonne ("Cognome e nome", "Rapporto"); i campi non coprono più la linea della riga sopra.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

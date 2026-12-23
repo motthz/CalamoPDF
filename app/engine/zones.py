@@ -1,6 +1,7 @@
 """The parts of a page that stand side by side, and the boxes drawn around some text, for exporting
 it to Word: there each becomes a table without lines, that keeps every part in its place (the side
 column of a curriculum, a chart with a table beside it, the cards of a catalogue, a framed notice)."""
+import numpy as np
 import pymupdf as fitz
 
 from . import looks as LK
@@ -12,26 +13,41 @@ def panels(page, tables):
     or None}], in displayed coordinates, the largest first. tables: their boxes, that are not panels."""
     from .document import _shown
     out, area = [], abs(page.rect)
-    for d in PG.drawings(page) + _four_sides(page):
+    for d in PG.drawings(page) + _four_sides(page) + _faded(page):
         r = _shown(page, d["rect"]) & page.rect
         if r.is_empty or r.width < 30 or r.height < 14 or r.height < 24 and r.width < 150 or r.width < 60 and not d.get("color") or abs(r) > area * 0.6:
             continue
         if any(abs(r & t) > abs(r) * 0.5 or abs(r & t) > 0 and not (r + (-1, -1, 1, 1)).contains(t) for t in tables):
             continue
-        fill, line = _box(d) if "side" not in d else (None, d["side"])
+        fill, line = (d["mean"], None) if "mean" in d else (None, d["side"]) if "side" in d else _box(d)
         if fill is None and line is None:
             continue
         same = next((p for p in out if max(abs(a - b) for a, b in zip(p["bbox"], r)) < 3), None)
         if same:
             same["fill"], same["line"] = fill or same["fill"], line or same["line"]
         else:
-            out.append({"bbox": r, "fill": fill, "line": line})
+            out.append({"bbox": r, "fill": fill, "line": line, "faded": "mean" in d})
     for p in out:                                   # a coloured bar down its left side
         for d in PG.drawings(page):
             r = _shown(page, d["rect"])
             if d.get("fill") and 1.5 <= r.width <= 9 and abs(r.x0 - p["bbox"].x0) < 1.5 and abs(r.y0 - p["bbox"].y0) < 1.5 and abs(r.y1 - p["bbox"].y1) < 1.5 and d["fill"] != p["fill"]:
                 p["bar"] = (r.width, d["fill"])
     return sorted((p for p in out if p["line"] or p["fill"] and min(p["fill"]) < 0.985), key=lambda p: -abs(p["bbox"]))
+
+
+def _faded(page):
+    """The boxes filled with a colour that fades into another (get_drawings() does not tell of them; they
+    come as pictures without data): [{"rect", "mean": their colour, on the whole}]."""
+    from .document import _shown
+    out = []
+    for i in page.get_image_info() if any(kind == "fill-shade" for kind, _ in page.get_bboxlog()) else []:
+        r = _shown(page, i["bbox"]) & page.rect
+        if i.get("size") or r.is_empty or r.width < 60 or r.height < 14:
+            continue
+        pix = page.get_pixmap(dpi=36, clip=r, alpha=False, colorspace=fitz.csRGB, annots=False)
+        seen = np.frombuffer(pix.samples, np.uint8).reshape(-1, 3)
+        out.append({"rect": r * page.derotation_matrix, "mean": tuple(round(float(v) / 255, 3) for v in np.median(seen, 0))})
+    return out
 
 
 def _four_sides(page):
@@ -226,7 +242,7 @@ def arrange(items, boxes):
             inside = [it for it in inside if it["kind"] != "rule" or min(it["bbox"][1] - r.y0, r.y1 - it["bbox"][3]) > 1.5 or it["bbox"][2] - it["bbox"][0] < r.width * 0.9]
         for it in inside:
             if it["kind"] == "text" and p["fill"]:
-                it["block"] = dict(it["block"], lines=[dict(l, chars=[(c, q, s, (k[0], k[1], None if k[2] and _near(k[2], p["fill"]) else k[2])) for c, q, s, k in l["chars"]]) if l.get("chars") else l
+                it["block"] = dict(it["block"], lines=[dict(l, chars=[(c, q, s, (k[0], k[1], None if k[2] and (p.get("faded") or _near(k[2], p["fill"])) else k[2])) for c, q, s, k in l["chars"]]) if l.get("chars") else l
                                                        for l in it["block"]["lines"]])
         items.append({"kind": "zone", "bbox": list(r), "cells": [dict(p, items=arrange(_order(inside), inner))]})
         made = True

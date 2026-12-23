@@ -1204,6 +1204,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 full = False                        # a title and what is under it
             if not l["flows"] and heavy(l) and not heavy(lines[j + 1]) and lines[j + 1]["text"].strip()[:1].isupper() and not txt.endswith((":", ",")):
                 full = False
+            slant, colour = ([[s[k] & 2 if k == "flags" else s[k] for s in q["spans"] if s["text"].strip()] for q in (l, lines[j + 1])] for k in ("flags", "color"))
+            if not l["flows"] and txt.endswith((".", "!", "?", ")")) and lines[j + 1]["text"].strip()[:1].isupper() and all(slant) \
+                    and len(set(slant[0])) == len(set(slant[1])) == 1 and slant[0][0] != slant[1][0] and set(colour[0]).isdisjoint(colour[1]):
+                full = False                        # who speaks, in grey italics, under the title of the talk
             q, r = l["bbox"], lines[j + 1]["bbox"]
             if lines[j + 1].get("item") or raised_number(lines[j + 1]["spans"]) or not l["flows"] and r.x0 - q.x1 > high * 1.5 and abs(l["spans"][-1]["origin"][1] - lines[j + 1]["spans"][0]["origin"][1]) < high * 0.35:
                 full = False                        # after a drawn dot, or on the other side of a blank to fill in

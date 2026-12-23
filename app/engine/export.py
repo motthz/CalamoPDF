@@ -362,6 +362,24 @@ def _borders(tbl, width, color):
         tbl._tbl.tblPr.append(bdr)
 
 
+def _sides(tc, sides):
+    """The lines of one cell; a side without a line has none in Word too."""
+    bdr = OxmlElement("w:tcBorders")
+    for side in ("top", "left", "bottom", "right"):
+        if side not in sides:
+            continue
+        e, line = OxmlElement("w:" + side), sides[side]
+        for k, v in (("val", "single"), ("sz", str(min(max(round(line[0] * 8), 2), 48))), ("space", "0"), ("color", _hex(line[1]))) if line else (("val", "nil"),):
+            e.set(qn("w:" + k), v)
+        bdr.append(e)
+    pr = tc.get_or_add_tcPr()
+    after = next((e for e in pr if e.tag in {qn("w:" + t) for t in ("shd", "noWrap", "tcMar", "textDirection", "tcFitText", "vAlign", "hideMark")}), None)
+    if after is not None:
+        after.addprevious(bdr)
+    else:
+        pr.append(bdr)
+
+
 def _page_frame(sec, frame, size, margins, first):
     """The frame around the page of a section. first: only on its first page."""
     r, width, color, double = frame
@@ -396,7 +414,9 @@ def _write_table(word, cells, box, left, line=None):
     at = lambda v, x: min(range(len(v)), key=lambda k: abs(v[k] - x))
     regular = len(xs) == n and len(ys) == len(cells)
     tbl = word.add_table(rows=len(cells), cols=n)
-    if line:                                        # (without lines, only colours: no lines in Word too)
+    lined = {v for c in known for v in c.get("sides", {}).values()}
+    each = regular and (None in lined or len(lined) > 1)         # some sides have no line, or another one
+    if line and not each:                           # (without lines, only colours: no lines in Word too)
         tbl.style = "Table Grid"
         _borders(tbl, *line)
     side_ = _narrow(known)
@@ -429,10 +449,16 @@ def _write_table(word, cells, box, left, line=None):
                 low = max([k for k in range(ri, len(cells)) if ys[k] < q.y1 - 1.5] or [ri])
                 if (last > ci or low > ri) and at(xs, q.x0) == ci:
                     cell = cell.merge(tbl.cell(low, last))
+                if each and any(lined):
+                    tc, sides = cell._tc, c["sides"]
+                    for k in range(ri, low + 1):    # (a cell over some rows is one for each row)
+                        _sides(tc, {s: v for s, v in sides.items() if s != "top" and s != "bottom" or s == "top" and k == ri or s == "bottom" and k == low})
+                        tc = tc._tc_below if k < low else tc
             shades = {look[2] for l in c["lines"] for _, _, _, look in l}
             if len(shades) == 1 and None not in shades or c.get("fill"):
-                _shade(cell._tc.get_or_add_tcPr(), c.get("fill") or next(iter(shades)))
-                c["lines"] = [[(t, r, s, (look[0], look[1], None)) for t, r, s, look in l] for l in c["lines"]]
+                fill = c.get("fill") or next(iter(shades))
+                _shade(cell._tc.get_or_add_tcPr(), fill)
+                c["lines"] = [[(t, r, s, (look[0], look[1], None if look[2] == fill else look[2])) for t, r, s, look in l] for l in c["lines"]]
             if ci == 0 or not any(row[:ci]):
                 tbl.rows[ri].height = Pt(max(min(d["bbox"].height for d in row if d) - 1, 4))      # at least
             para = cell.paragraphs[0]

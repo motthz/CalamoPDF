@@ -1,5 +1,6 @@
 """The geometry of a page: the part of it that is seen, and pages put straight for the functions
 of PyMuPDF that go wrong on pages turned or with their edges cut."""
+import itertools
 import gc
 import os
 import re
@@ -484,19 +485,26 @@ def close_cells(page, blocks, flags):
     upright = bars(page) if rows else []
     if not upright:
         return blocks
+    # a row left white between two coloured ones has the cells of these
+    between = [(x, low, top) for (x, _, low), (x2, top, end) in itertools.pairwise(sorted(upright))
+               if abs(x - x2) < 0.2 and 8 < top - low < (end - top) * 1.4]
     cut, raw = {}, None
     for k, n in rows:
         l = blocks[k]["lines"][n]
         x0, y0, x1, y1 = l["bbox"]
         mid = (y0 + y1) / 2
         at = sorted({round(x, 1) for x, top, low in upright if top < mid < low and x0 + 2 < x < x1 - 2 and ((k, n) in sure or low - top > (y1 - y0) * 1.25)})
-        if not at:
+        there = {round(x, 1) for x, top, low in between if top < mid < low and x0 + 2 < x < x1 - 2}
+        if not at and not there:
             continue
         if raw is None:
             raw = {tuple(round(v, 1) for v in m["bbox"]): m for b in page.get_text("rawdict", flags=flags)["blocks"] for m in b.get("lines", [])}
         m = raw.get(tuple(round(v, 1) for v in l["bbox"]))
         if m is None or [len(s["chars"]) for s in m["spans"]] != [len(s["text"]) for s in l["spans"]]:
             continue
+        said = [c["bbox"] for s in m["spans"] for c in s["chars"] if c["c"].strip()]
+        if there and all(any(a[2] - 0.5 < x < b[0] + 0.5 and b[0] - a[2] > 1.5 for a, b in itertools.pairwise(said)) for x in there):
+            at = sorted({*at, *there})              # (not a title across the columns)
         parts, now, last = [], [], None
         for s, own in zip(l["spans"], m["spans"]):
             piece = []
