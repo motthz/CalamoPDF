@@ -970,6 +970,40 @@ def t_compare():
     ok("confronto: una tolta e una cambiata", status() == [(0, "removed", None), (1, "changed", None)], status())
 
 
+def t_crossed():
+    """A sentence put down over other text and dragged away leaves that text as it was."""
+    from collections import Counter
+    letters = lambda s: Counter("".join(s.doc[0].get_text().split()))
+    for rot in (0, 270):
+        for font in ("helv", "embedded"):
+            d = fitz.open()
+            p = d.new_page()
+            if font == "embedded":
+                p.insert_htmlbox((60, 60, 400, 200), "<p>Un paragrafo (con parentesi) che resta com'era, su più righe, sotto un'altra scritta messa per sbaglio.</p>")
+            else:
+                for k in range(3):
+                    p.insert_text((60, 80 + 14 * k), "Un paragrafo (con parentesi) che resta com'era", fontsize=11)
+            p.set_rotation(rot)
+            d.save(P("sotto.pdf"))
+            for how in ("sposta", "ridimensiona", "elimina"):
+                s = Session()
+                s.open(P("sotto.pdf"))
+                under = letters(s)
+                r = fitz.Rect(s.blocks(0)["blocks"][0]["bbox"]) if not rot else fitz.Rect(70, s.doc[0].rect.height - 120, 0, 0)
+                s.add_text(0, r.x0 + 15, r.y0 + 20, "Sopra", {"size": 13})
+                b = [x["bbox"] for x in s.blocks(0)["blocks"] if x["text"].strip() == "Sopra"]
+                if not ok(f"scritta sopra un'altra ({font}, {rot})", len(b) == 1, [x["text"] for x in s.blocks(0)["blocks"]]):
+                    continue
+                if how == "sposta":
+                    s.move_block(0, b[0], 60, 180)
+                elif how == "ridimensiona":
+                    s.resize_block(0, b[0], [b[0][0], b[0][1], b[0][2] + 20, b[0][3] + 8])
+                else:
+                    s.delete_block(0, b[0])
+                want = under if how == "elimina" else under + Counter("Sopra")
+                ok(f"{how}: il testo sotto resta ({font}, {rot})", letters(s) == want, (dict(want - letters(s)), dict(letters(s) - want)))
+
+
 def t_as_drawn():
     """Text that cannot be written again the same is moved as it is drawn, and not changed."""
     d = fitz.open()
@@ -1107,7 +1141,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

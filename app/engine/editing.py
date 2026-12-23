@@ -17,6 +17,7 @@ import pymupdf as fitz
 from PIL import Image, ImageOps
 
 from . import fonts as F
+from . import lift as LIFT
 from . import marks as MK
 from . import pages as PG
 from .convert import on_white
@@ -394,11 +395,12 @@ class EditingMixin:
         p.add_redact_annot(_to_text(p, p.rect), fill=False)
         _redact(p, images=fitz.PDF_REDACT_IMAGE_REMOVE, graphics=fitz.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED, text=fitz.PDF_REDACT_TEXT_NONE)
         same = lambda a, b: all(abs(u - v) < 0.5 for u, v in zip(a, b))
-        for b in p.get_text("dict", flags=self.TEXT_FLAGS)["blocks"]:
-            for l in b.get("lines", []):
-                if not any(same(_shown(p, l["bbox"]), q) for q in mine):
-                    p.add_redact_annot(self._shrink(fitz.Rect(l["bbox"])), fill=False)
-        _redact(p, **REDACT_KW)
+        if not LIFT.only(p, mine, self.TEXT_FLAGS):
+            for b in p.get_text("dict", flags=self.TEXT_FLAGS)["blocks"]:
+                for l in b.get("lines", []):
+                    if not any(same(_shown(p, l["bbox"]), q) for q in mine):
+                        p.add_redact_annot(self._shrink(fitz.Rect(l["bbox"])), fill=False)
+            _redact(p, **REDACT_KW)
         box = fitz.Rect(mine[0])
         for q in mine:
             box |= q
@@ -428,9 +430,7 @@ class EditingMixin:
             pieces = self._spans_of(page, lines)
             marks = MK.find(page, lines, self.TEXT_FLAGS)
             lay = self._lay_as_drawn(page, lines, lambda x, y: (x + dx, y + dy)) if self._drawn_only(page, lines) else None
-            for l in lines:
-                page.add_redact_annot(_to_text(page, self._shrink(l["bbox"])))
-            _redact(page, **REDACT_KW)
+            LIFT.lines(page, lines, self.TEXT_FLAGS)
             tws = []
             if lay:
                 lay()

@@ -11,6 +11,7 @@ import numpy as np
 import pymupdf as fitz
 from PIL import Image
 
+from . import lift as LIFT
 from . import marks as MK
 from .pdftools import update_field
 
@@ -480,9 +481,7 @@ class GraphicsMixin:
             marks = MK.find(page, lines, self.TEXT_FLAGS)
             place = lambda x, y: (new.x0 + (x - old.x0) * k, new.y0 + (y - old.y0) * k)
             lay = self._lay_as_drawn(page, lines, place) if self._drawn_only(page, lines) else None
-            for l in lines:
-                page.add_redact_annot(_to_text(page, self._shrink(l["bbox"])))
-            _redact(page, **REDACT_KW)
+            LIFT.lines(page, lines, self.TEXT_FLAGS)
             tws = []
             if lay:
                 lay()
@@ -572,10 +571,7 @@ class GraphicsMixin:
                 continue
             pngs.append((r, im["xref"], self._image_png(im["xref"]), _image_turn(im) or 0))
         # away from where they were
-        for l in lines:
-            page.add_redact_annot(_to_text(page, self._shrink(l["bbox"])))
-        if lines:
-            _redact(page, **REDACT_KW)
+        LIFT.lines(page, lines, self.TEXT_FLAGS)
         page.add_redact_annot(red, fill=False)
         kw = dict(REDACT_KW, graphics=fitz.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED)
         if "text" in kw:

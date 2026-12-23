@@ -23,6 +23,7 @@
 - **Scansioni**: una scritta cancellata, riscritta o spostata non lascia più un alone in cui si leggeva ancora; le righe del quaderno e l'evidenziatore continuano sotto senza trattini né macchie.
 - **Firma digitale**: il riquadro si legge dritto anche sulle pagine ruotate e scrive bene i nomi con lettere polacche, rumene o cirilliche. La filigrana sale da sinistra a destra, come di consueto.
 - **Pagina**: ingrandendo, il punto che guardi resta fermo e si raggiungono tutti i bordi; frecce, Inizio e Fine spostano la pagina; si evidenzia anche trascinando dritto lungo una riga; Esc annulla un trascinamento.
+- **Scritte sopra altro testo**: una scritta messa per sbaglio sopra un paragrafo si può prendere da sola, e spostarla, ridimensionarla o eliminarla non porta più via le lettere che ha sotto (e non sparisce più lei).
 - **Confronta due versioni**: una pagina aggiunta o tolta non fa più risultare diverse tutte quelle dopo, e si vedono anche i cambiamenti di disegni, immagini ed evidenziazioni (prima diceva “Nessuna differenza”).
 - **Riservatezza**: convertendo o firmando un documento restavano copie nella cartella temporanea di Windows: ora Calamo le toglie quando si chiude.
 - **PDF di altri programmi**: su alcuni (i caratteri scritti una volta per tutte le pagine) aggiungere numeri di pagina o una filigrana rendeva illeggibile il testo; in altri i commenti sparivano unendo i file; i disegni tecnici con unità di misura proprie perdevano il testo in PDF/A. Corretto.

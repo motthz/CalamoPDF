@@ -13,6 +13,7 @@ import numpy as np
 
 from . import fonts as F
 from . import handwriting as HW
+from . import lift as LIFT
 from . import marks as MK
 from . import pages as PG
 from . import writers as WR
@@ -191,6 +192,40 @@ def _stack(pngs):
     buf = io.BytesIO()
     out.save(buf, "PNG")
     return buf.getvalue()
+
+
+def _apart(b):
+    """The parts of a text block: a sentence written over other text is on its own, MuPDF takes
+    it for one more line of what is under it."""
+    lines = [l for l in b.get("lines", []) if l["spans"]]
+    if len(lines) < 2:
+        return [b]
+
+    def over(l, m):
+        r, q, d = fitz.Rect(l["bbox"]), fitz.Rect(m["bbox"]), l["dir"]
+        if d != m["dir"] or abs(d[0] * d[1]) > 1e-3:
+            return False
+        along, k = ("width", 1) if abs(d[0]) > 0.5 else ("height", 0)
+        common = getattr(r & q, along) if not (r & q).is_empty else 0
+        size = min(l["spans"][0]["size"], m["spans"][0]["size"])
+        return (common > max(2, 0.25 * min(getattr(r, along), getattr(q, along)))
+                and abs(l["spans"][0]["origin"][k] - m["spans"][0]["origin"][k]) < size * 0.6
+                and "".join(s["text"] for s in l["spans"]).strip() != "".join(s["text"] for s in m["spans"]).strip())    # (written twice: bold)
+    groups = [[lines[0]]]
+    for l in lines[1:]:
+        if "".join(s["text"] for s in l["spans"]).strip() and any(over(l, m) for m in groups[-1]):
+            groups.append([l])
+        else:
+            groups[-1].append(l)
+    if len(groups) == 1:
+        return [b]
+    out = []
+    for g in groups:
+        r = fitz.Rect(g[0]["bbox"])
+        for l in g:
+            r |= l["bbox"]
+        out.append(dict(b, lines=g, bbox=tuple(r)))
+    return out
 
 
 def _overlap(a, b):
@@ -714,7 +749,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         """The blocks of the page (get_text "dict"). MuPDF now and then cuts a paragraph in two
         in the middle of a sentence, and takes every line of a centred one for a paragraph:
         the parts are put together again."""
-        out = page.get_text("dict", flags=self.TEXT_FLAGS if flags is None else flags)["blocks"]
+        out = [q for b in page.get_text("dict", flags=self.TEXT_FLAGS if flags is None else flags)["blocks"] for q in _apart(b)]
         for box, text in self.__dict__.get("_wholes", {}).get(page.xref, []):
             inside = [b for b in out if b.get("type") == 0 and fitz.Point(_middle(_shown(page, b["bbox"]))) in box]
             if len(inside) < 2:
@@ -1119,10 +1154,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     break
             gone = [l for l in lines if l["bbox"] in redact]
             marks = MK.find(page, gone, self.TEXT_FLAGS)
-            for r in redact:
-                page.add_redact_annot(_to_text(page, self._shrink(r)))
-            if redact:
-                _redact(page, **REDACT_KW)
+            LIFT.lines(page, gone, self.TEXT_FLAGS)
             tws = []
             for x, y, runs, wider, _ in writers:
                 self._write_runs(page, tws, x, y, runs, style, wider)
@@ -1184,9 +1216,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             b, lines = self._raw_block(page, block_id)
             self._checkpoint(index)
             marks = MK.find(page, lines, self.TEXT_FLAGS)
-            for l in lines:
-                page.add_redact_annot(_to_text(page, self._shrink(l["bbox"])))
-            _redact(page, **REDACT_KW)
+            LIFT.lines(page, lines, self.TEXT_FLAGS)
             MK.place(page, marks, lambda m: [])
             self._touch(index)
             return self.blocks(index)
