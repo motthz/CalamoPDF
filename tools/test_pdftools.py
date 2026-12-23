@@ -1645,6 +1645,26 @@ def t_row_of_a_table():
     ok("riga di tabella: un solo passo da annullare", line("Prezzo unitario") == was["Prezzo unitario"] and line("Quantità") == was["Quantità"])
 
 
+def t_new_letters():
+    """Letters the font of the page does not have: another font, but not set wide, not stretched to
+    the edge where the lines were full by chance, and the underline and the link under their word."""
+    d = fitz.open()
+    p = d.new_page()
+    p.insert_htmlbox((60, 60, 300, 400), '<p style="font-size:13px;font-family:serif">ponte ponte stella EVID prato campo ponte radice monte <a href="http://a.it">LINK</a> foglia <b>GRASS</b> '
+                     'fiore monte luce pietra mare sole stella stella luna luna vento SOTTO</p>')
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    b = s.blocks(0)["blocks"][0]
+    s.edit_block(0, b["bbox"], b["text"].replace("ponte ponte", "ponte fiorey fiorey").replace("ponte radice", "ponte radicex radice"))
+    p = s.doc[0]
+    w = p.search_for("LINK")[0]
+    got = [l["from"] for l in p.get_links()]
+    ok("lettere nuove: il collegamento sta sotto la sua parola", len(got) == 1 and abs(got[0].x0 - w.x0) < 1.5 and abs(got[0].x1 - w.x1) < 1.5, (got, w))
+    words = p.get_text("words")
+    gaps = [b[0] - a[2] for a, b in zip(words, words[1:]) if a[5:7] == b[5:7]]
+    ok("lettere nuove: non larghe e non tirate al margine", "radicex" in [q[4] for q in words] and max(gaps) < 4.5, gaps)
+
+
 def t_clipped_cells():
     """Cells each with a clipping of its own (as Word writes them): a row added or taken away moves the right words."""
     d = fitz.open()
@@ -1830,7 +1850,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

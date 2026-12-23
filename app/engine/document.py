@@ -980,11 +980,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             track = s.get("track", 0) * size / s["size"]
             # (words set wide are far from each other: with a space between, or they are two lines)
             for t in re.findall(r"[^ ] ?| ", text) if track else re.findall(r" |[^ ]+", text) if wider else [text]:
-                if t == " ":
-                    x += wider
-                else:
+                if t != " ":
                     _append_words(tw, (x, y), t, font, size, spaces or track > size * 0.1)
-                x += font.text_length(t, fontsize=size) + track * len(t)
+                x += font.text_length(t, fontsize=size) + track * len(t) + (wider if t[-1:] == " " else 0)
             writers.append(tw)
         return x
 
@@ -1003,7 +1001,13 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     more = [sp["xs"][i + 1][2] - sp["xs"][i][2] - text_width(font, text[i], size)
                             for i in range(n - 1) if text[i] != " " and text[i + 1] != " "]
                     if len(more) > 2:
-                        track = float(np.median(more))
+                        # (against the letters of the page too: another font here is only wider or narrower)
+                        own = [sp["xs"][i + 1][2] - sp["xs"][i][1] for i in range(n - 1) if text[i] != " " and text[i + 1] != " "]
+                        track = min(float(np.median(more)), float(np.median(own)), key=abs)
+                        if np.median(more) * np.median(own) < 0:
+                            track = 0
+                        elif track == np.median(own):
+                            more = own
                         # the same everywhere: not another font, not the pairs drawn closer
                         if abs(track) > size * 0.04 and sum(abs(m - track) < size * 0.02 for m in more) >= len(more) * 0.8:
                             sp["track"] = track
@@ -1149,6 +1153,12 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 gaps = [sp["xs"][k + 1][2] - sp["xs"][k][1]
                         for sp in lines[0]["spans"] if sp.get("xs") and not sp.get("track") for k in range(1, len(sp["text"].rstrip()) - 1) if sp["text"][k] == " "]
                 stretched = bool(gaps) and abs(float(np.median(gaps))) > first["size"] * 0.03 and max(gaps) - min(gaps) < first["size"] * 0.05
+            else:                                           # lines full by chance have the same spaces
+                wide = [float(np.median(g)) for l, full in zip(lines, edges) if full
+                        for g in [[sp["xs"][k + 1][2] - sp["xs"][k - 1][1] for sp in l["spans"] if sp.get("xs") and abs(sp["size"] - first["size"]) < 0.1
+                                   for k in range(1, len(sp["text"].rstrip()) - 1) if sp["text"][k] == " "]] if g]
+                if len(wide) > 1 and max(wide) - min(wide) < first["size"] * 0.008:
+                    edges = []
             edges = edges if not style.get("align") and (sum(edges) > 1 or stretched) and sum(edges) * 2 >= len(lines) - 1 else []
 
             # centred or against the right edge: every line, also one as wide as the paragraph
