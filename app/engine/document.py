@@ -1754,7 +1754,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             # (lines almost as wide as each other, too: none begins where the others do)
             mid = [(l["ink"].x0 + l["ink"].x1) / 2 for l in lines]
             left, right = [l["ink"].x0 for l in lines], [l["ink"].x1 for l in lines]
-            if len(lines) > 2 and max(mid) - min(mid) < 1 and min(max(left) - min(left), max(right) - min(right)) > 1.5 and not style.get("align"):
+            boxed = lambda: any(r.contains(brect) and abs(r.x0 + r.x1 - 2 * mid[0]) < 2 and r.x0 < brect.x0 - 3 and r.height < brect.height * 4      # noqa: E731
+                                for r in (_shown(page, d["rect"]) for d in PG.seen(page)))
+            if len(lines) > 1 and max(mid) - min(mid) < 1 and min(max(left) - min(left), max(right) - min(right)) > (1.5 if len(lines) > 2 else 0.8) and not style.get("align") \
+                    and (len(lines) > 2 or not common and boxed()):
                 common, edges = "center", []
             elif not common and not style.get("align") and all(b > a for a, b in zip(rows, rows[1:])) and against_right([l["ink"] for l in lines]):
                 common, edges = "right", []

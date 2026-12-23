@@ -228,6 +228,37 @@ def _overlaps(a, b, k=0.4):
     return abs(i) > k * min(abs(a), abs(b))
 
 
+def _row_of_letters(upright, flat):
+    """The boxes for the letters of a code that a browser draws as upright lines, a few points apart, with a
+    line over them and one under them (not the rows of a table, that have others over or under)."""
+    rows, out = {}, []
+    for x, a, b in sorted(upright):
+        if 9 < b - a < 32:
+            rows.setdefault((round(a), round(b)), []).append(x)
+    for (a, b), xs in rows.items():
+        near = [x for (p, q), others in rows.items() if abs(q - a) < 3 or abs(p - b) < 3 for x in others]
+        if sum(any(abs(x - v) < 1 for v in near) for x in xs) > len(xs) * 0.6:
+            continue
+        k = 0
+        while k < len(xs) - 1:
+            n, wide = k + 1, xs[k + 1] - xs[k]
+            while n < len(xs) and abs(xs[n] - xs[n - 1] - wide) < 1.4:
+                n += 1
+            run, k = xs[k:n], max(n - 1, k + 1)
+            if len(run) < 4 or not 6 < wide < 30:
+                continue
+            ends = []
+            for y in (a, b):
+                on = [r for r in flat if abs(r.y0 - y) < 1.8 and r.x1 > run[0] and r.x0 < run[-1]]
+                ends.append(max(r.x1 for r in on) if sum(min(r.x1, run[-1]) - max(r.x0, run[0]) for r in on) > (run[-1] - run[0]) * 0.9 else 0)
+            if min(ends) > run[-1] + wide * 0.8:    # (the last one is open)
+                run.append(run[-1] + wide)
+            if min(ends) and len(run) > 4:
+                step = (run[-1] - run[0]) / (len(run) - 1)
+                out += [fitz.Rect(run[0] + step * i, a, run[0] + step * (i + 1), b) for i in range(len(run) - 1)]
+    return out
+
+
 def _sides_as_box(items):
     """A box drawn side after side (as some programs do, and as any box is on a turned page) for
     what it is, a rectangle."""
@@ -796,6 +827,7 @@ class PdfToolsMixin:
                         filled_dark = d.get("fill") and sum(d["fill"][:3]) < 2.4
                         if not filled_dark:
                             boxes.append(r)
+        boxes += _row_of_letters(vlines, [r for d in drawings for r in [fitz.Rect(d["rect"])] if r.height < 1.6 and r.width > 4])
         pictures = [fitz.Rect(q["bbox"]) for q in PG.pictures(page)]
         # a frame round a drawing is no box to write in, nor is an empty cell among written ones
         shapes = [fitz.Rect(d["rect"]) for d in drawings if any(i[0] == "c" for i in d["items"])]

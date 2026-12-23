@@ -89,6 +89,7 @@
 - **Indici con i puntini staccati**: in Word ogni voce resta una riga con il numero di pagina al margine, anche dopo una traduzione.
 - **Moduli scritti a mano libera**: riconosciute anche le caselle «[ ]» e le date «..../..../....».
 - **Inventari di più pagine**: la fascia colorata con i nomi delle colonne resta una fascia in Word.
+- **Bollettini e codici a caselle**: riconosciute come campi anche le file di caselle dei moduli stampati da un browser.
 - **Note ai commenti**: se si apre un altro documento mentre si scrive una nota, la nota non finisce più nel documento nuovo.
 - **Canzoni, copioni e fatture elettroniche**: accordi, didascalie e riquadri affiancati restano al loro posto in Word.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.

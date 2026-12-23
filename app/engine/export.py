@@ -289,7 +289,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         elif mode == "left" and len(lines) < 4 and indent > usable * 0.4 and x1 - x0 < usable * 0.4:      # a few words on the right
             pf.left_indent = Pt(min(indent, usable - (x1 - x0) * 1.08))
             pf.right_indent = Pt(max(usable - indent - (x1 - x0) * 1.08, 0))
-        elif mode == "left" and len(lines) == 1 and -9 < indent < -3:
+        elif mode in ("left", "justify") and (len(lines) == 1 and -9 < indent or left < 18.5 and -18 < indent) and indent < -3:
             pf.left_indent = Pt(indent)
         if mode == "left" and upright and not hang and not sign and len(boxes) > 1 and indent > 12 and not pf.right_indent and all(j == " " for j, _ in lines[1:]):
             # (narrow on purpose, as what is said in a script: no line had room for the next word, but the page had)

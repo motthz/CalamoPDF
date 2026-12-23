@@ -1318,7 +1318,7 @@ def page_text(page):
                     break
     down = _numbered_down(blocks)
     blocks = by_cards(page, blocks, lambda b: b[0], lambda b: tall([l[:2] for l in b[1]]) or any(b is o for o in down))
-    out, last, bars, met = [], None, None, []
+    out, last, bars, met, over = [], None, None, [], None       # (over: the line above the last one, in the same text)
     def parted(a, b):
         """True if a line of a table is drawn between two texts of a row."""
         nonlocal bars
@@ -1328,12 +1328,14 @@ def page_text(page):
     for _, lines in blocks:
         for r, text, straight in lines:
             if last is not None and straight and r.x0 >= last.x1 - 2 and \
-                    min(r.y1, last.y1) - max(r.y0, last.y0) >= 0.5 * min(r.height, last.height):
+                    min(r.y1, last.y1) - max(r.y0, last.y0) >= 0.5 * min(r.height, last.height) \
+                    and not (over and not any(c.isalnum() for c in text) and r.x0 >= over.x1 - 2 and min(r.y1, over.y1) - max(r.y0, over.y0) >= 0.5 * min(r.height, over.height)):     # (a tall sign beside two lines)
                 far = r.x0 - last.x1 > r.height * 0.7 or not any(c.isalnum() for c in out[-1]) or (r.x0 - last.x1 > 1 and parted(last, r))
                 met.append((len(out) - 1, len(out[-1]), r, far))
                 out[-1] += ("\t" if far else " ") + text
             else:
                 out.append(text)
+                over = last if last is not None and straight and any(q is last for q, _, _ in lines) and r.y0 > last.y0 + 2 else None
             last = r if straight else None
     for k, at, r, far in met:                       # the cell after "10", as near to it as a word, begins where the one after "9" does
         if not far and any(q[3] and abs(q[2].x0 - r.x0) < 0.7 and 0 < abs(q[2].y0 - r.y0) < r.height * 6 for q in met):
