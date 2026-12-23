@@ -578,6 +578,20 @@ def _lines_apart(words, each):
     return out
 
 
+def _full_between(words, cuts, top, low):
+    """Are there only rows of cells between two far lines of a table (a balance sheet, with a line just over its totals)?"""
+    rows = {}
+    for w in words:
+        if top < (w[1] + w[3]) / 2 < low and w[2] > cuts[0] and w[0] < cuts[-1]:
+            rows.setdefault(round(w[3]), []).append(w)
+    if len(rows) < 3 or low - top > 600:
+        return False
+    ends = [top, *sorted(rows), low]
+    full = [{k for k, (a, b) in enumerate(zip(cuts, cuts[1:])) for w in row if a - 1 < w[0] and w[2] < b + 1} for row in rows.values()]
+    return max(b - a for a, b in zip(ends, ends[1:])) < 30 and all(all(any(a - 1 < w[0] and w[2] < b + 1 for a, b in zip(cuts, cuts[1:])) for w in row) for row in rows.values()) \
+        and sum(len(f) > 1 for f in full) > len(full) * 0.7
+
+
 def _ruled(page, drawn, found):
     """The tables that have only a line under each row, as many style sheets draw them: a piece for each cell, that says
     where the columns are. found: the tables that are known already."""
@@ -606,7 +620,7 @@ def _ruled(page, drawn, found):
         cuts, levels = first[1], [first[0]]
         for l in list(lines):
             if len(l[1]) == len(cuts) and max(abs(p - q) for p, q in zip(l[1], cuts)) < 1.5:
-                if l[0] - levels[-1] > 130 or l[0] - levels[-1] < 5:
+                if l[0] - levels[-1] > 130 and not _full_between(words, cuts, levels[-1], l[0]) or l[0] - levels[-1] < 5:
                     break
                 levels.append(l[0])
                 lines.remove(l)

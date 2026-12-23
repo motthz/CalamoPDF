@@ -618,7 +618,7 @@ def _write_table(word, cells, box, left, line=None):
             if mode is None and regular:            # one set in under the others of its column
                 x = lambda o: min([l[0][1].x0 for l in o["lines"]] + [r.x0 for r, _ in o.get("pictures", [])]) - o["bbox"].x0                       # noqa: E731
                 far = x(c) - min((x(o[ci]) for o in cells if len(o) > ci and o[ci] and o[ci]["lines"] and side(o[ci]["lines"], o[ci]["bbox"]) is None), default=x(c))
-                if 3 < far < q.width * 0.4 and "".join(ch[0] for ch in c["lines"][0]).strip()[:1].isalpha():
+                if 3 < far < q.width * 0.4 and re.match(r"[^\W\d_]|\d{1,2}[.)]\s*[^\W\d_]{2}", "".join(ch[0] for ch in c["lines"][0]).strip()):
                     para.paragraph_format.left_indent = Pt(far)
             # a small name on the left and its amount on the right, under it: a paragraph each
             apart = mode != "center" and not level_ and "\n" in c["joins"] and " " not in c["joins"] and [side([l]) or ("right" if mode is None and l[-1][1].x1 > q.x1 - 18 and l[0][1].x0 > (q.x0 + q.x1) / 2 else None) for l in c["lines"]]
@@ -1647,6 +1647,10 @@ def _cell(v):
     if other and len(re.sub(r"\D", "", s)) < 16:
         dec, amount = len(other.group(3).partition(".")[2]), (other.group(1) + other.group(3)).replace(",", "")
         return float(amount) if dec else int(amount), f'"{other.group(2)}"#,##0' + ("." + "0" * dec if dec else "")
+    taken = re.fullmatch(r"\((?:€\s?)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+,\d\d?)(\s?€)?\)", s)      # (12.300), in brackets as in a balance sheet
+    if taken:
+        val, fmt = _cell(taken[1] + (" €" if "€" in s else ""))
+        return -val, f"{fmt};({fmt})"
     euro, percent = "€" in s, s.endswith("%")
     t = re.sub(r"\s*€\s*|\s*%$", "", s)
     plus = "+" if re.match(r"\+\d+([.,]\d+)*$", t) and (percent or euro or re.search(r"[.,]\d{1,2}$", t)) else ""       # +20,9% (not +39 0971…)
@@ -1681,13 +1685,16 @@ def _layout_rows(page, ink_lines):
                 own[-1].append(c)
         words = [w for w in words if not (box.x0 - 1 < (w[0] + w[2]) / 2 < box.x1 + 1 and box.y0 < (w[1] + w[3]) / 2 < box.y1)] + [
             (min(c["bbox"][0] for c in w), box.y0, max(c["bbox"][2] for c in w), box.y1, "".join(c["c"] for c in w)) for w in own if w]
-    lines = [l for b in page.get_text("dict", flags=LK.FLAGS)["blocks"] for l in b.get("lines", []) if any(s["text"].strip() for s in l["spans"])]
-    slant = [l for l in lines if abs(l["dir"][0]) < 0.3]
-    for l in slant if len(slant) < len(lines) * 0.3 else ():        # written upwards along a side: all in a cell, at half its height
-        box, text = fitz.Rect(l["bbox"]), "".join(s["text"] for s in l["spans"]).strip()
+    blocks = [[l for l in b.get("lines", []) if any(s["text"].strip() for s in l["spans"])] for b in page.get_text("dict", flags=LK.FLAGS)["blocks"]]
+    lines = sum(blocks, [])
+    slant = [ls for ls in blocks if ls and all(abs(l["dir"][0]) < 0.3 for l in ls)]
+    turned = sum(map(len, slant))
+    for ls in slant if turned < len(lines) * 0.3 or len(lines) - turned > 5 else ():        # written upwards along a side: all in a cell, at half its height
+        text = " ".join("".join(s["text"] for s in l["spans"]).strip() for l in ls)
         if len(text.split()) > 1:
+            box = fitz.Rect(min(l["bbox"][0] for l in ls), min(l["bbox"][1] for l in ls), max(l["bbox"][2] for l in ls), max(l["bbox"][3] for l in ls))
             mid = (box.y0 + box.y1) / 2
-            words = [w for w in words if not (box.x0 - 1 < (w[0] + w[2]) / 2 < box.x1 + 1 and box.y0 - 1 < w[1] and w[3] < box.y1 + 1)] + [(box.x0, mid - box.width / 2, box.x1, mid + box.width / 2, text)]
+            words = [w for w in words if not (box.x0 - 1 < (w[0] + w[2]) / 2 < box.x1 + 1 and box.y0 - 1 < w[1] and w[3] < box.y1 + 1)] + [(box.x0, mid - box.width / len(ls) / 2, box.x1, mid + box.width / len(ls) / 2, text)]
     if ink_lines:
         hidden = _hidden_rects(page)
         words = [w for w in words if not _inside(fitz.Rect(w[:4]), hidden)]

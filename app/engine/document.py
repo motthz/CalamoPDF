@@ -1261,7 +1261,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             # it goes on with some words in another font (what is written in a form, a code)
             sb = next((s for s in first["spans"] if s["text"].strip() and abs(s["size"] - size) < 0.1 and F.family_key(s["font"]) == F.family_key(sa["font"]) and s["flags"] & 16 == sa["flags"] & 16), sb)
         hangs = self._hangs(la, lb, written)
-        goes = text[-1:] in (":", ";") and first["text"][:1].islower() and min(last["bbox"].width, rb.width) > size * 25 and abs(last["bbox"].x0 - first["bbox"].x0) < 1.5 \
+        goes = text[-1:] in (":", ";") and first["text"][:1].islower() and last["bbox"].width > size * 25 \
+            and (rb.width > size * 25 or sum(abs(n.x1 - last["bbox"].x1) < 0.6 and n.width > size * 25 for n in written) > 2) and abs(last["bbox"].x0 - first["bbox"].x0) < 1.5 \
             and last["bbox"].x1 + size * 0.45 * len(first["text"].split()[0]) > max(ra.x1, rb.x1)
         if not text or text[-1] in ".:;!?" and not hangs and not goes or abs(size - sb["size"]) > 0.1:
             return False

@@ -31,9 +31,19 @@ def panels(page, tables):
         words = [_shown(page, w[:4]) for w in page.get_text("words")] if words is None else words
         some = [w for w in words if w.intersects(r)]
         return all((r + (-2, -2, 2, 2)).contains(w) for w in some) and len({round((w.y0 + w.y1) / 6) for w in some}) > 1
+
+    def button(r):
+        """A coloured strip with a line of words in the middle of it, and nothing else on its row."""
+        nonlocal words
+        if not 60 < r.width < 260 or not 14 < r.height < 40:
+            return False
+        words = [_shown(page, w[:4]) for w in page.get_text("words")] if words is None else words
+        some = [w for w in words if w.y0 < r.y1 and w.y1 > r.y0]
+        return bool(some) and all((r + (-2, -2, 2, 2)).contains(w) for w in some) and r.width - (max(w.x1 for w in some) - min(w.x0 for w in some)) > 12 \
+            and abs(min(w.x0 for w in some) - r.x0 - r.x1 + max(w.x1 for w in some)) < 4
     for d in PG.seen(page) + _four_sides(page) + _faded(page):
         r = _shown(page, d["rect"]) & page.rect
-        if r.is_empty or r.width < 30 or r.height < 14 or r.height < 24 and r.width < 150 or r.width < 60 and not d.get("color") and not badge(r) or abs(r) > area * 0.6 and not half(r):
+        if r.is_empty or r.width < 30 or r.height < 14 or r.height < 24 and r.width < 150 and not (d.get("fill") and button(r)) or r.width < 60 and not d.get("color") and not badge(r) or abs(r) > area * 0.6 and not half(r):
             continue
         if any(abs(r & t) > abs(r) * 0.5 or abs(r & t) > 0 and not (r + (-1, -1, 1, 1)).contains(t) for t in tables):
             continue
@@ -145,6 +155,11 @@ def _box(d):
     wide = d.get("width") or 0
     r = r + (wide / 2, wide / 2, -wide / 2, -wide / 2) if d.get("color") and any(abs(p.x - d["rect"].x0) > 0.2 for p in pts) and wide > 1 else r
     far = [min(abs(p.x - r.x0), abs(p.x - r.x1), abs(p.y - r.y0), abs(p.y - r.y1)) for p in pts]
+    # (a button, as round as it is high at its two ends)
+    pill = len(pts) > 40 and 14 < r.height < 40 and r.width > r.height * 2 and all(it[0] in ("c", "l") for it in d["items"]) and all(
+        min(p.x - r.x0, r.x1 - p.x) < r.height * 0.52 or min(p.y - r.y0, r.y1 - p.y) < 0.6 for p in pts)
+    if pill and d.get("fill"):
+        return d["fill"], None
     if len(pts) < 4 or max(far) > 3.5:
         return None, None
     # every side is there, not only a corner or two lines
@@ -455,10 +470,12 @@ def arrange(items, boxes, lines=()):
             k = go
             continue
         cols = _columns(bands[k])
-        if not _apart(cols):
+        lined = _lined(bands, k, lines)
+        if not _apart(cols) and not lined:
             k += 1
             continue
-        part, n = list(bands[k]), k + 1
+        part, n = [it for band in bands[k:lined or k + 1] for it in band], lined or k + 1
+        cols = _columns(part)
         edge = min(it["bbox"][0] for c in cols[1:] for it in c)
         side = max(it["bbox"][2] for it in cols[0])
         # (on the left: only a text as wide as its column)
@@ -488,6 +505,22 @@ def arrange(items, boxes, lines=()):
     return _order(items) if made else items
 
 
+def _lined(bands, k, lines):
+    """Short things side by side with a line drawn between each two of them are apart too: the band after the last
+    one that goes with them, or None. lines: uprights()."""
+    cols = _columns(bands[k])
+    if len(cols) < 3:
+        return None
+    n = k + 1
+    while n < len(bands) and len(_columns(bands[n])) == len(cols) == len(_columns([it for b in bands[k:n + 1] for it in b])) \
+            and any(q[0].y0 - 3 < _whole(bands[k]).y0 and _whole(bands[n]).y1 < q[0].y1 + 3 for q in lines):
+        n += 1
+    cols = [_whole(c) for c in _columns([it for b in bands[k:n] for it in b])]
+    top, low = min(c.y0 for c in cols), max(c.y1 for c in cols)
+    between = lambda a, b: any(a.x1 < q[0].x0 and q[0].x1 < b.x0 and min(q[0].y1, low) - max(q[0].y0, top) > max((low - top) * 0.6, 20) for q in lines)       # noqa: E731
+    return n if all(between(a, b) for a, b in zip(cols, cols[1:])) else None
+
+
 def uprights(page, taken):
     """The lines down the page, on their own, that divide two columns: [(box, thickness, colour)]. taken: tables and boxes."""
     from .document import _shown
@@ -495,8 +528,10 @@ def uprights(page, taken):
     for d in PG.seen(page, True):
         r, color = _shown(page, d["rect"]), d.get("fill") or d.get("color")
         thick = max(r.width, (d.get("width") or 0) if d.get("color") else 0)
-        if color and thick < 3 and r.height > 40 and min(color) < 0.95 and not any((fitz.Rect(t) + (-3, -3, 3, 3)).contains(r) for t in taken):
+        if color and thick < 3 and r.height > 20 and min(color) < 0.95 and not any((fitz.Rect(t) + (-3, -3, 3, 3)).contains(r) for t in taken):
             out.append((r, thick, color))
+    # (a short one, only with another just as long beside it)
+    out = [o for o in out if o[0].height > 40 or any(q[0].x0 > o[0].x1 + 40 or q[0].x1 < o[0].x0 - 40 for q in out if abs(q[0].y0 - o[0].y0) < 0.5 and abs(q[0].y1 - o[0].y1) < 0.5)]
     # (not one with a line across at its end: it joins the boxes of a chart, the matches of a tournament)
     flat = [_shown(page, d["rect"]) for d in PG.seen(page, True)] if out else []
     flat = [q for q in flat if q.height < 3 and 8 < q.width < 200]
