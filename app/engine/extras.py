@@ -873,8 +873,9 @@ class ExtrasMixin:
     def translate_into(self, target, translator, progress=None, cancelled=None):
         """Translate every text of the document in place (call it on a copy): digital text
         is rewritten in its own box with its font (smaller if the translation is longer),
-        writing read on scans is rewritten with the same hand."""
-        done = 0
+        writing read on scans is rewritten with the same hand. Returns how many, and how many
+        could not be."""
+        done = left = 0
         n = len(self.doc)
         for i in range(n):
             if cancelled and cancelled():
@@ -893,16 +894,24 @@ class ExtrasMixin:
                         PG.rewrite(self._annot_by_id(page, oid), new)
                         self._touch(i)
                     done += 1
+            around = self._around(i, data["blocks"])
+            blocks_at = {id(b): k for k, b in enumerate(data["blocks"])}
             for b, new in zip(blocks, out[:len(blocks)]):
                 if not new or new.strip() == b["text"].strip():
                     continue
-                ratio = len(new) / max(len(b["text"]), 1)
-                style = {"size": round(b["size"] / min(ratio ** 0.5, 1.6), 2)} if ratio > 1.08 else None
                 try:
-                    self.edit_block(i, b["bbox"], new, style, checkpoint=False)
+                    try:
+                        res = self._edit_to_fit(i, b, new, around)
+                    except RuntimeError:                # the line above, longer now, took it into its paragraph
+                        mid = fitz.Point(b["bbox"][0] + 1, (b["bbox"][1] + b["bbox"][3]) / 2)
+                        whole = next(q for q in self.blocks(i)["blocks"] if mid in fitz.Rect(q["bbox"]) and q["text"].count(b["text"]) == 1)
+                        res = self._edit_to_fit(i, whole, whole["text"].replace(b["text"], new), around)
+                    box = res.get("box")
+                    if box:                             # what comes after must not run into it as it is now
+                        around[blocks_at[id(b)]] = fitz.Rect(box)
                     done += 1
                 except Exception:
-                    pass
+                    left += 1
             for l, new in zip(ink, out[len(blocks):len(blocks) + len(ink)]):
                 if not new or new.strip() == l["text"].strip():
                     continue
@@ -910,10 +919,40 @@ class ExtrasMixin:
                     self.edit_ink(i, l["id"], new)
                     done += 1
                 except Exception:
-                    pass
+                    left += 1
             if progress:
                 progress(i, n)
-        return done
+        return done, left
+
+    def _around(self, index, blocks):
+        """What a text of the page must not run into: the other texts, pictures, lines and boxes."""
+        page = self.doc[index]
+        m, out = page.rotation_matrix, [fitz.Rect(b["bbox"]) for b in blocks]
+        for d in PG.drawings(page):
+            for it in d["items"]:
+                r = fitz.Rect(it[1]) if it[0] == "re" else fitz.Rect(it[1], it[2]) if it[0] == "l" else fitz.Rect(d["rect"])
+                out.append((r * m).normalize())
+        return out + [fitz.Rect(o["rect"]) for o in self.objects(index) if o["src"] == "image"]
+
+    def _edit_to_fit(self, index, b, new, around):
+        """A block written again in the place it has, its letters smaller only when needed."""
+        from .document import NoRoom
+        box, R = fitz.Rect(b["bbox"]), self.doc[index].rect
+        right, low = max(R.x1 - 18, box.x1 + 1), max(R.y1 - 18, box.y1 + 1)
+        for r in around:
+            if r.x0 < box.x0 + 1 and r.y0 < box.y0 + 1 and r.x1 > box.x1 - 1 and r.y1 > box.y1 - 1:
+                if r != box:                            # the box or the coloured band it is in
+                    right, low = min(right, r.x1 - 1), min(low, r.y1)
+            elif r.y0 > box.y1 - 1.5 and r.x0 < box.x1 and r.x1 > box.x0:
+                low = min(low, r.y0)
+            elif r.x0 > box.x1 - 1 and r.y0 < box.y1 - 1 and r.y1 > box.y0 + 1:
+                right = min(right, r.x0 - b["size"])          # (closer than this they would become one text)
+        for scale in (None, 0.94, 0.88, 0.82, 0.76, 0.7, 0.65, 0.6):
+            try:
+                return self.edit_block(index, b["bbox"], new, {"scale": scale}, checkpoint=False, room=(right, low))
+            except NoRoom:
+                pass
+        return self.edit_block(index, b["bbox"], new, {"scale": scale}, checkpoint=False)
 
 
 # ---------------------------------------------------------------- translation service
@@ -934,11 +973,31 @@ def _google(text, target):
 
 def _mymemory(text, target):
     url = ("https://api.mymemory.translated.net/get?langpair=" + urllib.parse.quote("autodetect|" + target)
-           + "&q=" + urllib.parse.quote(text[:480]))
+           + "&q=" + urllib.parse.quote(text))
     req = urllib.request.Request(url, headers={"User-Agent": "CalamoPDF"})
     with urllib.request.urlopen(req, timeout=20) as r:
         data = json.loads(r.read().decode("utf-8"))
+    if str(data.get("responseStatus")) != "200":            # what comes instead of the text is a warning
+        raise OSError("MyMemory: " + str(data.get("responseDetails"))[:120])
     return data["responseData"]["translatedText"]
+
+
+def _in_pieces(fn, text, target, most):
+    """fn on a text of any length: these services take only so many bytes at a time. Cut after a
+    sentence where possible, or between two words."""
+    out = []
+    while text:
+        n = len(text)
+        while len(text[:n].encode("utf-8")) > most:
+            n = n * most // len(text[:n].encode("utf-8")) if n > 8 else n - 1
+        if n < len(text):
+            ends = [m.end() for m in re.finditer(r"[.!?;:]\s+", text[:n])] or [m.end() for m in re.finditer(r"\s+", text[:n])]
+            n = ends[-1] if ends else n
+        piece, text = text[:n], text[n:]
+        words = piece.strip()
+        at = piece.index(words) if words else 0
+        out.append(piece[:at] + (fn(words, target) if words else "") + piece[at + len(words):])
+    return "".join(out)
 
 
 def translate_texts(texts, target):
@@ -952,9 +1011,9 @@ def translate_texts(texts, target):
                 out.append(p)
                 continue
             last = None
-            for fn in (_google, _mymemory):
+            for fn, most in ((_google, 1800), (_mymemory, 480)):
                 try:
-                    out.append(fn(p, target))
+                    out.append(_in_pieces(fn, p, target, most))
                     break
                 except Exception as e:      # try the other service
                     last = e

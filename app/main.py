@@ -629,9 +629,9 @@ class Api:
         s = self._new_session()
         s.open_bytes(data, f"{base} ({target.split('-')[0].upper()}).pdf")
         s.ink, s.hands = ink, hands
-        done = s.translate_into(target, EX.translate_texts, self._progress("Traduzione"))
+        done, left = s.translate_into(target, EX.translate_texts, self._progress("Traduzione"))
         info = self._adopt(s)
-        return {"info": info, "translated": done}
+        return {"info": info, "translated": done, "left": left}
 
     @safe
     def move_block(self, index, bbox, dx, dy):

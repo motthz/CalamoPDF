@@ -456,7 +456,7 @@ async function translateDoc() {
   await guarded(async () => {
     const r = await call("translate_doc", lang);
     loadDoc(r.info);
-    toast(`Copia tradotta: ${plural(r.translated, "testo riscritto", "testi riscritti")}. Controllala e salvala.`, "ok");
+    toast(`Copia tradotta: ${plural(r.translated, "testo riscritto", "testi riscritti")}. ${r.left ? `${plural(r.left, "testo è rimasto", "testi sono rimasti")} nella lingua di prima. ` : ""}Controllala e salvala.`, r.left ? "warn" : "ok");
   }, "Traduzione…");
 }
 async function fillTranslateLangs() {

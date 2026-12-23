@@ -410,6 +410,10 @@ def _find_in_line(line, term):
 _SIDS = itertools.count(1)
 
 
+class NoRoom(RuntimeError):
+    """A text longer than its place (Session.edit_block)."""
+
+
 class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     MAX_UNDO = 40
     MAX_UNDO_BYTES = 400 * 1024 * 1024
@@ -1112,7 +1116,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _measure(self, page, runs, override):
         w = 0.0
         for t, s, font in self._pieces(page, runs, override):
-            size = override.get("size") or s["size"]
+            size = override.get("size") or s["size"] * override.get("scale", 1)
             w += font.text_length(t, fontsize=size) + s.get("track", 0) * size / s["size"] * len(t)
         return w
 
@@ -1129,7 +1133,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             runs = glued
         before = None
         for text, s, font in self._pieces(page, runs, override):
-            size = override.get("size") or s["size"]
+            size = override.get("size") or s["size"] * override.get("scale", 1)
             color = _rgb(override["color"]) if override.get("color") else \
                 tuple(((s["color"] >> k) & 255) / 255 for k in (16, 8, 0))
             tw = fitz.TextWriter(page.rect, color=color)
@@ -1226,7 +1230,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         its cell, on the side and with the room it has there. False when it is not a table."""
         was, now = old.split("\n"), new.split("\n")
         side = any(abs(a["spans"][0]["origin"][1] - b["spans"][0]["origin"][1]) < 2 for a, b in zip(lines, lines[1:]))
-        if len(was) != len(now) or not (side or len(lines) < 4) or len(page.get_cdrawings()) < 3:
+        if len(was) != len(now) or not (side or len(lines) < 4):
+            return False
+        drawn = [_shown(page, d["rect"]) for d in page.get_cdrawings()]
+        low, high = min(l["bbox"].y0 for l in lines), max(l["bbox"].y1 for l in lines)
+        if len(drawn) < 3 or not any(r.y0 < high and r.y1 > low for r in drawn):       # nothing drawn beside it
             return False
         try:
             tables = self._find_tables(index)
@@ -1251,10 +1259,12 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             return False
         return self._edit_table(index, tid, changes, checkpoint)
 
-    def edit_block(self, index, block_ref, new_text, style=None, checkpoint=True):
+    def edit_block(self, index, block_ref, new_text, style=None, checkpoint=True, room=None):
         """Replace the text of a block like a word processor: only the lines that
         change are rewritten, inline styles are preserved, paragraphs re-wrap.
-        style: optional overrides {family, size, color, bold, italic, align} for the whole block."""
+        style: optional overrides {family, size, color, bold, italic, align} for the whole block, or
+        scale, how large its letters become. room: (right, bottom) not to be crossed; when the text
+        would, NoRoom is raised and nothing changes."""
         style = {k: v for k, v in (style or {}).items() if v not in (None, "", "Originale")}
         new_text = new_text.replace("\r", "")
         with self.lock:
@@ -1288,7 +1298,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
 
             # geometry
             first = lines[0]["spans"][0]
-            size_ratio = (style["size"] / first["size"]) if style.get("size") else 1.0
+            size_ratio = (style["size"] / first["size"]) if style.get("size") else style.get("scale", 1.0)
             if len(lines) > 1:
                 lh = (lines[-1]["spans"][0]["origin"][1] - first["origin"][1]) / (len(lines) - 1)
             else:
@@ -1442,6 +1452,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     for k in range(j, len(lines)):
                         redact.append(lines[k]["bbox"])
                     break
+            if room:
+                ends = [(x, y, x + self._measure(page, runs, style)) for x, y, runs, _, _ in writers]
+                if any(e > room[0] or y + first["size"] * size_ratio * 0.2 > room[1] for _, y, e in ends) \
+                        or any(a[1] == b[1] and a[0] < b[0] < a[2] + 2 for a in ends for b in ends):
+                    raise NoRoom("Il testo non entra nel suo spazio.")
             gone = [l for l in lines if l["bbox"] in redact]
             marks = MK.find(page, gone, self.TEXT_FLAGS)
             LIFT.lines(page, gone, self.TEXT_FLAGS)
@@ -1477,6 +1492,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             self._keep_whole(page, whole, new_text)
             self._touch(index)
             res = self.blocks(index)
+            res["box"] = list(whole)
             grown = len(writers) + first_dirty > len(lines)
             res["warning"] = "Il paragrafo è più lungo dell'originale: controlla che non si sovrapponga al testo sotto." \
                 if grown and not single else None
