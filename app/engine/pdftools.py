@@ -909,6 +909,11 @@ class PdfToolsMixin:
         led = [h for h in whole if near(lambda w: -2 < h[0] - w[2] < 12, h[2]) and any(                              # noqa: B023
             re.fullmatch(r"€|EUR|€?\d[\d.]*(,\d+)?€?", t) for t in near(lambda w: -2 < w[0] - h[1] < 12, h[2]))]      # noqa: B023
         whole = [h for h in whole if len(led) < 2 or h not in led]
+        # (nor the ones over and under a word, nor the empty corner beside the coloured names of the columns)
+        from .zones import _between_lines
+        twins = [p["bbox"] for p in _between_lines(page)]
+        whole = [h for h in whole if not any(abs(h[0] - q.x0) < 1.5 and abs(h[1] - q.x1) < 1.5 and q.y0 - 1.5 < h[2] < q.y1 + 1.5 for q in twins)
+                 and sum(abs(q.y1 - h[2]) < 1.5 and q.x0 > h[1] - 1.5 and q.height > 14 for q in names) < 2]
         ends = [(h[0], heads(*h)) for h in whole]
         abreast += [fitz.Rect(h[0], h[2] - 15, h[1], h[2] - 0.6) for h in whole]
         for k, (x0, x1, y) in enumerate(whole):

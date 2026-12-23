@@ -1719,7 +1719,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         mid = lambda r, a=0.0, b=W: abs(r.x0 + r.x1 - a - b)                    # noqa: E731
         if q.x0 > W * 0.12 and mid(q) < 4 and any(mid(r) < 6 and r.x0 > W * 0.12 and abs(r.x0 - q.x0) > 2 for r in near):
             return "center"
-        if q.x0 > W * 0.2 and mid(q) < 2 and any(mid(r) < 2 for r in near) and sum(abs(r.x0 - q.x0) < 3 for r in texts) == 2:
+        if q.x0 > W * 0.2 and mid(q) < 4 and any(mid(r) < 4 for r in near) and sum(abs(r.x0 - q.x0) < 3 for r in texts) == 2:
             return "center"                                 # (a title and what is under it, as long as each other by chance)
         # in the middle of its cell, under a word as long as it is
         sides = [x for x, y0, y1 in PG.bars(page) if y0 < (q.y0 + q.y1) / 2 < y1]
@@ -1737,9 +1737,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if begin and q.x0 > W * 0.5 and all(by(r.x1, q.x1) for r in around if by(r.x0, q.x0)) and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in around) \
                 and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in texts) > 1:
             return "right"                                  # (the name of the column, as long as the amount under it)
+        if sum(abs(r.x0 + r.x1 - q.x0 - q.x1) < 2.6 and abs(r.x0 - q.x0) > 1.5 for r in near) > 1:
+            return "center"                                 # (the longest of some lines, that begins before all of them)
         if q.x0 < min((r.x0 for r in texts), default=0) + 1 or begin and not (begin == 1 and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in around) > 1):
             return "left"
-        if any(by(r.x0 + r.x1, q.x0 + q.x1) and abs(r.x0 - q.x0) > 2 for r in near):
+        if any(by(r.x0 + r.x1, q.x0 + q.x1) and abs(r.x0 - q.x0) > 0.95 for r in near):
             return "center"
         if any(r.contains(q) and r.height < q.height * 4 and mid(q, r.x0, r.x1) < 2 and q.x0 - r.x0 > max(r.width * 0.08, 12) for r in (_shown(page, d["rect"]) for d in PG.seen(page))):
             return "center"
@@ -1926,7 +1928,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 parts[-1][1].append(l["spans"][0]["origin"][0])
 
             # pieces side by side, on the same row: each stays where it is, however long
-            cells = any(abs(b - a) < first["size"] * 0.5 for a, b in zip(rows, rows[1:]))
+            cells = any(abs(b - a) < first["size"] * 0.5 for a, b in zip(rows, rows[1:])) or any(         # (a small word beside a big number, half way up)
+                l["ink"].x1 < m["ink"].x0 and abs(l["ink"].y0 + l["ink"].y1 - m["ink"].y0 - m["ink"].y1) < 4 for l, m in zip(lines, lines[1:]))
             if cells:
                 inner = [b - a for a, b, st in zip(rows, rows[1:], starts[1:]) if old[st - 1] != "\n" and b - a > first["size"] * 0.6]
                 lh = min(inner or [b - a for a, b in zip(rows, rows[1:]) if b - a > first["size"]], default=first["size"] * 1.22) * size_ratio

@@ -355,9 +355,9 @@ def tables(page):
                 found = again
                 break
     drawn += feet
-    known = [_notes_across(page, _entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _rows_under(page, t, drawn)))))))
+    known = [_notes_across(page, _entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _rows_under(page, t, drawn, found)))))))
              for t in map(_without_tab, found) if _closed(t, drawn + more) and not _plotted(page, t, drawn) and not _stuck_on(page, t, drawn)]
-    more_ = _ruled(page, drawn, known)
+    more_ = [_names_in_boxes(page, t) for t in _ruled(page, drawn, known)]
     return sorted(known + more_, key=lambda t: (t.bbox[1], t.bbox[0])) if more_ else known
 
 
@@ -517,10 +517,10 @@ def _with_wide(cols, words, top, low):
     return out
 
 
-def _rows_under(page, t, drawn):
+def _rows_under(page, t, drawn, found=()):
     """A table where only the header has its cells coloured, and each row under it just a line at its foot
     (as style sheets draw them, a piece for each cell): those rows are of the table too. So are the
-    coloured ones all of one cell (the name of a group of rows)."""
+    coloured ones all of one cell (the name of a group of rows). found: all the tables of the page."""
     x0, _, x1, y = t.bbox
     head = list(t.rows)
     whole = lambda c: c and abs(c[0] - x0) < 1.5 and abs(c[2] - x1) < 1.5       # noqa: E731
@@ -544,7 +544,15 @@ def _rows_under(page, t, drawn):
     rows, top = list(t.rows), y
     groups = [d["rect"] for d in drawn if d.get("fill") and whole(d["rect"]) and d["rect"].height > 6]
     inked = [d["rect"] for d in drawn if d.get("fill") and d["rect"].height > 6]
+    others = [o.bbox[1] for o in found if o is not t and len(o.rows) > 1 and o.bbox[0] < x1 and o.bbox[2] > x0]
     for low in steps:
+        if any(top - 2 < v < low - 2 for v in others):
+            break
+        for r in groups:                            # (the name of a group, without a line of its own under it)
+            if abs(r.y0 - top) < 2 and top + 8 < r.y1 < low - 8 and any(top < (w[1] + w[3]) / 2 < r.y1 for w in words):
+                rows.append(SimpleNamespace(cells=[(x0, top, x1, r.y1)] + [None] * (len(cols) - 1)))
+                top = r.y1
+                break
         own = [w for w in words if top < (w[1] + w[3]) / 2 < low and x0 < (w[0] + w[2]) / 2 < x1]
         one = any(abs(r.y0 - top) < 2 and abs(r.y1 - low) < 2 for r in groups)
         cells = [(x0, top, x1, low)] + [None] * (len(cols) - 1) if one else _with_wide(cols, own, top, low)
@@ -692,6 +700,25 @@ def _ruled(page, drawn, found):
         if len(rows) > 1:
             out.append(SimpleNamespace(bbox=(x0, rows[0].cells[0][1], x1, low), rows=rows, row_count=len(rows), col_count=len(cols), ruled=True))
     return out
+
+
+def _names_in_boxes(page, t):
+    """A table with a coloured box over every column, or over all but the first, and its name in it (a price list):
+    that row is of the table too."""
+    first = t.rows[0].cells
+    if len(first) < 3 or not all(first):
+        return t
+    fills = [d["rect"] for d in page.get_drawings() if d.get("fill") and 12 < d["rect"].height < 90 and abs(d["rect"].y1 - t.bbox[1]) < 2.5]
+    boxes = [next((r for r in fills if abs(r.x0 - c[0]) < 1.6 and abs(r.x1 - c[2]) < 1.6), None) for c in first]
+    tops = [r.y0 for r in boxes if r]
+    if not all(boxes[1:]) or max(tops) - min(tops) > 1:
+        return t
+    y, top = t.bbox[1], min(tops)
+    words = [w for w in page.get_text("words") if w[4].strip() and top < (w[1] + w[3]) / 2 < y and t.bbox[0] < (w[0] + w[2]) / 2 < t.bbox[2]]
+    if not all(any(r.x0 - 1 < w[0] and w[2] < r.x1 + 1 for w in words) for r in boxes if r):
+        return t
+    head = SimpleNamespace(cells=[(c[0], top, c[2], y) for c in first])
+    return SimpleNamespace(bbox=(t.bbox[0], top, *t.bbox[2:]), rows=[head, *t.rows], row_count=len(t.rows) + 1, col_count=t.col_count, ruled=getattr(t, "ruled", False))
 
 
 def _heads_over(page, t):

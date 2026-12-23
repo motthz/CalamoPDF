@@ -63,6 +63,7 @@ def panels(page, tables):
             (same or out[-1])["dash"] = True
         if thick:
             (same or out[-1])[thick[0]] = thick[1]
+    out += [p for p in _between_lines(page) if not any(p["bbox"].intersects(t) for t in tables) and not any(max(abs(a - b) for a, b in zip(p["bbox"], q["bbox"])) < 3 for q in out)]
     for p in out:                                   # a coloured bar down its left side
         for d in PG.seen(page):
             r = _shown(page, d["rect"])
@@ -113,6 +114,28 @@ def _four_sides(page):
                     if min(t, low[1]) < 3:
                         out.append(side)
                 break
+    return out
+
+
+def _between_lines(page):
+    """A word or two between a line over them and one under them, just as long (the day in an invitation): panels()
+    with these two sides only, "open". Not the rows of a table: there the lines are more."""
+    from .document import _shown
+    flat = [(_shown(page, d["rect"]), d) for d in PG.seen(page, True)]
+    flat = [(r, max(r.height, (d.get("width") or 0) if d.get("color") else 0), d.get("fill") or d.get("color")) for r, d in flat if r.height < 3 and r.width > 40 and (d.get("fill") or d.get("color"))]
+    out, words = [], None
+    if not 1 < len(flat) < 400:
+        return out
+    for r, thick, color in flat:
+        same = [q for q in flat if abs(q[0].x0 - r.x0) < 1 and abs(q[0].x1 - r.x1) < 1]
+        if len(same) != 2 or r.width > 260 or same[0][2] != same[1][2] or not 14 < same[1][0].y0 - r.y1 < 45 or same[0][0] != r:
+            continue
+        box = fitz.Rect(r.x0, r.y0, r.x1, same[1][0].y1)
+        words = [_shown(page, w[:4]) for w in page.get_text("words")] if words is None else words
+        on = [w for w in words if w.intersects(box + (0, 2, 0, -2))]
+        if on and all(box.x0 < w.x0 and w.x1 < box.x1 and box.y0 < (w.y0 + w.y1) / 2 < box.y1 for w in on) \
+                and abs(min(w.x0 for w in on) + max(w.x1 for w in on) - box.x0 - box.x1) < 6 and abs(min(w.y0 for w in on) + max(w.y1 for w in on) - box.y0 - box.y1) < 6:
+            out.append({"bbox": box, "fill": None, "line": (thick, color), "faded": False, "cap": None, "open": True})
     return out
 
 

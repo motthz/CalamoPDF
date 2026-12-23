@@ -1425,6 +1425,37 @@ def _numbered_down(blocks):
     return []
 
 
+def _side_by_side(blocks):
+    """The blocks [(box, lines)] of page_text(): two short texts side by side in the middle of their columns (where the
+    ceremony is, and the party), cut in the same places, are one block each and not read a piece in turn."""
+    lines = [l[0] for b in blocks for l in b[1] if l[2]]
+    middle = lambda p, q: abs(p.x0 + p.x1 - q.x0 - q.x1) < 2                    # noqa: E731
+
+    def under(one):
+        """The line that goes on under this block, in the middle of it as its lines are, if something does so beside it."""
+        last = one[1][-1][0]
+        low = next((b for b in blocks if len(b[1]) == 1 and b[1][0][2] and b is not one and 0 <= b[0].y0 - last.y1 + 2 < last.height * 0.8 and abs(b[0].height - last.height) < 1
+                    and middle(b[0], last)), None)
+        if not low:
+            return None
+        far = [q for q in lines if q.x0 > one[0].x1 + 9 or q.x1 < one[0].x0 - 9]
+        for p in (q for q in far if abs(q.y1 - last.y1) < 1):
+            for q in far:                           # (one of the two may be as long by chance)
+                if abs(q.y1 - low[0].y1) < 1 and middle(p, q) and max(abs(p.x0 - q.x0), abs(low[0].x0 - last.x0)) >= 1:
+                    return low
+        return None
+    going = len(blocks) < 300
+    while going:
+        going = False
+        for one in blocks:
+            low = under(one) if len(one[1]) > 1 and all(l[2] for l in one[1]) else None
+            if low:
+                blocks = [(b[0] | low[0], b[1] + low[1]) if b is one else b for b in blocks if b is not low]
+                going = True
+                break
+    return blocks
+
+
 def page_text(page):
     """The text of a page in the order it is read, a row of the page on a line: what is far
     apart on the row (the cells of a table, the sign of a list and its item) after a tab."""
@@ -1464,6 +1495,7 @@ def page_text(page):
         inside = lambda r: fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2) in box      # noqa: E731,B023
         blocks = [(b, [l for l in part if not inside(l[0])]) for b, part in blocks]
         blocks = [(b, part) for b, part in blocks if part] + [(box, rows)]
+    blocks = _side_by_side(blocks)
     for one in list(blocks):                        # some labels, and beside them their values: row by row
         labels = one[1]
         if 2 < len(labels) < 15 and all(b[0].y0 > a[0].y0 + a[0].height * 0.6 for a, b in zip(labels, labels[1:])) and all(s and len(t) < 28 and not re.search(r"\d", t) for _, t, s in labels):

@@ -133,7 +133,7 @@ def _paragraphs(b, upright):
             word = (text.split() or [""])[0]
             first = (q[2] - q[0]) * (len(word) + 1) / max(len(text), 1)
             room = wide - (p[2] - p[0]) if middle else right - p[2]
-            if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= p[2] - 2:       # the same row of the page
+            if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= (p[2] if q[0] >= p[2] - 2 else _ends([prev])[0][2]) - 2:       # the same row of the page
                 sign = l.get("sign") or bool(_mark.fullmatch(text.strip() + " "))          # (some boxes to tick on a row)
                 row = [_line_text(m) for m in b["lines"] if min(p[3], m["bbox"][3]) - max(p[1], m["bbox"][1]) >= 0.5 * h]
                 pieces = 0 if any("__" in t for t in row) else len(row)             # (four or more: a row of a table)
@@ -233,6 +233,8 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
     upright = all(l["dir"][0] > 0.99 for l in b["lines"])
     whole = _set([l["bbox"] for l in b["lines"]]) if upright and len(b["lines"]) > 1 else "left"
     if whole == "center" and len(b["lines"]) < 7 and bb[2] - bb[0] < W * (0.6 if len(b["lines"]) < 4 else 0.5) and abs(bb[0] + bb[2] - W) < 6 and not any(re.search(r"[-\u00ad\u2010]\s*$", _line_text(l)) for l in b["lines"]):       # (an invitation: much narrower than the page, its lines end where they were meant to)
+        b = dict(b, loose=True)
+    if whole == "right" and len(b["lines"]) < 7 and bb[2] - bb[0] < W * 0.4 and not any(LK.cut_word(_line_text(p), _line_text(l)) for p, l in zip(b["lines"], b["lines"][1:])):       # (who signs, at the right)
         b = dict(b, loose=True)
     parts = _paragraphs(b, upright)
     for lines in parts:
@@ -768,7 +770,7 @@ def _write_zone(word, zone, W, left, usable):
         part = cell._tc.get_or_add_tcPr()
         if c["line"]:
             bdr = OxmlElement("w:tcBorders")
-            for side in ("top", "left", "bottom", "right"):
+            for side in ("top", "bottom") if c.get("open") else ("top", "left", "bottom", "right"):
                 e, (thick, color) = OxmlElement("w:" + side), c["cap"] if side == "top" and c.get("cap") else c["bar"] if side == "left" and c.get("bar") else c["line"]
                 for n, v in (("val", "dashed" if c.get("dash") else "single"), ("sz", str(min(max(round(thick * 8), 2), 48))), ("space", "0"), ("color", _hex(color))):
                     e.set(qn("w:" + n), v)
