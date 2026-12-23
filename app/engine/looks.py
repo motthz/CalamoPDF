@@ -1226,7 +1226,8 @@ def _grids(page):
         rules.setdefault((round(r.x0), round(r.x1)), []).append(r.y0)
     beside = [(k, min(ys), max(ys)) for k, ys in rules.items() if len(ys) > 2]
     beside = any(a[1] < b[0] and min(d, f) - max(c, e) > min(d - c, f - e) * 0.5 for a, c, d in beside for b, e, f in beside)       # two tables side by side?
-    if len({round(x) for x, y0, y1 in PG.bars(page)}) < 3 and not beside:
+    dashed = lambda: {round(d["rect"].x0) for d in PG.drawings(page) if d["rect"].width < 3 and d["rect"].height > 30 and len(d["items"]) > 24}       # noqa: E731
+    if len({round(x) for x, y0, y1 in PG.bars(page)}) < 3 and not beside and len(dashed()) < 3:
         return []
     from .export import _tables
     out, written, tables = [], None, _tables(page)
@@ -1250,6 +1251,20 @@ def _grids(page):
                     for c in own:
                         box |= c["bbox"]
                     out.append((box, [(box, "\t".join(" ".join(c["text"].split()) for c in own).rstrip("\t"), True)]))
+            continue
+        some = [c for r in cells for c in r if c and c["text"]]
+        if len(cells) > 1 and len(cells[0]) > 1 and most > 4 and len(some) > 3 and min(c["text"].count("\n") for c in some) > 1:       # labels, cards: one after the other
+            for c in some:
+                lines, at = c["text"].split("\n"), []
+                for l, j in zip(c["lines"], c["joins"]):
+                    box = fitz.Rect(l[0][1])
+                    for ch in l:
+                        box |= ch[1]
+                    if at and j != "\n":
+                        at[-1] |= box
+                    else:
+                        at.append(box)
+                out.append((fitz.Rect(c["bbox"]), [(b, x, True) for b, x in zip(at, lines)] if len(at) == len(lines) else [(fitz.Rect(c["bbox"]), x, False) for x in lines]))
             continue
         if len(cells) < 3 or len(cells[0]) < few or None in cells[0] or not (1 < most < 5 or most == 1 and any(uneven([c for c in r if c]) for r in cells)):
             continue
@@ -1304,7 +1319,9 @@ def page_text(page):
         lines = []
         for l in b.get("lines", []):
             text = plain("".join(s["text"] for s in l["spans"])).strip()
+            code = l["spans"][0]["flags"] & 8 and re.match(" {2,}(?=\\S)", "".join(s["text"] for s in l["spans"]))
             if text:
+                text = (code.group() if code and l["dir"][0] > 0.99 else "") + text             # (a program is not the same without)
                 box = _shown(page, l["bbox"])
                 text = shown(text)
                 own = [s for s in signs if s[2] and fitz.Point((s[2].x0 + s[2].x1) / 2, (s[2].y0 + s[2].y1) / 2) in box]

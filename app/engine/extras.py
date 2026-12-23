@@ -994,8 +994,15 @@ class ExtrasMixin:
                         res = self._edit_to_fit(i, b, new, around, len(data["blocks"]))
                     except RuntimeError:                # the line above, longer now, took it into its paragraph
                         mid = fitz.Point(b["bbox"][0] + 1, (b["bbox"][1] + b["bbox"][3]) / 2)
-                        whole = next(q for q in self.blocks(i)["blocks"] if mid in fitz.Rect(q["bbox"]) and q["text"].count(b["text"]) == 1)
-                        res = self._edit_to_fit(i, whole, whole["text"].replace(b["text"], new), around, len(data["blocks"]))
+                        near = [q for q in self.blocks(i)["blocks"] if fitz.Rect(q["bbox"]).intersects(b["bbox"])]
+                        whole = next((q for q in near if mid in fitz.Rect(q["bbox"]) and q["text"].count(b["text"]) == 1), None)
+                        if whole:
+                            res = self._edit_to_fit(i, whole, whole["text"].replace(b["text"], new), around, len(data["blocks"]))
+                        else:                           # or the row above, written again, left its pieces (who plays, and whom) each on its own
+                            for part, text in zip(b["text"].split("\n"), new.split("\n"), strict=True):
+                                own = next(q for q in self.blocks(i)["blocks"] if q["text"].split("\n").count(part) == 1 and fitz.Rect(q["bbox"]).intersects(b["bbox"]))
+                                said = "\n".join(text if t == part else t for t in own["text"].split("\n"))
+                                res = self._edit_to_fit(i, own, said, around, len(data["blocks"])) if text != part else {}
                     box = res.get("box")
                     if box:                             # what comes after must not run into it as it is now
                         around[blocks_at[id(b)]] = fitz.Rect(box)

@@ -1321,6 +1321,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if not l["flows"] and len(lines) < 5 and len(bold[0]) == 2 and bold[1] == {False} and heavy(dict(l, spans=[s for s in l["spans"] if s["text"].strip()][:1])) \
                     and re.match(r"\s*\d+ [^\W\d_]", lines[j + 1]["text"]) and txt[-1:].isalpha():
                 full = False                        # a medicine, and under it how to take it ("1 tablet in the evening")
+            if not l["flows"] and len(lines) < 7 and bold in ([{True}, {False}], [{False}, {True}]) and max(l["bbox"].width, lines[j + 1]["bbox"].width) < high * 14 \
+                    and not re.match(r"\s*(?!(?:via|viale|piazza|corso|largo|contrada|c\.da|vico) [A-Z\d])[a-zà-ÿ]", lines[j + 1]["text"]) and not txt.endswith(("-", "\u2010")):
+                full = False                        # who a letter is for, with the name in bold
             if set(colour[0]).isdisjoint(colour[1]) and bold in ([{True}, {False}], [{False}, {True}]):
                 full = False                        # the chords over the words of a song
             q, r = l["bbox"], lines[j + 1]["bbox"]
@@ -1635,6 +1638,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             return "center"                                 # (who signs, under the line to sign on)
         around = [r for r in texts if max(r.y0 - q.y1, q.y0 - r.y1) < q.height * 5 and (r.y0 > q.y0 + 1 or r.y0 < q.y0 - 1)]
         begin = sum(by(r.x0, q.x0) for r in around)         # (one may begin there by chance, over a column of amounts)
+        if begin and q.x0 > W * 0.5 and all(by(r.x1, q.x1) for r in around if by(r.x0, q.x0)) and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in around) \
+                and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in texts) > 2:
+            return "right"                                  # (the name of the column, as long as the amount under it)
         if q.x0 < min((r.x0 for r in texts), default=0) + 1 or begin and not (begin == 1 and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in around) > 1):
             return "left"
         if any(by(r.x0 + r.x1, q.x0 + q.x1) and abs(r.x0 - q.x0) > 2 for r in near):
@@ -1648,6 +1654,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         ends = ends or [r for r in (_shown(page, d["rect"]) for d in PG.seen(page)) if W * 0.5 < r.width < W * 0.95 and abs(r.x1 - q.x1) < 1.2]
         if q.x0 > W * 0.5 and ends and max(r.x1 for r in ends) < q.x1 + 1.2 and any(r.x1 < q.x0 - q.height * 3 and min(r.y1, q.y1) - max(r.y0, q.y0) > q.height * 0.6 for r in texts):
             return "right"
+        if q.x0 > W * 0.55 and not any(by(r.x0, q.x0) and r != q for r in texts) and any(W * 0.5 < r.width < W * 0.96 and r.height < 4 and by(r.x1, q.x1) for r in (_shown(page, d["rect"]) for d in PG.seen(page))):
+            return "right"                                  # who signs, against the margin where a line of the page ends
         # as far from the edge of the page as the text on the other side of the row is from its own
         if q.x0 > W * 0.5 and any(abs(r.x0 + q.x1 - W) < 2 and r.x1 < q.x0 - q.height * 3 and min(r.y1, q.y1) - max(r.y0, q.y0) > q.height * 0.4 for r in texts):
             return "right"

@@ -508,7 +508,7 @@ def _write_table(word, cells, box, left, line=None):
         ind.set(qn("w:w"), str(round((box[0] - left + (0 if word._parent.__class__.__name__ == "Table" else side_)) * 20)))
         ind.set(qn("w:type"), "dxa")
         tbl._tbl.tblPr.append(ind)
-        if side_ < 5.4:
+        if side_ != 5.4:
             mar = OxmlElement("w:tblCellMar")
             for side in ("left", "right"):
                 e = OxmlElement("w:" + side)
@@ -588,6 +588,9 @@ def _write_table(word, cells, box, left, line=None):
             # two things on one row, far from each other: the second stays where it is
             wide_ = {li: b[0][1].x0 for li, (a, b) in enumerate(zip(c["lines"], c["lines"][1:]), start=1) if c["joins"][li] == " "
                      and min(a[0][1].y1, b[0][1].y1) - max(a[0][1].y0, b[0][1].y0) > a[0][1].height * 0.5 and b[0][1].x0 - a[-1][1].x1 > a[0][1].height * 2.5}
+            alone = [j == "\n" for j in c["joins"][1:]]
+            if mode == "center" and len(alone) > 1 and all(alone) and sum(abs(l[0][1].x0 + l[-1][1].x1 - q.x0 - q.x1) > 8 for l in c["lines"]) > 1:
+                mode = None                         # (the name on one side and the amount on the other: together as wide as the cell)
             if wide_:
                 mode = None
             elif mode == "center" and "\n" in c["joins"] and side(c["lines"][:1]) is None and side(c["lines"][-1:]) == "right":
@@ -606,7 +609,7 @@ def _write_table(word, cells, box, left, line=None):
                 if 3 < far < q.width * 0.4 and "".join(ch[0] for ch in c["lines"][0]).strip()[:1].isalpha():
                     para.paragraph_format.left_indent = Pt(far)
             # a small name on the left and its amount on the right, under it: a paragraph each
-            apart = mode != "center" and "\n" in c["joins"] and " " not in c["joins"] and [side([l]) for l in c["lines"]]
+            apart = mode != "center" and "\n" in c["joins"] and " " not in c["joins"] and [side([l]) or ("right" if mode is None and l[-1][1].x1 > q.x1 - 18 and l[0][1].x0 > (q.x0 + q.x1) / 2 else None) for l in c["lines"]]
             if apart and len(set(apart)) > 1:
                 para.alignment = ALIGN.get(apart[0])
             else:
@@ -622,7 +625,8 @@ def _write_table(word, cells, box, left, line=None):
                 if j == "\n" and apart:
                     para.paragraph_format.space_after = Pt(0)
                     para = cell.add_paragraph()
-                    para.paragraph_format.space_before = Pt(0)
+                    gap = min(ch[1].y0 for ch in l) - max(ch[1].y1 for ch in c["lines"][li - 1])
+                    para.paragraph_format.space_before = Pt(min(gap, 40) if gap > 2 else 0)
                     para.alignment = ALIGN.get(apart[li])
                 elif j == "\n":
                     para.add_run().add_break()
@@ -660,7 +664,9 @@ def _narrow(cells):
     """The room at the two sides of the text of a table: that of Word (5.4 points), or less where the
     longest text of a column would not fit any more on its line (Word does not bring "P." together)."""
     room = [(c["bbox"].width - max(max(ch[1].x1 for ch in l) - min(ch[1].x0 for ch in l), sum(ch[1].width for ch in l) if not _upwards([l]) else 0) - 1) / 2 for c in cells for l in c["lines"] if l]
-    return min(max(min(room, default=5.4), 0.4), 5.4)
+    # (labels with a wide margin all round keep it)
+    inset = min((min(ch[0][1].x0 - c["bbox"].x0, c["bbox"].x1 - ch[-1][1].x1) for c in cells for ch in c["lines"] if ch), default=0)
+    return min(max(min(room, default=5.4), 0.4), 5.4 if inset < 8 else min(inset - 0.6, 16))
 
 
 def _tallest(part):
@@ -1614,6 +1620,7 @@ def _cell(v):
         return None, "General"
     written = ILLEGAL_CHARACTERS_RE.sub("", str(v)).strip()
     s = re.sub(r"^\u2212(?=\s?[€£$]?\s?\d)", "-", written.replace("\n", " "))
+    s = re.sub(r"^\u2013\s?(?=(?:€\s?\d[\d.]*(?:,\d+)?|\d[\d.]*,\d\d(?:\s?€)?)$)", "-", s)            # (a sum taken away: "– € 874,00")
     other = re.fullmatch(r"(-?)([£$])\s?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)", s)          # £1,234.50
     if other and len(re.sub(r"\D", "", s)) < 16:
         dec, amount = len(other.group(3).partition(".")[2]), (other.group(1) + other.group(3)).replace(",", "")
