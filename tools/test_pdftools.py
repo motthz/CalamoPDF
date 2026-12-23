@@ -3564,7 +3564,7 @@ def t_questionnaire():
     d = fitz.open()
     p = d.new_page(width=595, height=842)
     for k in range(10):
-        x = 60 + k * 20.25
+        x = 60 + k * 20
         p.draw_rect((x, 60, x + 17.2, 74.3), color=(0.5, 0.5, 0.5), width=0.75)
         t = str(k + 1)
         p.insert_text((x + 8.6 - fitz.get_text_length(t, "helv", 9) / 2, 71), t, fontsize=9)
