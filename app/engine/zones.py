@@ -14,9 +14,12 @@ def panels(page, tables):
     or None}], in displayed coordinates, the largest first. tables: their boxes, that are not panels."""
     from .document import _shown
     out, area = [], abs(page.rect)
+    inks = [_shown(page, d["rect"]) & page.rect for d in PG.drawings(page) if d.get("fill")]
+    # (the larger of two colours that fill the page side by side; alone it would be the colour of the paper)
+    half = lambda r: abs(r) < area * 0.85 and any(q.width > 60 and min(abs(q.x1 - r.x0), abs(q.x0 - r.x1)) < 1.5 and abs(q.y0 - r.y0) < 2 and abs(q.y1 - r.y1) < 2 for q in inks)    # noqa: E731
     for d in PG.drawings(page) + _four_sides(page) + _faded(page):
         r = _shown(page, d["rect"]) & page.rect
-        if r.is_empty or r.width < 30 or r.height < 14 or r.height < 24 and r.width < 150 or r.width < 60 and not d.get("color") or abs(r) > area * 0.6:
+        if r.is_empty or r.width < 30 or r.height < 14 or r.height < 24 and r.width < 150 or r.width < 60 and not d.get("color") or abs(r) > area * 0.6 and not half(r):
             continue
         if any(abs(r & t) > abs(r) * 0.5 or abs(r & t) > 0 and not (r + (-1, -1, 1, 1)).contains(t) for t in tables):
             continue

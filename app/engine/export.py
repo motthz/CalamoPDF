@@ -232,6 +232,8 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             mode = whole
         elif mode == "center" and (whole == "right" or _mark.match(_line_text(lines[0][1]))):       # (the items of a list are never centred)
             mode = "right" if whole == "right" else "left"
+        elif mode == "right" and len(lines) == 1 and whole == "left" and any(abs(l["bbox"][0] - x0) < 1 and l is not lines[0][1] for l in b["lines"]):
+            mode = "left"                           # (it begins under the others, and is as long as the column by chance)
         first_in = _set_in(boxes) if upright and mode in ("left", "justify") and not any(j == "\t" for j, _ in lines) else 0
         if mode == "left" and len(boxes) > 1 and any(all(abs(q[2] - e) < 0.7 for q in boxes[:-1]) for e in edges):
             mode = "justify"                        # two lines say little alone: as the other paragraphs of the page
