@@ -1269,6 +1269,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 full = False                        # a title and what is under it
             if not l["flows"] and heavy(l) and not heavy(lines[j + 1]) and lines[j + 1]["text"].strip()[:1].isupper() and not txt.endswith((":", ",")):
                 full = False
+            if not l["flows"] and len(lines) == 2 and heavy(l) and not heavy(lines[1]) and max(l["bbox"].width, lines[1]["bbox"].width) < high * 20 and not txt.endswith((":", ",")):
+                full = False                        # the name of a thing, and what it is under it
             slant, colour = ([[s[k] & 2 if k == "flags" else s[k] for s in q["spans"] if s["text"].strip()] for q in (l, lines[j + 1])] for k in ("flags", "color"))
             if not l["flows"] and txt.endswith((".", "!", "?", ")")) and lines[j + 1]["text"].strip()[:1].isupper() and all(slant) \
                     and len(set(slant[0])) == len(set(slant[1])) == 1 and slant[0][0] != slant[1][0] and set(colour[0]).isdisjoint(colour[1]):

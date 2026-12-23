@@ -449,6 +449,14 @@ def _rows_under(page, t, drawn):
 def _true_sides(page, t):
     """In a form made of tables with other columns each, one under the other, find_tables() puts the lines that are
     near to each other at one place: here every side between two cells goes back where its line is drawn."""
+    if len(t.rows) == 1 and all(t.rows[0].cells):    # some boxes in a row (from 1 to 10): the sides are half way between two
+        cells, bars = [tuple(c) for c in t.rows[0].cells], PG.bars(page)
+        for k, (a, b) in enumerate(zip(cells, cells[1:])):
+            near = [x for x, y0, y1 in bars if abs(x - a[2]) < 5.5 and min(y1, a[3]) - max(y0, a[1]) > (a[3] - a[1]) * 0.7]
+            if near and max(near) - min(near) > 1:
+                x = (min(near) + max(near)) / 2
+                cells[k], cells[k + 1] = (*cells[k][:2], x, a[3]), (x, *b[1:])
+        return SimpleNamespace(bbox=t.bbox, rows=[SimpleNamespace(cells=cells)], row_count=1, col_count=len(cells), extract=t.extract)
     if len({tuple(k for k, c in enumerate(row.cells) if c) for row in t.rows}) < 3:
         return t
     bars, rows, moved = PG.bars(page), [list(row.cells) for row in t.rows], False

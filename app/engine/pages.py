@@ -502,7 +502,8 @@ def close_cells(page, blocks, flags):
         return blocks
     # a row left white between two coloured ones has the cells of these
     between = [(x, low, top) for (x, _, low), (x2, top, end) in itertools.pairwise(sorted(upright))
-               if abs(x - x2) < 0.2 and 8 < top - low < (end - top) * 1.4]
+               if abs(x - x2) < 0.2 and 8 < top - low < (end - top) * 1.4
+               and not any(a < (low + top) / 2 < b for _, a, b in upright)]        # (one with sides of its own is a wide cell)
     cut, raw = {}, None
     for k, n in rows:
         l = blocks[k]["lines"][n]

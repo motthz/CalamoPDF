@@ -57,6 +57,7 @@
 - **Tabelle con titoli in verticale**: in Word restano in verticale.
 - **Estratti conto**: riconosciute le tabelle con una riga di saldo su più colonne, importi allineati a destra e indirizzi riga per riga in Word.
 - **Riquadri e dizionari**: il testo di un riquadro che si allunga va a capo dentro il riquadro; le voci di un dizionario restano intere, anche in Word.
+- **Polizze e questionari in Word**: caselle numerate tutte uguali, righe puntinate e margini come nella pagina.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

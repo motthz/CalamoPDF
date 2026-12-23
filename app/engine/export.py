@@ -510,7 +510,7 @@ def _write_table(word, cells, box, left, line=None):
 
             def side(lines, q=q):
                 a, z = min(l[0][1].x0 for l in lines) - q.x0, q.x1 - max(l[-1][1].x1 for l in lines)
-                return "center" if a > 6 and abs(a - z) < 3 else "right" if z <= 12 and a > z + 6 else None
+                return "center" if a > 6 and abs(a - z) < 3 or a > 2.5 and abs(a - z) < 0.8 else "right" if z <= 12 and a > z + 6 else None
             mode = side(c["lines"])
             if mode != "right" and regular and _ends_with(c, [o[ci] for o in cells if len(o) > ci and o[ci] and o[ci]["lines"] and o[ci] is not c]):
                 mode = "right"
@@ -847,6 +847,11 @@ def _margins(session, first, run=None):
             begin, many = Counter(round(q[0]) for q in boxes if q[0] < room[0] + 9).most_common(1)[0]        # (a small head that begins a little before the text)
             if 3 < begin - room[0] < 9 and many > 3 and all(q[3] < H * 0.08 or q[1] > H * 0.92 for q in boxes if q[0] < begin - 2):
                 room = (min(q[0] for q in boxes if q[0] > begin - 2), *room[1:])
+            out_of = [q for q in boxes if q[3] < H * 0.08 or q[1] > H * 0.92]
+            inner = max((q[2] for q in boxes if q not in out_of), default=0)
+            if out_of and 3 < W - room[2] - inner < 9 and sum(abs(q[2] - inner) < 1 for q in boxes) + sum(
+                    abs(_on_page(page, d["rect"])[2] - inner) < 1 for d in PG.drawings(page)) > 3:
+                room = (*room[:2], W - inner, room[3])
             if room[2] > room[0] + 4 and any(abs((q[0] + q[2]) / 2 - W / 2) < 1.5 and q[0] > room[0] + 4 for q in boxes):
                 room = (room[0], room[1], room[0], room[3])        # a title in the middle of the page: as much room on both sides
             out = [min(a, b) for a, b in zip(out, room)] if out else room
@@ -1129,6 +1134,9 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                 elif text_to <= bb[2] + 2 and bb[2] < left + usable * 0.9 and not para.alignment:       # as long as the text, not as the page
                     para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0))
                 pf = para.paragraph_format
+                over = Paragraph(para._p.getprevious(), para._parent) if para._p.getprevious() is not None and para._p.getprevious().tag == qn("w:p") else None
+                if over is not None and over._p.pPr is not None and over._p.pPr.find(qn("w:pBdr")) is not None and not over.text.strip():
+                    over.paragraph_format.right_indent = Pt((over.paragraph_format.right_indent.pt if over.paragraph_format.right_indent else 0) + 0.5)     # (else the two lines are one)
                 if before is not None and len(_rows(before["block"]["lines"])) == 1 and not para.alignment and pf.left_indent and not pf.first_line_indent and pf.left_indent.pt > bb[0] - left + 3:
                     pf.first_line_indent = Pt(pf.left_indent.pt - max(bb[0] - left, 0))        # it begins before the words over it
                     pf.left_indent = Pt(max(bb[0] - left, 0))
@@ -1138,9 +1146,9 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                 para.add_run(" ").font.size = Pt(1)
                 if gap is not None:
                     para.paragraph_format.space_before = gap
-                if bb[2] - bb[0] < usable * 0.9 or bb[0] - left > 12:
+                if bb[2] - bb[0] < usable * 0.9 or bb[0] - left > 5:
                     para.paragraph_format.left_indent = Pt(max(bb[0] - left, 0))
-                    para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0))
+                    para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0 if inside else -60))
                 pf = para.paragraph_format          # (alike lines one after the other would be drawn together, as a frame)
                 pf.right_indent = Pt((pf.right_indent.pt if pf.right_indent else 0) + 0.5 * (ruled % 2))
                 _rule(para, it["width"], it["color"], alone=True, dots=it.get("dots", False))
