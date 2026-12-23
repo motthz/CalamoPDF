@@ -375,7 +375,7 @@ class ExtrasMixin:
         box = t["bbox"]
         color, width = (0, 0, 0), 0.5
         try:
-            for d in page.get_drawings():
+            for d in PG.drawings(page):
                 r = _shown(page, d["rect"])
                 if d.get("color") and abs(r.y1 - box.y1) < 2 and r.width > box.width * 0.3:
                     color, width = d["color"], d.get("width") or 0.5
@@ -393,7 +393,7 @@ class ExtrasMixin:
         from .graphics import image_role
         box = t["bbox"]
         stop, what = page.rect.y1 - 6, None
-        for d in page.get_drawings():
+        for d in PG.drawings(page):
             r = _shown(page, d["rect"])
             if r.y0 >= box.y1 + 1 and r.y0 < stop:
                 stop, what = r.y0, "un disegno"
@@ -447,7 +447,7 @@ class ExtrasMixin:
                 color, lw = self._table_lines(page, t)
                 # shading of the last row repeats on the new one
                 try:
-                    for d in page.get_drawings():
+                    for d in PG.drawings(page):
                         fr = _shown(page, d["rect"])
                         if d.get("fill") and fr.y0 >= last.y0 - 1 and fr.y1 <= last.y1 + 1 and fr.width > 3:
                             page.draw_rect(_unrot(page, fitz.Rect(fr.x0, fr.y0 + h, fr.x1, fr.y1 + h)),

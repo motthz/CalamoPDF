@@ -5,6 +5,8 @@ import re
 
 import pymupdf as fitz
 
+from . import pages as PG
+
 NO_TEXT = dict(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
                text=fitz.PDF_REDACT_TEXT_NONE)
 
@@ -93,7 +95,7 @@ def find(page, lines, flags):
         area |= l["bbox"]
     area = fitz.Rect(area.x0 - 3, area.y0 - 3, area.x1 + 3, area.y1 + 6)
     found = []
-    for d in page.get_drawings():
+    for d in PG.drawings(page):
         r = _shown(page, d["rect"])
         if r.y0 > area.y1 or r.y1 < area.y0 or r.x0 < area.x0 or r.x1 > area.x1 or r.width < 3 or r.height > 4:
             continue

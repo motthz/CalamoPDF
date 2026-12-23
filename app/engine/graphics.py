@@ -13,6 +13,7 @@ from PIL import Image
 
 from . import lift as LIFT
 from . import marks as MK
+from . import pages as PG
 from .pdftools import update_field
 
 ROLE_KEY = "CalamoRole"          # set on the pictures Calamo itself puts on a page
@@ -85,9 +86,39 @@ def _reach(p):
     r = fitz.Rect(p["rect"])
     w = float(p.get("width") or 0) if "s" in (p.get("type") or "") else 0.0
     items = p.get("items") or []
-    simple = all(it[0] == "re" for it in items) or (len(items) == 1 and items[0][0] == "l")
+    simple = all(it[0] == "re" for it in items) or (
+        len(items) == 1 and items[0][0] == "l" and min(r.width, r.height) < 1e-3)          # (a slanting line counts as a corner)
     e = w / 2 if simple else w * 10
     return fitz.Rect(r.x0 - e, r.y0 - e, r.x1 + e, r.y1 + e)
+
+
+def _closed(p):
+    """Is this one line that ends where it begins? (get_drawings() does not always say so, and
+    drawn again without closing it, its first corner is left with a notch)"""
+    ends = [(it[1], it[-1]) for it in p["items"] if it[0] in "lc"]
+    return bool(p.get("closePath")) or (len(ends) > 1 and len(ends) == len(p["items"]) and ends[-1][1] == ends[0][0]
+                                        and all(a[1] == b[0] for a, b in zip(ends, ends[1:])))
+
+
+def _cut_out(page, paths, to=None):
+    """Is one of these drawings seen only in part, through a shape (its clip)? to: would it be,
+    once carried there?"""
+    wanted = {(p.get("seqno"), tuple(p["rect"])) for p in paths}
+    clips = {}
+    for d in page.get_drawings(extended=True):
+        level = d.get("level", 0)
+        clips = {k: c for k, c in clips.items() if k < level}
+        if d.get("type") == "clip":
+            clips[level] = d
+        elif d.get("rect") and (d.get("seqno"), tuple(d["rect"])) in wanted:
+            r = fitz.Rect(d["rect"]) * to if to is not None else fitz.Rect(d["rect"])
+            for c in clips.values():
+                items = c.get("items") or []
+                if not _inside(r, fitz.Rect(c["scissor"]) + (-0.6, -0.6, 0.6, 0.6)):
+                    return True
+                if not (len(items) == 1 and items[0][0] in ("re", "qu")) and not all(i[0] == "l" for i in items):
+                    return True
+    return False
 
 
 class _mapping:
@@ -101,6 +132,10 @@ class _mapping:
 
     def point(self, p):
         return fitz.Point(self.target.x0 + (p[0] - self.box.x0) * self.sx, self.target.y0 + (p[1] - self.box.y0) * self.sy)
+
+    @property
+    def matrix(self):
+        return fitz.Matrix(self.sx, 0, 0, self.sy, self.target.x0 - self.box.x0 * self.sx, self.target.y0 - self.box.y0 * self.sy)
 
     def rect(self, r):
         r = fitz.Rect(r)
@@ -225,7 +260,7 @@ class GraphicsMixin:
         own coordinates. The page background and frames around the whole page are left out."""
         area = abs(page.rect) or 1
         paths = []
-        for p in page.get_drawings():
+        for p in PG.drawings(page):
             r = fitz.Rect(p["rect"])
             if p.get("fill") is None and p.get("color") is None:
                 continue                                    # invisible (a clip)
@@ -533,9 +568,33 @@ class GraphicsMixin:
             res["moved"] = line["bbox"]
             return res
 
+    def _lay_drawing(self, page, lines, drawn, mine, pictures, box, f):
+        """A drawing that cannot be drawn again piece by piece (cut out by a shape: a coloured
+        edge, a chart): a copy of the page with nothing else on it, laid where it goes."""
+        from .document import _unrot
+        one = fitz.open()
+        PG.insert(one, self.doc, from_page=page.number, to_page=page.number, annots=False, links=False, widgets=False)
+        p = one[0]
+        parts = [q for l in lines for q in l["parts"]]
+        if not LIFT.drawings(p, [k for k in range(len(drawn)) if k not in mine]):
+            return None
+        if not parts or not LIFT.only(p, parts, self.TEXT_FLAGS):
+            if parts:
+                return None
+            p.add_redact_annot(p.rect * p.derotation_matrix, fill=False)
+            p.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
+        for im in p.get_images():
+            r = [fitz.Rect(q) for q in p.get_image_rects(im[0])]
+            if not pictures or not all(_inside(q, fitz.Rect(box) * page.derotation_matrix + (-2, -2, 2, 2)) for q in r):
+                p.delete_image(im[0])
+        e = max([float(drawn[k].get("width") or 0) for k in mine] + [1]) / 2
+        clip = fitz.Rect(box.x0 - e, box.y0 - e, box.x1 + e, box.y1 + e) & page.rect
+        p = PG.straighten(p)
+        return lambda: page.show_pdf_page(_unrot(page, f.rect(clip)), one, 0, clip=clip, rotate=page.rotation, keep_proportion=False)
+
     def _move_vector(self, page, index, box, f):
         """The drawings of a group, and the text, pictures and fields inside it."""
-        from .document import REDACT_KW, _redact, _to_text, _write_upright
+        from .document import REDACT_KW, _redact, _shown, _view_matrix, _write_upright
         own = box * page.derotation_matrix
         best, score = None, 0.0
         for rect, paths in self._vector_groups(page):
@@ -546,22 +605,23 @@ class GraphicsMixin:
             raise RuntimeError("Il disegno è cambiato nel frattempo: riprova.")
         rect, members = best
         area = fitz.Rect(rect.x0 - 1.5, rect.y0 - 1.5, rect.x1 + 1.5, rect.y1 + 1.5)
-        # the removal takes every drawing wholly inside its box (as MuPDF measures them):
-        # those are the ones drawn again
-        red = _union([_reach(p) for p in members])
-        red = fitz.Rect(red.x0 - 0.3, red.y0 - 0.3, red.x1 + 0.3, red.y1 + 0.3)
-        paths = [p for p in page.get_drawings()
-                 if (p.get("fill") is not None or p.get("color") is not None) and _inside(_reach(p), red)]
-        P = lambda p: f.unrot_point(page, p)          # noqa: E731  a point of the page, where it goes
+        drawn = PG.drawings(page)
+        ours = {(p.get("seqno"), tuple(p["rect"])) for p in members}
+        mine = [k for k, p in enumerate(drawn) if (p.get("fill") is not None or p.get("color") is not None)
+                and ((p.get("seqno"), tuple(p["rect"])) in ours or _inside(fitz.Rect(p["rect"]), area))]
         # text wholly inside (a table's cells, the label of a box)
         self.resolver.note(page)
         d = page.get_text("dict", flags=self.TEXT_FLAGS)
-        lines = []
+        lines, turned = [], []
         for b in d["blocks"]:
             if b.get("type") != 0 or not _inside(fitz.Rect(b["bbox"]), area):
                 continue
-            for l in self._line_list(b, page):
-                lines.append(l)
+            own = self._line_list(b, page)
+            lines += own
+            if not own:                                 # it does not read from left to right on the screen
+                for l in b["lines"]:
+                    q = _shown(page, l["bbox"])
+                    turned.append({"bbox": q, "parts": [q], "turned": q.height > q.width})
         pieces = self._spans_of(page, lines)
         images = [(r, im) for r, im in self._content_images(page) if _inside(r, area)]
         fields = [w for w in (page.widgets() or []) if _inside(fitz.Rect(w.rect), area)]
@@ -570,18 +630,40 @@ class GraphicsMixin:
             if self._image_uses(im["xref"]) > 1:
                 continue
             pngs.append((r, im["xref"], self._image_png(im["xref"]), _image_turn(im) or 0))
+        whole = not images and LIFT.form(page, lines + turned, mine, self.TEXT_FLAGS, f.matrix, box + (-2, -2, 2, 2))
+        if whole:
+            mine, lines, turned = [], [], []
+        lay = self._lay_drawing(page, lines + turned, drawn, mine, [im["xref"] for _, im in images], box, f) if turned or _cut_out(page, [drawn[k] for k in mine]) else None
         # away from where they were
-        LIFT.lines(page, lines, self.TEXT_FLAGS)
-        page.add_redact_annot(red, fill=False)
-        kw = dict(REDACT_KW, graphics=fitz.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED)
-        if "text" in kw:
-            kw["text"] = fitz.PDF_REDACT_TEXT_NONE
-        _redact(page, **kw)
+        if whole:
+            pieces = []
+        LIFT.lines(page, lines + (turned if lay else []), self.TEXT_FLAGS)
+        paths, near = [drawn[k] for k in mine], []
+        if whole or not lay and abs(f.sx - f.sy) < 1e-3 and not _cut_out(page, paths, page.rotation_matrix * f.matrix * ~page.rotation_matrix) \
+                and LIFT.drawings(page, mine, f.matrix):
+            paths = []                              # where they were in the pile: a highlight stays under the text
+        elif not LIFT.drawings(page, mine):
+            # the removal takes every drawing wholly inside its box (as MuPDF measures them): the
+            # ones that are only near go back where they were
+            red = _union([_reach(p) for p in members])
+            red = fitz.Rect(red.x0 - 0.3, red.y0 - 0.3, red.x1 + 0.3, red.y1 + 0.3)
+            near = [p for k, p in enumerate(drawn) if k not in mine and _inside(_reach(p), red)
+                    and (p.get("fill") is not None or p.get("color") is not None)]
+            page.add_redact_annot(red, fill=False)
+            kw = dict(REDACT_KW, graphics=fitz.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED)
+            if "text" in kw:
+                kw["text"] = fitz.PDF_REDACT_TEXT_NONE
+            _redact(page, **kw)
         for _, xref, _, _ in pngs:
             page.delete_image(xref)
+        if lay:                                     # as it is, in one piece
+            lay()
+            paths = pngs = pieces = []
         # and drawn again where they go, in their order
         shape = page.new_shape()
-        for p in paths:
+        back = page.rotation_matrix * ~_view_matrix(page)
+        for p, goes in [(p, False) for p in near] + [(p, True) for p in paths]:
+            P = (lambda q: f.unrot_point(page, q)) if goes else (lambda q: fitz.Point(q) * back)          # noqa: E731
             for it in p["items"]:
                 op = it[0]
                 if op == "l":
@@ -595,10 +677,10 @@ class GraphicsMixin:
                 elif op == "c":
                     shape.draw_bezier(P(it[1]), P(it[2]), P(it[3]), P(it[4]))
             cap = p.get("lineCap") or 0
-            shape.finish(fill=p.get("fill"), color=p.get("color"), width=(p.get("width") or 0) * f.k,
+            shape.finish(fill=p.get("fill"), color=p.get("color"), width=(p.get("width") or 0) * (f.k if goes else 1),
                          lineCap=max(cap) if isinstance(cap, (list, tuple)) else int(cap),
                          lineJoin=int(p.get("lineJoin") or 0), dashes=p.get("dashes") or None,
-                         even_odd=bool(p.get("even_odd")), closePath=bool(p.get("closePath")),
+                         even_odd=bool(p.get("even_odd")), closePath=_closed(p),
                          fill_opacity=p.get("fill_opacity") if p.get("fill_opacity") is not None else 1,
                          stroke_opacity=p.get("stroke_opacity") if p.get("stroke_opacity") is not None else 1)
         shape.commit()

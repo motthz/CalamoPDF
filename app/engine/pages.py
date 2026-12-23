@@ -250,6 +250,17 @@ def mend(doc):
     return out, sorted(bad)
 
 
+def drawings(page):
+    """page.get_drawings() of what is on the page itself, not of its comments, stamps and fields
+    (they come in the same list, at the end)."""
+    out = page.get_drawings()
+    if not out or (page.first_annot is None and page.first_widget is None):
+        return out
+    one = fitz.open()
+    insert(one, page.parent, from_page=page.number, to_page=page.number, annots=False, links=False, widgets=False)
+    return out[:len(one[0].get_drawings())]
+
+
 def table_page(page):
     """The page where to look for tables: find_tables() takes comments for lines of a table, and
     on a turned page it changes the page itself. A copy, so, without comments and straight: the

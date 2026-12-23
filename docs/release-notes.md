@@ -24,6 +24,7 @@
 - **Firma digitale**: il riquadro si legge dritto anche sulle pagine ruotate e scrive bene i nomi con lettere polacche, rumene o cirilliche. La filigrana sale da sinistra a destra, come di consueto.
 - **Pagina**: ingrandendo, il punto che guardi resta fermo e si raggiungono tutti i bordi; frecce, Inizio e Fine spostano la pagina; si evidenzia anche trascinando dritto lungo una riga; Esc annulla un trascinamento.
 - **Scritte sopra altro testo**: una scritta messa per sbaglio sopra un paragrafo si può prendere da sola, e spostarla, ridimensionarla o eliminarla non porta più via le lettere che ha sotto (e non sparisce più lei).
+- **Spostare disegni**: le linee oblique non restano doppie, i disegni piccoli lì vicino non seguono più quello trascinato, un'evidenziazione resta sotto il testo, i riquadri con i bordi arrotondati o colorati restano come sono, le tabelle delle pagine ruotate portano con sé il testo, e i commenti non vengono più copiati al posto di essere spostati.
 - **File danneggiati**: un PDF tagliato a metà si apre con le pagine che si possono leggere, dice quali mancano, e si può modificare, salvare e unire (prima le modifiche fallivano).
 - **Livelli nascosti**: riparando, unendo, dividendo o estraendo pagine, quello che era in un livello spento resta spento (prima diventava visibile).
 - **Confronta due versioni**: una pagina aggiunta o tolta non fa più risultare diverse tutte quelle dopo, e si vedono anche i cambiamenti di disegni, immagini ed evidenziazioni (prima diceva “Nessuna differenza”).

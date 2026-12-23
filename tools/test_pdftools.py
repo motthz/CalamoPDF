@@ -1038,6 +1038,62 @@ def t_damaged_layers():
         ok(f"livello spento resta spento: {what}", "Segreto" not in t and "acceso" in t, t)
 
 
+def t_drawings_move():
+    """A drawing dragged goes where it is dragged, whole, and takes nothing else with it."""
+    def pic(p):
+        x = p.get_pixmap(dpi=100, alpha=False)
+        return np.frombuffer(x.samples, np.uint8).reshape(x.height, x.width, 3).astype(int)
+
+    def page(draw):
+        d = fitz.open()
+        draw(d.new_page(width=600, height=800))
+        return d
+    red = lambda p: p.draw_rect((262, 140, 272, 150), fill=(1, 0, 0))
+    cases = {
+        "linea obliqua": lambda p: p.draw_line((100, 100), (240, 200), width=2),
+        "triangolo": lambda p: p.draw_polyline([(100, 200), (170, 100), (240, 200)], width=6, closePath=True),
+        "disegno vicino a uno piccolo": lambda p: (p.draw_line((100, 100), (240, 200), width=6), red(p)),
+        "evidenziazione sotto il testo": lambda p: (p.draw_rect((100, 100, 240, 116), fill=(1, 1, 0), color=None), p.insert_text((60, 112), "Una riga lunga che passa sull'evidenziazione e va oltre")),
+    }
+    for name, draw in cases.items():
+        d = page(draw)
+        s = Session()
+        s.open_bytes(d.tobytes(), "x.pdf")
+        a, n = pic(s.doc[0]), len(s.graphics(0))
+        g = max(s.graphics(0), key=lambda g: g["bbox"][2] - g["bbox"][0])
+        s.move_graphic(0, g, 60, 300)
+        m = [x["bbox"] for x in s.graphics(0)]
+        there = [b for b in m if abs(b[0] - g["bbox"][0] - 60) < 1 and abs(b[1] - g["bbox"][1] - 300) < 1]
+        ok(f"{name}: spostato, non copiato", len(m) == n and len(there) == 1, m)
+        s.move_graphic(0, next(x for x in s.graphics(0) if x["bbox"] == there[0]), -60, -300)
+        ok(f"{name}: riportato è come prima", (np.abs(pic(s.doc[0]) - a).max(2) > 90).sum() < 12)
+    d = page(lambda p: p.insert_text((60, 60), "Con un commento"))
+    d[0].add_rect_annot((100, 200, 200, 260))
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    ok("un commento non è un disegno della pagina", s.graphics(0) == [], s.graphics(0))
+    d = fitz.open()
+    p = d.new_page(width=600, height=800)
+    p.insert_htmlbox((60, 200, 400, 300), "Riga del titolo fuori dalla tabella")
+    for k in range(4):
+        p.draw_line((60, 300 + 20 * k), (400, 300 + 20 * k))
+        p.draw_line((60 + 340 * k / 3, 300), (60 + 340 * k / 3, 360))
+    for k in range(9):
+        p.insert_text((66 + 340 * (k % 3) / 3, 314 + 20 * (k // 3)), f"Cella {k} ufficio", fontsize=9)
+    p.set_rotation(90)
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    text = sorted(s.doc[0].get_text().split())
+    before = [w for w in s.doc[0].get_text("words") if w[4] == "Cella"]
+    g = s.graphics(0)[0]
+    s.move_graphic(0, g, -50, 30)
+    after = [w for w in s.doc[0].get_text("words") if w[4] == "Cella"]
+    turn = s.doc[0].rotation_matrix
+    gaps = [fitz.Rect(b[:4]) * turn - fitz.Rect(a[:4]) * turn for a, b in zip(sorted(before, key=lambda w: (round(w[1]), w[0])), sorted(after, key=lambda w: (round(w[1]), w[0])))]
+    ok("tabella su una pagina ruotata: il testo la segue", len(gaps) == 9 and all(abs(r.x0 + 50) < 1 and abs(r.y0 - 30) < 1 for r in gaps), gaps[:3])
+    ok("tabella su una pagina ruotata: nessuna lettera persa", sorted(s.doc[0].get_text().split()) == text)
+
+
 def t_as_drawn():
     """Text that cannot be written again the same is moved as it is drawn, and not changed."""
     d = fitz.open()
@@ -1175,7 +1231,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

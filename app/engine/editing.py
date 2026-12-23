@@ -429,8 +429,12 @@ class EditingMixin:
                 self._checkpoint(index)
             pieces = self._spans_of(page, lines)
             marks = MK.find(page, lines, self.TEXT_FLAGS)
-            lay = self._lay_as_drawn(page, lines, lambda x, y: (x + dx, y + dy)) if self._drawn_only(page, lines) else None
-            LIFT.lines(page, lines, self.TEXT_FLAGS)
+            whole = LIFT.form(page, lines, [], self.TEXT_FLAGS, fitz.Matrix(1, 0, 0, 1, dx, dy))        # laid here before, in one piece
+            lay = self._lay_as_drawn(page, lines, lambda x, y: (x + dx, y + dy)) if not whole and self._drawn_only(page, lines) else None
+            if whole:
+                pieces = []
+            else:
+                LIFT.lines(page, lines, self.TEXT_FLAGS)
             tws = []
             if lay:
                 lay()

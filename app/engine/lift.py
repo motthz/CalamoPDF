@@ -5,8 +5,11 @@ crosses it: a text put down in the wrong place and dragged away took those with 
 letters are taken out of the drawing instructions themselves; the page is checked afterwards,
 and if anything else moved it is left to the redaction as before."""
 import re
+import unicodedata
 
-import fitz
+import pymupdf as fitz
+
+from . import pages as PG
 
 _TOKEN = re.compile(rb"%[^\r\n]*|\((?:[^()\\]|\\.)*\)|<<|>>|<[0-9A-Fa-f\s]*>|\[|\]|/[^\s()<>\[\]{}/%]*|[^\s()<>\[\]{}/%]+|\(", re.S)
 _ESC = {b"n": b"\n", b"r": b"\r", b"t": b"\t", b"b": b"\b", b"f": b"\f"}
@@ -83,6 +86,12 @@ def _glyphs(page):
     return [(c[0], c[2], c[3], s["size"]) for s in page.get_texttrace() for c in s["chars"] if c[1] >= 0]     # (-1: the rest of "fi")
 
 
+def _same(code, c):
+    """Is the letter of the trace the one of the text? ("fi" is one sign in the first, or in both)"""
+    plain = lambda x: unicodedata.normalize("NFKD", x)[:1]          # noqa: E731
+    return code in (0xFFFD, 0, ord(c[0])) or plain(chr(code)) == plain(c)
+
+
 def _marked(page, glyphs, boxes, shown, flags):
     """Which glyphs belong to the lines with these (displayed) boxes."""
     where = {}
@@ -99,7 +108,7 @@ def _marked(page, glyphs, boxes, shown, flags):
         for kx in (-1, 0, 1):
             for ky in (-1, 0, 1):
                 for c, o in where.get((round(x) + kx, round(y) + ky), ()):
-                    if abs(o[0] - x) < 0.2 and abs(o[1] - y) < 0.2 and (ord(c[0]) == g[0] or g[0] in (0xFFFD, 0)):
+                    if abs(o[0] - x) < 0.2 and abs(o[1] - y) < 0.2 and _same(g[0], c):
                         return True
         return False
     return [mine(g) for g in glyphs]
@@ -165,13 +174,15 @@ def lines(page, todo, flags):
     from .document import REDACT_KW, Session, _redact, _shown, _to_text
     if not todo:
         return
-    areas = [fitz.Rect(_to_text(page, Session._shrink(l["bbox"]))) for l in todo]
+    # (text that goes up or down the screen is narrowed the other way)
+    thin = lambda l: Session._shrink(l["bbox"]) if not l.get("turned") else fitz.Rect(l["bbox"]) + (l["bbox"].width * 0.18, 0, -l["bbox"].width * 0.18, 0)      # noqa: E731
+    areas = [fitz.Rect(_to_text(page, thin(l))) for l in todo]
     try:
         glyphs = _glyphs(page)
         gone = _marked(page, glyphs, [q for l in todo for q in l["parts"]], _shown, flags)
         others = [fitz.Rect(g[2]) for g, z in zip(glyphs, gone) if not z and chr(g[0]).strip()]
         crossed = any((o & a).width > 0.6 and (o & a).height > 0.6 for a in areas for o in others)
-        if crossed and any(gone) and _take(page, glyphs, gone):
+        if crossed and any(gone) and (_take(page, glyphs, gone) or form(page, todo, [], flags)):
             return
     except Exception:
         pass
@@ -216,4 +227,130 @@ def only(page, boxes, flags):
         _content(page, data)
     except Exception:
         pass
+    return False
+
+
+def _numbers(args):
+    return [float(t) for t, _, _ in args]
+
+
+def _ops(data):
+    """(operator, start of its operands, end, the matrix in force) of a content stream."""
+    now, stack, args = fitz.Matrix(1, 1), [], []
+    for t, a, b in _tokens(data):
+        if t[:1] in b"([<]>/" or re.fullmatch(rb"[-+.\d]+", t):
+            args.append((t, a, b))
+            continue
+        yield t, args[0][1] if args else a, b, now
+        if t == b"q":
+            stack.append(now)
+        elif t == b"Q" and stack:
+            now = stack.pop()
+        elif t == b"cm" and len(args) >= 6:
+            now = fitz.Matrix(*_numbers(args[-6:])) * now
+        args = []
+
+
+def _cm(now, page, to):
+    """The instruction that, where the matrix in force is `now`, carries what follows as `to`
+    carries the points of the screen."""
+    seen = page.transformation_matrix * page.rotation_matrix
+    m = now * seen * to * ~seen * ~now
+    return b"q " + b" ".join(b"%.6f" % v for v in m) + b" cm "
+
+
+def _look(p, to=None):
+    r = fitz.Rect(p["rect"])
+    if to is not None:
+        r = r * to
+    return p.get("type"), len(p["items"]), p.get("fill"), p.get("color"), r
+
+
+def _alike(a, b):
+    return len(a) == len(b) and all(x[:4] == y[:4] and max(abs(u - v) for u, v in zip(x[4], y[4])) < 0.15 for x, y in zip(a, b))
+
+
+def drawings(page, mine, to=None):
+    """Remove some drawings - mine: their places in pages.drawings() - and nothing else: their
+    paths stay in the instructions, without being painted. With `to` (a matrix on the screen)
+    they are moved instead, and stay under or over the rest as they were. False (nothing
+    changed) when it cannot be done exactly; MuPDF's redaction takes also the small drawings
+    near a thick line."""
+    try:
+        before = PG.drawings(page)
+        own = None if to is None else page.rotation_matrix * to * ~page.rotation_matrix
+        gone = [k in mine for k in range(len(before))]
+        want = [_look(p, own if g else None) for p, g in zip(before, gone) if to is not None or not g]
+        data, old = page.read_contents(), page.get_contents()
+        paints, start, cut = [], None, False
+        for op, a, b, now in _ops(data):
+            if op in (b"m", b"re") and start is None:
+                start, cut, at = a, False, now
+            elif op in (b"W", b"W*"):
+                cut = True
+            elif op in (b"S", b"s", b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*", b"n"):
+                if op != b"n" and start is not None:
+                    paints.append((start, a, b, at, cut))
+                start = None
+        free = len(before) - len(paints)
+        for k in sorted(range(min(free, 0), max(free, 0) + 1), key=abs)[:12]:
+            out, last, n = [], 0, 0
+            for j, (s0, a, b, now, cut) in enumerate(paints):
+                if 0 <= j + k < len(gone) and gone[j + k]:
+                    if to is None:
+                        out += [data[last:a], b"n"]
+                    elif not cut:
+                        out += [data[last:s0], _cm(now, page, to), data[s0:b], b" Q"]
+                    else:
+                        break
+                    last, n = b, n + 1
+            if n != sum(gone):
+                continue
+            _content(page, b"".join(out) + data[last:])
+            if _alike([_look(p) for p in PG.drawings(page)], want):
+                return True
+            page.parent.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{c} 0 R" for c in old) + "]")
+    except Exception:
+        pass
+    return False
+
+
+def _run(all_, left, same):
+    """Where the run of things that went begins and ends, or None."""
+    n = len(all_) - len(left)
+    k = next((k for k, (a, b) in enumerate(zip(all_, left)) if not same(a, b)), len(left))
+    return (k, k + n) if n >= 0 and all(same(a, b) for a, b in zip(all_[k + n:], left[k:])) else None
+
+
+def form(page, todo, mine, flags, to=None, area=None):
+    """These lines of text and these drawings, when they are all and only what one form drawn on
+    the page holds (what Calamo itself laid there in one piece): the form is taken off, or moved
+    as `to` says. False when they are not. area (on the screen): the form may also hold a little
+    less, what is over it by chance stays there."""
+    from .document import _shown
+    data = page.read_contents()
+    calls = [(a, b, now) for op, a, b, now in _ops(data) if op == b"Do"]
+    if not calls or len(calls) > 15:
+        return False
+    old = page.get_contents()
+    try:
+        glyphs, drawn = _glyphs(page), [_look(p) for p in PG.drawings(page)]
+        gone = _marked(page, glyphs, [q for l in todo for q in l["parts"]], _shown, flags) if todo else [False] * len(glyphs)
+        rest = [g[:2] for g, z in zip(glyphs, gone) if not z]
+        stay = [d for k, d in enumerate(drawn) if k not in mine]
+        for a, b, now in calls:
+            _content(page, data[:a] + data[b:])
+            letters, lines = _glyphs(page), [_look(p) for p in PG.drawings(page)]
+            fits = [g[:2] for g in letters] == rest and _alike(lines, stay)
+            if not fits and area is not None:
+                g, d = _run(glyphs, letters, lambda x, y: x[:2] == y[:2]), _run(drawn, lines, lambda x, y: _alike([x], [y]))
+                fits = (g and d and d[1] - d[0] >= max(len(mine) * 0.8, 1) and set(range(*d)) <= set(mine)
+                        and all(fitz.Point(x[1]) * page.rotation_matrix in area for x in glyphs[g[0]:g[1]]))
+            if fits:
+                if to is not None:
+                    _content(page, data[:a] + _cm(now, page, to) + data[a:b] + b" Q" + data[b:])
+                return True
+    except Exception:
+        pass
+    page.parent.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{c} 0 R" for c in old) + "]")
     return False
