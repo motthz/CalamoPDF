@@ -36,6 +36,7 @@ SIZES = {"A3": (841.89, 1190.55), "A4": (595.28, 841.89), "A5": (419.53, 595.28)
          "Letter": (612.0, 792.0), "Legal": (612.0, 1008.0)}
 MM = 72 / 25.4
 CHECK_CHARS = "☐□❏◻⬜▢"
+SIGNS = CHECK_CHARS + "☑☒○●◯✂✄✁•"                   # not part of the name of a field
 PDFA_RGB = "sRGB IEC61966-2.1"
 HIDDEN = fitz.PDF_ANNOT_IS_HIDDEN | fitz.PDF_ANNOT_IS_NO_VIEW
 
@@ -611,7 +612,7 @@ class PdfToolsMixin:
                 chars = [c for s in line["spans"] for c in s["chars"]]
                 whole = "".join(c["c"] for c in chars)
                 blank = re.sub(r"_+|\.{4,}|\u2026{2,}|\s", lambda m: " " * len(m.group()), whole)
-                for m in re.finditer(r"\S+", blank):
+                for m in re.finditer(rf"[{CHECK_CHARS}]|[^\s{CHECK_CHARS}]+", blank):
                     r = fitz.Rect(chars[m.start()]["bbox"])
                     for c in chars[m.start():m.end()]:
                         r |= fitz.Rect(c["bbox"])
@@ -628,6 +629,8 @@ class PdfToolsMixin:
             for w in reversed(row):
                 if x - w[2] > (far if not out else 12):
                     break
+                if w[4] in SIGNS:
+                    break                           # the scissors, the box of a choice
                 out.insert(0, w[4])
                 x = w[0]
             if out and out[-1].endswith("(") and r.width < 50 and any(w[4].startswith(")") and 0 <= w[0] - r.x1 + 2 < 8 and min(w[3], r.y1) > max(w[1], r.y0) for w in words):
@@ -639,12 +642,13 @@ class PdfToolsMixin:
             row = sorted([w for w in words if w[0] >= r.x1 - 1 and min(w[3], r.y1 + 3) - max(w[1], r.y0 - 3) > 0
                           and w[0] - r.x1 < 200], key=lambda w: w[0])
             on = [w for w in row if w[1] + (w[3] - w[1]) * 0.15 < (r.y0 + r.y1) / 2 < w[3] - (w[3] - w[1]) * 0.1]
-            if on and on[0][0] - r.x1 < 20:         # (not the small words above it or below)
-                near = on[0]
+            on = [w for w in on if w[0] - r.x1 < 20]
+            if on:                                  # (not the small words above it or below)
+                near = min(on, key=lambda w: abs((w[1] + w[3]) - (r.y0 + r.y1)) + max(w[0] - r.x1, 0))
                 row = [w for w in row if abs((w[1] + w[3]) - (near[1] + near[3])) < near[3] - near[1]]
             out, x = [], r.x1
             for w in row:
-                if w[0] - x > (20 if not out else 8) or len(out) >= 5:
+                if w[0] - x > (20 if not out else 8) or len(out) >= 5 or w[4][0] in CHECK_CHARS:
                     break
                 out.append(w[4])
                 x = w[2]
@@ -664,13 +668,24 @@ class PdfToolsMixin:
             y = above[0][3]
             return " ".join(w[4] for w in sorted([w for w in above if abs(w[3] - y) < 3], key=lambda w: w[0])).strip(" :")[:40]
 
+        def label_below(r):
+            """The name in the middle under the line of a signature."""
+            row = sorted((w for w in words if -2 < w[1] - r.y1 < 9 and w[0] > r.x0 - 12 and w[2] < r.x1 + 12), key=lambda w: (round(w[3] / 3), w[0]))
+            row = [w for w in row if abs(w[3] - row[0][3]) < 3]
+            if not row or abs(row[0][0] + row[-1][2] - r.x0 - r.x1) > 12 or any(b[0] - a[2] > 12 for a, b in zip(row, row[1:])):
+                return ""
+            over = sorted((w for w in words if -3 < r.y1 - w[3] < 30 and w[0] > r.x0 - 12 and w[2] < r.x1 + 12), key=lambda w: w[0])
+            if over and abs(over[0][0] + over[-1][2] - r.x0 - r.x1) < 12:
+                return ""                           # (it is over the line)
+            return " ".join(w[4] for w in row).strip(" :()")[:40]
+
         def label(r):
             """Beside it, above it where it begins, or on its row further to the left."""
             close = any(abs(w[0] - r.x0) < 12 and w[3] <= r.y0 + 2 and r.y0 - w[3] < 10
                         and not any(abs(v[3] - w[3]) < 3 and -1 < w[0] - v[2] < 12 for v in words)
                         # (nor the name of a blank on its own row)
                         and not any(c.y0 < w[3] - 2 < c.y1 and -2 < c.x0 - w[2] < 45 for _, c, _ in cands) for w in words)
-            return label_left(r) or (label_above(r) if close else "") or label_left(r, 160) or label_above(r)
+            return label_left(r) or (label_above(r) if close else "") or label_below(r) or label_left(r, 160) or label_above(r)
 
         for b in raw.get("blocks", []):
             if b.get("type") != 0:
@@ -702,17 +717,17 @@ class PdfToolsMixin:
                             while j < len(chars) and chars[j]["c"] == c:
                                 j += 1
                             n = j - k
-                            if c != "_" and re.fullmatch(r"[\s.\u2026]*[\divxlc]{1,5}\s*", "".join(q["c"] for q in chars[j:])):
-                                k = j                   # an index: the dots go to the number of a page
+                            if c != "_" and re.fullmatch(r"[\s.\u2026]*([\divxlc]{1,5}|[€$£]?\s*-?\d[\d.,]*\s*[€$£%]?)\s*", "".join(q["c"] for q in chars[j:])):
+                                k = j                   # an index or a list of prices: the dots go to the number of a page, or to an amount
                                 continue
                             within = k and chars[k - 1]["c"] == "(" and j < len(chars) and chars[j]["c"] == ")"
                             if (c == "_" and (n >= 4 or n >= 2 and within)) or (c == "." and n >= 6) or (c == "…" and n >= 2):
                                 r = fitz.Rect(chars[k]["bbox"])
                                 for ch in chars[k:j]:
                                     r |= fitz.Rect(ch["bbox"])
-                                if r.width >= (10 if within else 24):
+                                if r.width >= (10 if within else 15 if c == "_" else 24):
                                     box = fitz.Rect(r.x0, base - size * 1.05, r.x1, base + size * 0.3)
-                                    cands.append(("text", box, label_left(box) or (label_above(box) if c == "_" else "")))
+                                    cands.append(("text", box, label_left(box) or (label_above(box) if c == "_" or not "".join(q["c"] for q in chars).strip(" ._\u2026") else "")))
                             k = j
                             continue
                         k += 1
@@ -722,12 +737,13 @@ class PdfToolsMixin:
 
         def beside(x0, x1, y):
             """A short line to write on: right after a word, at the foot of its letters."""
-            return x1 - x0 >= 18 and any(-1 < x0 - w[2] < 7 and -5 < y - w[3] < 4 for w in words)
+            return any(-1 < x0 - w[2] < 7 and -5 < y - w[3] < 4 for w in words)
         try:
             drawings = page.get_drawings()
         except Exception:
             drawings = []
         solid = [fitz.Rect(d["rect"]) for d in drawings if d.get("fill") and min(d["fill"][:3]) < 0.95]
+        dark = [fitz.Rect(d["rect"]) for d in drawings if d.get("fill") and sum(d["fill"][:3]) < 1.8]
         for d in drawings:
             r = fitz.Rect(d["rect"])
             if d["type"] == "s" and 7 < r.width < 20 and abs(r.width - r.height) < 1 and any(i[0] == "c" for i in d["items"]):
@@ -742,13 +758,13 @@ class PdfToolsMixin:
             for it in _sides_as_box(d["items"]):
                 if it[0] == "l":
                     p, q = it[1], it[2]
-                    if abs(p.y - q.y) < 0.8 and (abs(p.x - q.x) >= 50 or beside(min(p.x, q.x), max(p.x, q.x), p.y)):
+                    if abs(p.y - q.y) < 0.8 and (abs(p.x - q.x) >= 18):
                         hlines.append((min(p.x, q.x), max(p.x, q.x), (p.y + q.y) / 2))
                     elif abs(p.x - q.x) < 0.8 and abs(p.y - q.y) > 4:
                         vlines.append(((p.x + q.x) / 2, min(p.y, q.y), max(p.y, q.y)))
                 elif it[0] == "re":
                     r = fitz.Rect(it[1])
-                    if r.height < 1.6 and (r.width >= 50 or beside(r.x0, r.x1, r.y1)):
+                    if r.height < 1.6 and r.width >= 18:
                         hlines.append((r.x0, r.x1, (r.y0 + r.y1) / 2))
                     elif r.width < 1.6 and r.height > 4:
                         vlines.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
@@ -757,6 +773,15 @@ class PdfToolsMixin:
                         if not filled_dark:
                             boxes.append(r)
         pictures = [fitz.Rect(q["bbox"]) for q in PG.pictures(page)]
+        # a frame round a drawing is no box to write in, nor is an empty cell among written ones
+        shapes = [fitz.Rect(d["rect"]) for d in drawings if any(i[0] == "c" for i in d["items"])]
+        frames = [r for r in boxes if r.height >= 34 and any(q in r and q.width > 6 and q.height > 6 and abs(q) < abs(r) * 0.8 for q in shapes)]
+        boxes = [r for r in boxes if r not in frames]
+        chars = [fitz.Point((c["bbox"][0] + c["bbox"][2]) / 2, (c["bbox"][1] + c["bbox"][3]) / 2) for b in raw.get("blocks", [])
+                 for l in b.get("lines", []) for s in l["spans"] for c in s["chars"] if c["c"].isalnum() and c["c"] not in "xX"]
+        boxes = [r for r in boxes if r.width > 20 or r.height > 20 or not any(p in r for p in chars)]
+        names = [q for q in dark if any(p in q for p in chars)]         # the head of a table with bands of colour
+        boxes = [r for r in boxes if r not in solid or not any(abs(q.x0 - r.x0) < 1 and abs(q.x1 - r.x1) < 1 and q.y1 < r.y0 + 2 for q in names)]
         # little boxes in a row, one for each letter (a tax code): a single field
         boxes = PG.by_rows(boxes, tol=3)
         k = 0
@@ -786,11 +811,21 @@ class PdfToolsMixin:
                 whole[-1] = (whole[-1][0], max(x1, whole[-1][1]), y)
             else:
                 whole.append((x0, x1, y))
+        whole = [h for h in whole if (h[1] - h[0] >= 50 or beside(*h)) and not any(f.width < page.rect.width * 0.7 and fitz.Rect(h[0], h[2] - 1, h[1], h[2] + 1) in f for f in frames)]
+
         def heads(x0, x1, y):
             """Does a row of names in columns stand under this line, and one more line under it?"""
             low = min((h[2] for h in whole if abs(h[0] - x0) < 3 and abs(h[1] - x1) < 3 and 8 < h[2] - y < 45), default=None)
             row = sorted((w for w in words if low and y < (w[1] + w[3]) / 2 < low and w[0] >= x0 - 2 and w[2] <= x1 + 2), key=lambda w: w[0])
             return low if row and row[-1][2] - row[0][0] > (x1 - x0) * 0.6 and any(b[0] - a[2] > 8 for a, b in zip(row, row[1:])) else None
+        # the lines of a chart, each with its value beside it (not 1, 2, 3: those are answers to give)
+        marks = {}
+        for h in whole:
+            at = [w[4] for w in words if -2 < h[0] - w[2] < 20 and w[1] - 1 < h[2] < w[3] + 1]
+            if len(at) == 1 and re.fullmatch(r"[-−]?\d[\d.,]*\s?[%€$]?", at[0]):
+                marks.setdefault((round(h[0]), round(h[1])), []).append((h, at[0].rstrip(".")))
+        chart = [h for some in marks.values() if len(some) > 2 and [v for _, v in some] != [str(k) for k in range(1, len(some) + 1)] for h, _ in some]
+        whole = [h for h in whole if h not in chart]
         ends = [(h[0], heads(*h)) for h in whole]
         for k, (x0, x1, y) in enumerate(whole):
             if ends[k][1] or any(low == y and abs(x - x0) < 3 for x, low in ends):
@@ -802,6 +837,11 @@ class PdfToolsMixin:
             box = fitz.Rect(x0, max([y - 15] + [h[2] + 1 for h in whole if h[0] < x1 and h[1] > x0 and y - 15 <= h[2] < y - 9]), x1, y - 0.6)
             # the foot of a chart: its bars stand on it
             if sum(abs(q.y1 - y) < 1.5 and q.height > 5 and x0 - 1 < q.x0 and q.x1 < x1 + 1 and q.width < (x1 - x0) / 2 for q in solid) > 1:
+                continue
+            # the line over the notes at the foot of the page
+            under = min((w for w in words if abs(w[0] - x0) < 4 and -2 < w[1] - y < (12 if w[3] - w[1] > 9 else 24)), key=lambda w: w[1], default=None)
+            if under and not label_left(box) and x1 - x0 < page.rect.width * 0.5 and re.match(r"(\d{1,3}|\*{1,3})(\D|$)", under[4]) \
+                    and not any(h[2] > y + 4 and h[0] < x1 for h in whole):
                 continue
             # a line under some text is an underline: the place is taken
             if any(_overlaps(t, box, 0.25) for t in text_boxes):

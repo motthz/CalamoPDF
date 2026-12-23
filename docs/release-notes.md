@@ -66,6 +66,7 @@
 - **Importi dopo i puntini**: ogni riga resta una riga in Word, in Excel l'importo ha la sua cella, e quando si corregge una voce i puntini si accorciano da soli perché gli importi restino in colonna.
 - **Segnalibri dai titoli**: non sono più proposti come titoli "Totale" col suo importo, il nome di una voce con la descrizione accanto e gli indirizzi web.
 - **Dati sensibili**: la partita IVA o il codice fiscale di un'azienda non sono più segnalati come telefono.
+- **Riconoscimento dei campi**: non diventano più campi i puntini prima di un importo, la riga sopra le note, le linee di un grafico, i bordi delle righe di una tabella e i disegni in una cornice; le righe di firma prendono il nome scritto sotto e le caselle solo la loro scelta.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.
