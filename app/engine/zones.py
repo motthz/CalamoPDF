@@ -21,9 +21,19 @@ def panels(page, tables):
     inks = [_shown(page, d["rect"]) & page.rect for d in PG.seen(page) if d.get("fill")]
     # (the larger of two colours that fill the page side by side; alone it would be the colour of the paper)
     half = lambda r: abs(r) < area * 0.85 and any(q.width > 60 and min(abs(q.x1 - r.x0), abs(q.x0 - r.x1)) < 1.5 and abs(q.y0 - r.y0) < 2 and abs(q.y1 - r.y1) < 2 for q in inks)    # noqa: E731
+    words = None
+
+    def badge(r):
+        """A little coloured square with two or more lines in it (the number of a day), alone in it."""
+        nonlocal words
+        if min(r.width, r.height) < 28 or max(r.width, r.height) > min(r.width, r.height) * 1.6:
+            return False
+        words = [_shown(page, w[:4]) for w in page.get_text("words")] if words is None else words
+        some = [w for w in words if w.intersects(r)]
+        return all((r + (-2, -2, 2, 2)).contains(w) for w in some) and len({round((w.y0 + w.y1) / 6) for w in some}) > 1
     for d in PG.seen(page) + _four_sides(page) + _faded(page):
         r = _shown(page, d["rect"]) & page.rect
-        if r.is_empty or r.width < 30 or r.height < 14 or r.height < 24 and r.width < 150 or r.width < 60 and not d.get("color") or abs(r) > area * 0.6 and not half(r):
+        if r.is_empty or r.width < 30 or r.height < 14 or r.height < 24 and r.width < 150 or r.width < 60 and not d.get("color") and not badge(r) or abs(r) > area * 0.6 and not half(r):
             continue
         if any(abs(r & t) > abs(r) * 0.5 or abs(r & t) > 0 and not (r + (-1, -1, 1, 1)).contains(t) for t in tables):
             continue

@@ -456,6 +456,26 @@ def _other_cell(page, b):
     return [b]
 
 
+def _other_box(page, b):
+    """The parts of a text block that are one in a coloured square and one beside it (the number of a day, and what is done
+    on it): together only because one follows the other in the file."""
+    ls = b.get("lines", []) if b.get("type") == 0 else []
+    if not 1 < len(ls) < 12 or page.rotation or any(l["dir"][0] < 0.99 for l in ls):
+        return [b]
+    if max(l["bbox"][3] for l in ls) - min(l["bbox"][3] for l in ls) < 2:
+        return [b]                                  # (the cells of a row)
+    x0, x1 = min(l["bbox"][0] for l in ls), max(l["bbox"][2] for l in ls)
+    for d in PG.seen(page):
+        r = _shown(page, d["rect"])
+        if not d.get("fill") or min(d["fill"]) > 0.985 or not 24 < r.width < 120 or not 24 < r.height < 120 or x0 < r.x0 - 1 or x1 < r.x1:
+            continue
+        own = [fitz.Point(_middle(fitz.Rect(l["bbox"]))) in r and l["bbox"][2] < r.x1 + 1 for l in ls]
+        if any(own) and not all(own) and all(o or l["bbox"][0] > r.x1 - 1 for o, l in zip(own, ls)):
+            return [dict(b, lines=g, bbox=(min(l["bbox"][0] for l in g), min(l["bbox"][1] for l in g), max(l["bbox"][2] for l in g), max(l["bbox"][3] for l in g)))
+                    for g in ([l for o, l in zip(own, ls) if o], [l for o, l in zip(own, ls) if not o])]
+    return [b]
+
+
 def _overlap(a, b):
     """Share of box a covered by box b."""
     ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
@@ -1141,6 +1161,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         out = [q for b in PG.close_cells(page, read, flags) for q in _apart(b)]
         out = [q for b in out for q in _other_side(page, b)]
         out = [q for b in out for q in _other_cell(page, b)]
+        out = [q for b in out for q in _other_box(page, b)]
         for k, b in enumerate(out):
             if b.get("type") == 0 and len(b["lines"]) > 1:
                 # the first line, written again, comes after the others
@@ -1981,6 +2002,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 if sign and LIST_MARK.match(part_of(top)[3]["text"]):
                     old_line, said = part_of(top)[3], 0
                     for s in old_line["spans"]:
+                        if said > LIST_MARK.match(old_line["text"]).end() + 1:
+                            break                       # (the sign and the first words are one piece)
                         if said >= LIST_MARK.match(old_line["text"]).end() > 0:
                             lead = sign.end() - pos
                             at = x + (s["origin"][0] - old_line["spans"][0]["origin"][0]) * size_ratio
