@@ -1466,7 +1466,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                         elif track == np.median(own):
                             more = own
                         # the same everywhere: not another font, not the pairs drawn closer
-                        if abs(track) > size * 0.04 and sum(abs(m - track) < size * 0.02 for m in more) >= len(more) * (0.6 if track > size * 0.1 else 0.8):          # ("AT", "TA" are nearer to each other)
+                        if abs(track) > size * 0.04 and sum(abs(m - track) < max(size * 0.02, track * 0.35 if track > size * 0.1 else 0) for m in more) >= len(more) * (0.6 if track > size * 0.1 else 0.8):          # ("AT", "TA" are nearer to each other)
                             sp["track"] = track
                     if not sp.get("track"):
                         sp["few"] = more                # too short to tell
@@ -1582,11 +1582,17 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if any(0 <= q.y0 - r.y1 < q.height * 2 and 18 < r.width < page.rect.width * 0.4 and r.height > q.height * 1.5 and abs(r.x0 + r.x1 - q.x0 - q.x1) < 1.2 and abs(r.x0 - q.x0) > 1.5
                for r in (_shown(page, d["rect"]) for d in PG.drawings(page) if d.get("fill"))):
             return "center"                                 # what is written under a disc, a symbol
+        # in the middle of the page with another line, or in the middle of its frame
+        W = page.rect.width
+        mid = lambda r, a=0.0, b=W: abs(r.x0 + r.x1 - a - b)                    # noqa: E731
+        if q.x0 > W * 0.12 and mid(q) < 4 and any(mid(r) < 6 and r.x0 > W * 0.12 and abs(r.x0 - q.x0) > 2 for r in near):
+            return "center"
         if q.x0 < min((r.x0 for r in texts), default=0) + 1 or any(by(r.x0, q.x0) for r in texts if max(r.y0 - q.y1, q.y0 - r.y1) < q.height * 5 and (r.y0 > q.y0 + 1 or r.y0 < q.y0 - 1)):
             return "left"
         if any(by(r.x0 + r.x1, q.x0 + q.x1) and abs(r.x0 - q.x0) > 2 for r in near):
             return "center"
-        W = page.rect.width
+        if any(r.contains(q) and r.height < q.height * 4 and mid(q, r.x0, r.x1) < 2 and q.x0 - r.x0 > max(r.width * 0.08, 12) for r in (_shown(page, d["rect"]) for d in PG.drawings(page))):
+            return "center"
         if any(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 or q.x0 > W * 0.6 and abs(r.x1 - q.x1) < 1.6 and abs(r.x0 - q.x0) > 10 for r in near):
             return "right"
         # at the end of a row, against the margin where other lines of the page end: the date of a letter

@@ -59,6 +59,8 @@
 - **Riquadri e dizionari**: il testo di un riquadro che si allunga va a capo dentro il riquadro; le voci di un dizionario restano intere, anche in Word.
 - **Polizze e questionari in Word**: caselle numerate tutte uguali, righe puntinate e margini come nella pagina.
 - **Interlinea ampia, note e link**: i paragrafi a interlinea 1,5 o con il numero di una nota restano interi; la traduzione non rimpicciolisce più le righe con parole sottolineate.
+- **Titoli al centro e lettere spaziate**: un titolo in mezzo alla pagina o in un riquadro resta al centro quando lo si corregge o lo si traduce, e le scritte con le lettere distanziate restano tali anche in Word e PowerPoint; in Word gli elenchi con i numeri grandi non si allungano più.
+- **Locandine e tesi**: nelle scritte con le lettere distanziate le parole restano intere («COMUNE DI», non «C OMU N E D I»); in Word i titoli grandi su più righe restano stretti come sulla pagina e la linea sopra le note a piè di pagina c'è sempre.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

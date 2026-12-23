@@ -280,13 +280,13 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         if upright and len(lines) > 1:              # as far apart as on the page
             steps = [b[3] - a[3] for a, b in zip(boxes, boxes[1:]) if b[3] - a[3] > 3]
             tall = max(sp["size"] for _, l in lines for sp in l["spans"])
-            if steps and tall * 1.02 < min(steps) and max(steps) - min(steps) < tall * 0.5:
+            if steps and tall * (1.02 if tall < 20 else 0.9) < min(steps) and max(steps) - min(steps) < tall * 0.5:
                 pf.line_spacing = Pt(sum(steps) / len(steps))
         elif upright and len(lines) == 1 and len(parts) > 1:        # (an address: a line, a paragraph)
             k, low = parts.index(lines), [_ends([l for _, l in q])[-1][3] for q in parts]
             step = low[k] - low[k - 1] if k else low[1] - low[0]
             size = max(sp["size"] for sp in lines[0][1]["spans"])
-            if size * 1.02 < step < size * 2 and all(len(q) == 1 for q in parts):
+            if size * (1.02 if size < 20 else 0.9) < step < size * 2 and all(len(q) == 1 for q in parts):
                 pf.line_spacing = Pt(step)
         rows = sum(1 for k, (j, l) in enumerate(lines) if not k or j != "\t" and not (upright and abs(l["bbox"][3] - lines[k - 1][1]["bbox"][3]) < 3))
         tall_ += rows * (pf.line_spacing.pt if isinstance(pf.line_spacing, Pt) or hasattr(pf.line_spacing, "pt") else 1.2 * max(sp["size"] for _, l in lines for sp in l["spans"]))
@@ -599,7 +599,8 @@ def _picture(run, png, width):
 
 def _write_zone(word, zone, W, left, usable):
     """The parts of a page that stand side by side, or in a box: a table with a row, without lines
-    but those of the boxes."""
+    but those of the boxes. How much lower than on the page it ends is what it gives back."""
+    late = 0.0
     x, cols = zone["bbox"][0], []                   # [(width, cell or None for the space between two)]
     cells = list(zone["cells"])
     for k, c in list(enumerate(cells))[1:][-1:]:    # an address against the right side: room for its longest line
@@ -684,12 +685,15 @@ def _write_zone(word, zone, W, left, usable):
         top = zone["bbox"][1]
         if len(cols) > 1 and not (c["fill"] or c["line"]) and box.y0 - top > 2 and abs(box.y0 + box.y1 - top - zone["bbox"][3]) < 3:
             cell.vertical_alignment, top = WD_ALIGN_VERTICAL.CENTER, box.y0          # in the middle of the row
-        _write_items(cell, c["items"], 2 * (box.x0 + inner) + room, box.x0 + inner, room, top, inside=True)
+        ends_at = _write_items(cell, c["items"], 2 * (box.x0 + inner) + room, box.x0 + inner, room, top, inside=True)
+        if top == zone["bbox"][1]:
+            late = max(late, ends_at - zone["bbox"][3])
         for p in cell._tc.iterchildren(qn("w:p")):  # (what python-docx puts after a table in a cell)
             if p.getprevious() is not None and p.getprevious().tag == qn("w:tbl") and not p.findall(qn("w:r")):
                 next(q for q in cell.paragraphs if q._p is p).paragraph_format.line_spacing = Pt(1)
         if not len(cell._tc) or cell._tc[-1].tag != qn("w:p"):
             cell.add_paragraph().paragraph_format.line_spacing = Pt(1)
+    return late
 
 
 def _side_by_side(items):
@@ -1059,7 +1063,8 @@ def _number_from(sec, start, pi):
 
 def _write_items(word, items, W, left, usable, top, inside=False):
     """The things of a page one after the other, in a document or in a cell (inside) of a table:
-    left and usable are the side and the width of the text, top is where it begins."""
+    left and usable are the side and the width of the text, top is where it begins. Where on the
+    page the last one ends is what it gives back."""
     from .zones import _rows
     items = _one_row(_side_by_side(items))
     tall = [it["bbox"] for it in items if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"]))]
@@ -1162,7 +1167,7 @@ def _write_items(word, items, W, left, usable, top, inside=False):
             elif gap is not None or not inside:
                 _space(word, gap or Pt(1))
             # (in the second column of an article, that is written under the first)
-            _write_zone(word, it, W, next((x0 for x0, x1 in columns if not inside and x0 - 3 < bb[0] and bb[2] < x1 + 3), left), usable)
+            late += _write_zone(word, it, W, next((x0 for x0, x1 in columns if not inside and x0 - 3 < bb[0] and bb[2] < x1 + 3), left), usable)
             last_bottom, row_para = bb[3], None
         elif kind == "table" and it.get("cells"):
             if text_below is not None and gap is not None:
@@ -1219,6 +1224,7 @@ def _write_items(word, items, W, left, usable, top, inside=False):
             last_bottom, row_para, late = max(last_bottom, bb[3]), None, late + 4
         text_below = before = None
         beside = beside if kind == "image" else None
+    return last_bottom + late
 
 
 def _written_across(items):

@@ -105,6 +105,10 @@ def rules_apart(page, lines, taken):
     for r, t, color in joined + thick:
         if r.width < 60 or any(meet(r, q, 3) for q in taken):
             continue
+        # the one over the notes of a page touches the top of the first: it is before it
+        top = min((l["bbox"].y0 for l in lines if l["bbox"].y0 <= r.y0 < l["bbox"].y0 + l["bbox"].height * 0.2 and l["bbox"].x0 < r.x1 and l["bbox"].x1 > r.x0), default=None)
+        if top is not None:
+            r = fitz.Rect(r.x0, top - 0.6 - r.height, r.x1, top - 0.6)
         if any(l["bbox"].y0 < r.y0 < l["bbox"].y1 + 3 and l["bbox"].x0 - 8 < r.x0 and r.x1 < l["bbox"].x1 + 8 for l in lines):
             continue
         if not any(meet(r, q, 2.5) for q, _, _ in out):
@@ -187,7 +191,7 @@ def _spread(chars):
         mid = sorted(gaps)[len(gaps) // 2]
         if len(gaps) > 2 and -0.3 < mid / max(high, 1) < -0.17 and sum(abs(g - mid) < high * 0.04 for g in gaps) > len(gaps) * 0.8:
             s["flags"] |= 2                         # upright letters made to slant by the browser: each box covers the next
-        if len(gaps) > 2 and s["font"][:5] != "Type3" and s["size"] * 0.04 < abs(mid) and mid > s["size"] * -0.09 and sum(abs(g - mid) < s["size"] * 0.05 for g in gaps) > len(gaps) * (0.6 if mid > s["size"] * 0.1 else 0.8):
+        if len(gaps) > 2 and s["font"][:5] != "Type3" and s["size"] * 0.04 < abs(mid) and mid > s["size"] * -0.09 and sum(abs(g - mid) < max(s["size"] * 0.05, mid * 0.35) for g in gaps) > len(gaps) * (0.6 if mid > s["size"] * 0.1 else 0.8):
             s["spread"] = mid
 
 
@@ -309,6 +313,8 @@ def _cell_joins(lines, box):
         return []
     ends = [(l[0][1].x0, l[-1][1].x1, l[0][1].y0, l[0][1].y1) for l in lines]
     edge = max(min(min(e[0] for e in ends) - box.x0, box.x1 - max(e[1] for e in ends)), 0)
+    if len({round(e[0]) for e in ends}) > 1:            # lines in the middle: the room beside them is no margin
+        edge = min(edge, 8)
     out = [""]
     for k, l, p, q in zip(lines, lines[1:], ends, ends[1:]):
         text, high = "".join(c[0] for c in l), min(p[3] - p[2], q[3] - q[2])

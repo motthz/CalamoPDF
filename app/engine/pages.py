@@ -596,11 +596,13 @@ def together(d, page=None, flags=None):
             put = [k for k in range(1, len(chars) - 1) if chars[k][1].get("synthetic") and chars[k][1]["c"] == " "]
             letters = sum(1 for _, c in chars if c["c"].isalpha())
             if len(put) < 4 or letters < 5:
+                _closer(l, chars)
                 continue
             gap = lambda k: max(abs(fitz.Rect(chars[k][1]["bbox"]).width), 0) if abs(l["dir"][0]) > 0.5 else fitz.Rect(chars[k][1]["bbox"]).height      # noqa: E731,B023
             gaps = sorted(gap(k) for k in put)
             usual = gaps[len(gaps) // 2]
             if usual > chars[0][0]["size"] * 0.7 or len(put) < 0.55 * sum(1 for x, y in zip(chars, chars[1:]) if x[1]["c"] != " " or y[1]["c"] != " ") / 2:
+                _closer(l, chars)
                 continue
             beside = lambda k: [chars[k + n][1] for n in (-1, 1) if chars[k + n][1]["c"] == " "]     # noqa: E731,B023
             # (one next to a space that is written would make two)
