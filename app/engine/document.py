@@ -417,6 +417,22 @@ def _other_side(page, b):
     return out or [b]
 
 
+def _other_cell(page, b):
+    """The parts of a text block that are two cells of a row, one of them with some lines ("2 | In case of fog... and
+    disturb the others"): a line of the table is drawn between them. (A row of one line each stays together.)"""
+    ls = b.get("lines", []) if b.get("type") == 0 else []
+    if not 3 <= len(ls) < 12 or page.rotation or any(l["dir"][0] < 0.99 for l in ls):
+        return [b]
+    for own, rest in ((ls[:1], ls[1:]), (ls[:-1], ls[-1:])):
+        x0, x1 = max(l["bbox"][2] for l in own), min(l["bbox"][0] for l in rest)
+        low, top = max(min(l["bbox"][1] for l in g) for g in (own, rest)), min(max(l["bbox"][3] for l in g) for g in (own, rest))
+        two = any(l["bbox"][1] > m["bbox"][3] - (m["bbox"][3] - m["bbox"][1]) * 0.4 for g in (own, rest) for l in g for m in g)
+        if two and x1 > x0 and top - low > 3 and any(x0 - 1 < x < x1 + 1 and a < (low + top) / 2 < z for x, a, z in PG.bars(page)):
+            return [dict(b, lines=g, bbox=(min(l["bbox"][0] for l in g), min(l["bbox"][1] for l in g), max(l["bbox"][2] for l in g), max(l["bbox"][3] for l in g)))
+                    for g in (own, rest)]
+    return [b]
+
+
 def _overlap(a, b):
     """Share of box a covered by box b."""
     ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
@@ -1099,6 +1115,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         read = (PG.as_seen(PG.together(page.get_text("dict", flags=flags), page, flags), page) if comments else PG.text(page, "dict", flags))["blocks"]
         out = [q for b in PG.close_cells(page, read, flags) for q in _apart(b)]
         out = [q for b in out for q in _other_side(page, b)]
+        out = [q for b in out for q in _other_cell(page, b)]
         for k, b in enumerate(out):
             if b.get("type") == 0 and len(b["lines"]) > 1:
                 # the first line, written again, comes after the others
@@ -1694,6 +1711,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             old, old_styles, starts = self._paragraph(lines, brect)
             if was is not None and _letters(old) != _letters(was):
                 raise RuntimeError("Il testo è cambiato nel frattempo: riprova.")
+            if old[:1] == " " and new_text[:1].strip():
+                new_text = old[:len(old) - len(old.lstrip(" "))] + new_text       # (the room after a coloured mark)
             if new_text == old and not style:
                 return self.blocks(index)
             begin = [0] + [m.end() for m in re.finditer("\n", old)] + [len(old) + 1]          # (each line of old, the pieces it has on the page)
@@ -1772,7 +1791,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 common, edges = "right", []                     # who signs, against the right margin
             # a paragraph with its first line set in
             set_in = len(lines) > 1 and old[starts[1] - 1] != "\n" and 4 < left[0] - left[1] < first["size"] * 6 and max(left[1:]) - brect.x0 < 1.5 \
-                and brect.x1 - right[0] < first["size"] * 6 and brect.width > first["size"] * (25 if len(lines) == 2 else 12)
+                and brect.x1 - right[0] < first["size"] * 6 and brect.width > first["size"] * (25 if len(lines) == 2 and old[:1] != " " else 12)
             if not style.get("align") and (capped or set_in or LIST_MARK.match(lines[0]["text"]) and len(left) > 1 and left[1] - left[0] > first["size"] * 0.4):
                 common = None                                   # (nor is the item of a list in the middle)
                 plain = True
@@ -1783,7 +1802,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             edge = brect.x1
             if not edges and common in (None, "left") and len(lines) > 1:
                 boxes = [(_shown(page, o["bbox"]), len(o["lines"])) for o in self._text_blocks(page) if o.get("type") == 0]
-                beside = min([r.x0 - 6 for r, _ in boxes if r.x0 > brect.x1 and r.y0 < brect.y1 and r.y1 > brect.y0],
+                # (a photograph beside it stops it as another text does)
+                shapes = [_shown(page, d["bbox"]) for d in PG.pictures(page)] + [r for r in (_shown(page, d["rect"]) for d in PG.seen(page)) if r.width > 12 and r.height > 12]
+                beside = min([r.x0 - 6 for r in [r for r, _ in boxes] + shapes if r.x0 > brect.x1 and r.y0 < brect.y1 and r.y1 > brect.y0],
                              default=page.rect.x1 - 18)
                 edge = max([edge] + [r.x1 for r, n in boxes if n > 1 and abs(r.x0 - brect.x0) < 2 and r.x1 < beside])
 

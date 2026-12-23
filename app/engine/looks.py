@@ -507,6 +507,8 @@ def cell_lines(page, cells):
         behind = [color for r, color in areas if abs(r & q) > abs(q) * 0.85]
         if behind and min(behind[-1]) < 0.985:
             c["fill"] = behind[-1]
+        elif c.get("lines"):                        # a coloured label around the words, not the colour of the cell
+            c["pill"] = any(abs(r) < abs(q) * 0.7 and r.width < q.width * 0.9 and q.contains(r) and any(fitz.Point((ch[1].x0 + ch[1].x1) / 2, (ch[1].y0 + ch[1].y1) / 2) in r for ch in c["lines"][0][:1]) for r, _ in areas)
         c["sides"] = {"top": drawn(flat, q.y0, q.x0, q.x1), "left": drawn(tall, q.x0, q.y0, q.y1),
                       "bottom": drawn(flat, q.y1, q.x0, q.x1), "right": drawn(tall, q.x1, q.y0, q.y1)}
 
@@ -1220,6 +1222,11 @@ def _grids(page):
         return []
     from .export import _tables
     out, written, tables = [], None, _tables(page)
+
+    def uneven(own):
+        """True if the words of a row are not all at one height (beside a road sign, in the middle of a tall cell)."""
+        ones = [c["lines"][0][0][1] for c in own if len(c["lines"]) == 1]
+        return any(min(p.y1, q.y1) - max(p.y0, q.y0) < min(p.height, q.height) * 0.5 for p in ones for q in ones)
     for t in tables:
         written = page_lines(page) if written is None else written
         cells = cells_of(written, [row.cells for row in t.rows])
@@ -1230,13 +1237,13 @@ def _grids(page):
         if len(cells) > 2 and len(cells[0]) > 2 and None in cells[0]:       # a form: its rows of three cells or more, with one of some lines
             for r in cells:
                 own = [c for c in r if c]
-                if sum(bool(c["text"]) for c in own) > 2 and not any("\n" in c["joins"] and len({round(l[0][1].x0) for l in c["lines"]}) < 2 for c in own) and 1 < max(len(c["lines"]) for c in own) < 5 and max(c["bbox"].y1 for c in own) - min(c["bbox"].y1 for c in own) < 2:
+                if sum(bool(c["text"]) for c in own) > 2 and not any("\n" in c["joins"] and len({round(l[0][1].x0) for l in c["lines"]}) < 2 for c in own) and (1 < max(len(c["lines"]) for c in own) < 5 or uneven(own)) and max(c["bbox"].y1 for c in own) - min(c["bbox"].y1 for c in own) < 2:
                     box = fitz.Rect(own[0]["bbox"])
                     for c in own:
                         box |= c["bbox"]
                     out.append((box, [(box, "\t".join(" ".join(c["text"].split()) for c in own).rstrip("\t"), True)]))
             continue
-        if len(cells) < 3 or len(cells[0]) < few or None in cells[0] or not 1 < most < 5:
+        if len(cells) < 3 or len(cells[0]) < few or None in cells[0] or not (1 < most < 5 or most == 1 and any(uneven([c for c in r if c]) for r in cells)):
             continue
         rows = []
         for r in cells:

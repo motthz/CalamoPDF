@@ -38,6 +38,13 @@ class _Line:
         return self.a * t + self.b
 
 
+def _coloured(page, r):
+    """Is there a colour, not only black and grey, in this part of the page?"""
+    pix = page.get_pixmap(clip=r * page.derotation_matrix, alpha=False)
+    seen = np.frombuffer(pix.samples, dtype=np.uint8).reshape(-1, pix.n)[:, :3].astype(int)
+    return bool(len(seen)) and float(((seen.max(1) - seen.min(1)) > 50).mean()) > 0.2
+
+
 def _fit_lines(lab, stats, horizontal, min_len):
     out = []
     for k, (x0, x1, n, y0, y1) in stats.items():
@@ -358,7 +365,22 @@ def page_items(session, index, with_background=False):
                 c.setdefault("pictures", []).append((r, png))
                 pictures = [p for p in pictures if p[0] is not r]
         for r in [] if scan else [fitz.Rect(g["bbox"]) for g in s.graphics(index) if g["kind"] == "vector"]:
-            c = next((c for c in cells if not c["text"] and (fitz.Rect(c["bbox"]) + (0.4, 0.4, -0.4, -0.4)).contains(r)), None) if min(r.width, r.height) > 8 else None
+            c = next((c for c in cells if (fitz.Rect(c["bbox"]) + (0.4, 0.4, -0.4, -0.4)).contains(r)), None) if min(r.width, r.height) > 8 else None
+            if c and c["text"]:                     # beside its words: a road sign, a coloured mark (not a box to tick, nor what is behind the words)
+                mark = lambda ch: ch[0] in "■▪•" and abs(ch[1].x0 + ch[1].x1 - r.x0 - r.x1) < 3 and abs(ch[1].x1 - ch[1].x0 - r.width) < 3                  # noqa: E731
+                if any(sign in "☐☑○●" and q.intersects(r) for q, sign in dots) or any(ch[1].intersects(r + (1, 1, -1, -1)) and not ch[0].isspace() and not mark(ch) for l in c["lines"] for ch in l):
+                    continue
+                shot = _shot(page, r)
+                if any(mark(ch) for l in c["lines"] for ch in l):
+                    if not _coloured(page, r):
+                        continue
+                    kept = [[ch for ch in l if not mark(ch)] for l in c["lines"]]
+                    c["joins"] = [j for j, l in zip(c["joins"], kept) if l]
+                    c["lines"] = [l for l in kept if l]
+                    c["text"] = re.sub(r"[■▪•]\s*", "", c["text"], count=1)
+                    for it in items:
+                        if it["kind"] == "table":
+                            it["rows"] = [[own["text"] if own is c else said for own, said in zip(*r)] for r in zip(it["cells"], it["rows"])]
             if c and abs(r) < abs(fitz.Rect(c["bbox"])) * 0.85 and not any(r.intersects(q) for q, _ in c.get("pictures", [])):
                 c.setdefault("pictures", []).append((r, _shot(page, r)))
         for r in codes:

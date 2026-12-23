@@ -227,7 +227,7 @@ class ExtrasMixin:
         state = PG.state(page)                      # (one edit asks some times for the tables of a page that has not changed)
         known = self.__dict__.get("_tables_seen")
         if state and known and known[0] == state:
-            return [{"bbox": fitz.Rect(t["bbox"]), "rows": [[c and fitz.Rect(c) for c in row] for row in t["rows"]]} for t in known[1]]
+            return [{"bbox": fitz.Rect(t["bbox"]), "ruled": t["ruled"], "rows": [[c and fitz.Rect(c) for c in row] for row in t["rows"]]} for t in known[1]]
         try:
             alone, _keep = table_page(page)
             found = MK.tables(alone)
@@ -241,8 +241,8 @@ class ExtrasMixin:
                 rows.append(cells)
             if len(rows) < 1 or max(len(r) for r in rows) < 2:
                 continue
-            out.append({"bbox": fitz.Rect(t.bbox), "rows": rows})
-        self._tables_seen = state, [{"bbox": tuple(t["bbox"]), "rows": [[c and tuple(c) for c in row] for row in t["rows"]]} for t in out]
+            out.append({"bbox": fitz.Rect(t.bbox), "rows": rows, "ruled": getattr(t, "ruled", False)})
+        self._tables_seen = state, [{"bbox": tuple(t["bbox"]), "ruled": t["ruled"], "rows": [[c and tuple(c) for c in row] for row in t["rows"]]} for t in out]
         return out
 
     def _table_public(self, t, k):
@@ -453,18 +453,24 @@ class ExtrasMixin:
         first = min(lines, key=lambda l: l["bbox"].y0)
         last = max(lines, key=lambda l: l["bbox"].y1)
         s = first["spans"][0]
-        lb = first["bbox"]
+
+        def words(l):
+            """Its box, without the spaces (after a coloured mark there may be one)."""
+            inked = [c[1] for c in l["chars"] if c[0].strip()]
+            return fitz.Rect(inked[0].x0, l["bbox"].y0, inked[-1].x1, l["bbox"].y1) if inked else l["bbox"]
+        lb = words(first)
         left, right = lb.x0 - cell.x0, cell.x1 - lb.x1
         align = "left"
-        if left > 4 and abs(left - right) < 2.5:
-            align = "center"
+        if abs(left - right) < 2.5 and (left > 4 or right < 6):
+            align = "center" if left > 4 else "left"
             if left <= 12:                              # it fills the cell: the rest of the column tells
                 x0, x1, mid = [], [], (lb.x0 + lb.x1) / 2
                 for c in (c for row in t["rows"] for c in row if c is not None and c != cell and abs(c.x0 - cell.x0) < 1.5 and abs(c.x1 - cell.x1) < 1.5):
                     for l in self._cell_lines(spans, c):
-                        if abs((l["bbox"].x0 + l["bbox"].x1) / 2 - mid) > 2:
-                            x0.append(abs(l["bbox"].x0 - lb.x0))
-                            x1.append(abs(l["bbox"].x1 - lb.x1))
+                        q = words(l)
+                        if abs((q.x0 + q.x1) / 2 - mid) > 2:
+                            x0.append(abs(q.x0 - lb.x0))
+                            x1.append(abs(q.x1 - lb.x1))
                 if x0 and max(x1) < 1.5:
                     align = "right"
                 elif x0 and max(x0) < 1.5:
@@ -479,9 +485,10 @@ class ExtrasMixin:
                 for c in row:
                     if c is not None and c != cell and abs(c.x0 - cell.x0) < 1.5 and abs(c.x1 - cell.x1) < 1.5:
                         for l in self._cell_lines(spans, c):
-                            if abs(l["bbox"].x0 - lb.x0) < 1 < abs(l["bbox"].x1 - lb.x1):
+                            q = words(l)
+                            if abs(q.x0 - lb.x0) < 1 < abs(q.x1 - lb.x1):
                                 align = "left"
-        return {"span": s, "align": align, "pad": max(min(right if align == "right" else left, 12 if align == "right" else 40 if align == "left" and right > left else 8), 2), "base": s["origin"][1] - cell.y0,
+        return {"span": s, "align": align, "pad": max(min(right if align == "right" else left, 12 if align == "right" else 40 if align == "left" and (right > left or not first["chars"][0][0].strip()) else 8), 2), "base": s["origin"][1] - cell.y0,
                 "foot": last["spans"][0]["origin"][1] - cell.y0, "off": (lb.y0 + last["bbox"].y1 - cell.y0 - cell.y1) / 2}
 
     def _clear_cell(self, page, spans, cell):
@@ -520,6 +527,9 @@ class ExtrasMixin:
             measure = lambda i, e, sz: font.text_length(text[i:e], fontsize=sz)
         pad = st["pad"]
         width = max(cell.width - pad - min(pad, 8 if st["align"] == "left" else pad), 6)
+
+        if st["align"] != "center" and "\n" not in text and width < measure(0, len(text), size) <= cell.width - pad - 1.5:
+            width = cell.width - pad - 1.5              # a column as wide as its longest amount: a digit more takes some of the margin
 
         def wrap(sz):
             """The lines, as (start, end) in the text."""
@@ -790,11 +800,12 @@ class ExtrasMixin:
             if r.y0 >= box.y1 - 1 and r.y0 < stop and r.x0 < x1 and r.x1 > x0 and abs(r) < abs(page.rect) * 0.6 \
                     and image_role(self.doc, img["xref"]) != "Cover":
                 stop, what = r.y0, "un'immagine"
-        below = []
+        below, edge = [], stop
         for b in sorted(mine, key=lambda b: -b["bbox"][3]):
             if b["bbox"][1] >= stop:
                 continue
-            if what and b["bbox"][3] > stop - 3:       # on a line, against a picture: it stays with it
+            # on a line, against a picture: it stays with it (and the rows over the total of an order with them)
+            if what and b["bbox"][3] > stop - (3 if dy > 0 or stop == edge else (b["bbox"][3] - b["bbox"][1]) * 0.7):
                 stop = b["bbox"][1]
                 continue
             below.append(b)

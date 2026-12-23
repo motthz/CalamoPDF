@@ -320,7 +320,10 @@ def tables(page):
             if again and not odd(again):
                 found = again
                 break
-    return [_entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _rows_under(page, t, drawn)))))) for t in found if _closed(t, drawn + more) and not _plotted(page, t, drawn)]
+    known = [_entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _rows_under(page, t, drawn))))))
+             for t in found if _closed(t, drawn + more) and not _plotted(page, t, drawn)]
+    more_ = _ruled(page, drawn, known)
+    return sorted(known + more_, key=lambda t: (t.bbox[1], t.bbox[0])) if more_ else known
 
 
 def _plotted(page, t, drawn):
@@ -464,6 +467,117 @@ def _rows_under(page, t, drawn):
     return SimpleNamespace(bbox=(x0, t.bbox[1], x1, top), rows=rows, row_count=len(rows), col_count=t.col_count)
 
 
+def _set_alike(on, rows, words):
+    """Are these words (a list for each column) set as those in the rows of a table: from the same side, or in the middle?"""
+    alike, ends = 0, lambda some: (min(w[0] for w in some), max(w[2] for w in some))      # noqa: E731
+    for k, some in enumerate(on):
+        cells = [row.cells[k] for row in rows if row.cells[k]]
+        under = [u for u in ([w for w in words if c[0] - 1 < w[0] and w[2] < c[2] + 1 and c[1] < (w[1] + w[3]) / 2 < c[3]] for c in cells) if u]
+        if some:
+            a, b = ends(some)
+            under = under or [[c] for c in cells]   # (circles to tick)
+            alike += sum(min(abs(p - a), abs(q - b), abs(p + q - a - b) / 2) < 3.5 for p, q in map(ends, under)) >= len(under) * 0.5
+    return alike >= sum(map(bool, on)) * 0.7
+
+
+def _lines_apart(words, each):
+    """Where the rows written between two lines of a table end, the lines being only under its head and at its foot: a
+    line of words is a row when most of the columns have something on it."""
+    rows = []
+    for w in sorted(words, key=lambda w: w[3]):
+        if rows and w[3] - rows[-1][0][3] < (w[3] - w[1]) * 0.4:
+            rows[-1].append(w)
+        else:
+            rows.append([w])
+    if len(rows) < 2:
+        return []
+    many = [sum(map(bool, each(row))) for row in rows]
+    first = [bool(each(row)[0]) for row in rows]
+    full = [n >= max(2, max(many) * 0.6) and f for n, f in zip(many, first)]
+    if sum(full) < 2 or not full[0] and many[0] > 1:
+        return []
+    out = []
+    for k, (p, q) in enumerate(zip(rows, rows[1:]), start=1):
+        high = q[0][3] - q[0][1]
+        if full[k] or many[k] == 1 and first[k] and q[0][3] - p[0][3] > high * 1.5:      # (the name of a group of rows)
+            out.append((max(w[3] for w in p) + min(w[1] for w in q)) / 2)
+        elif many[k] > 1 and not first[k]:
+            return []
+    return out
+
+
+def _ruled(page, drawn, found):
+    """The tables that have only a line under each row, as many style sheets draw them: a piece for each cell, that says
+    where the columns are. found: the tables that are known already."""
+    pieces = []
+    turn = page.rotation_matrix
+    for r, d in ((r, d) for d in drawn
+                 for r in ([(fitz.Rect(i[1]) * turn).normalize() for i in d["items"]] if len(d["items"]) > 1 and all(i[0] == "re" for i in d["items"]) else [d["rect"]])):
+        color = d.get("fill") or d.get("color")
+        if color and min(color) < 0.97 and r.height < 3 and r.width > 5 and not any(r.x0 < t.bbox[2] + 3 and r.x1 > t.bbox[0] - 3 and t.bbox[1] - 4 < r.y0 < t.bbox[3] + 4 for t in found):
+            pieces.append((r.y1, r.x0, r.x1))
+    if not 6 <= len(pieces) < 3000:
+        return []
+    pieces.sort(key=lambda p: (round(p[0] * 2), p[1]))
+    lines = []                                      # [foot, where the pieces begin and end]
+    for y, a, b in pieces:
+        last = lines[-1] if lines else None
+        if last and abs(last[0] - y) < 0.8 and abs(last[1][-1] - a) < 0.8:
+            last[1].append(b)
+        elif not last or abs(last[0] - y) >= 0.8 or a > last[1][-1]:
+            lines.append([y, [a, b]])
+    lines = [l for l in lines if len(l[1]) > 3]
+    words = [w for w in page.get_text("words") if w[4].strip()]
+    out = []
+    while lines:
+        first = lines.pop(0)
+        cuts, levels = first[1], [first[0]]
+        for l in list(lines):
+            if len(l[1]) == len(cuts) and max(abs(p - q) for p, q in zip(l[1], cuts)) < 1.5:
+                if l[0] - levels[-1] > 130 or l[0] - levels[-1] < 5:
+                    break
+                levels.append(l[0])
+                lines.remove(l)
+        cols, x0, x1 = list(zip(cuts, cuts[1:])), cuts[0], cuts[-1]
+        inside = lambda top, low: [w for w in words if top < (w[1] + w[3]) / 2 < low and x0 - 1 < (w[0] + w[2]) / 2 < x1 + 1]       # noqa: E731
+        each = lambda own: [[w for w in own if a - 1 < w[0] and w[2] < b + 1] for a, b in cols]           # noqa: E731
+        rows = []
+        for top, low in zip(levels, levels[1:]):
+            own = inside(top, low)
+            if not own and rows and low - top > 9:  # (a row still to be written)
+                rows.append(SimpleNamespace(cells=[(a, top, b, low) for a, b in cols]))
+                continue
+            cells = _with_wide(cols, own, top, low) if own else []
+            if sum(any(c and c[0] - 1 < (w[0] + w[2]) / 2 < c[2] + 1 for w in own) for c in cells) < (2 if len(cols) > 1 else 1):
+                break
+            steps = _lines_apart(own, each)
+            rows += [SimpleNamespace(cells=_with_wide(cols, [w for w in own if a < (w[1] + w[3]) / 2 < b], a, b)) for a, b in zip([top, *steps], [*steps, low])]
+        if not rows:
+            continue
+        tall = max(min(levels[1] - levels[0], 60), 14)
+        near = [w for w in inside(levels[0] - max(tall * 1.5, 30), levels[0])]
+        head = []                                   # the names over the columns: the rows of words nearest to the first line
+        for w in sorted(near, key=lambda w: -w[3]):
+            if head and min(q[1] for q in head) - w[3] > (w[3] - w[1]) * 0.35:
+                break
+            head.append(w)
+        on = each(head)
+        if head and levels[0] - max(w[3] for w in head) < tall * 0.7 and sum(map(len, on)) == len(head) and sum(map(bool, on)) > max(len(cols) * 0.5, 1) and _set_alike(on, rows, words):
+            top = min(w[1] for w in head) - max(min(levels[0] - max(w[3] for w in head), 5), 1)
+            rows.insert(0, SimpleNamespace(cells=[(a, top, b, levels[0]) for a, b in cols]))
+        low = max(c[3] for c in rows[-1].cells if c)
+        if low == levels[-1]:                       # the last row, often without a line
+            own = [w for w in inside(low, low + tall) if w[3] < low + tall + 2]
+            on = each(own)
+            if sum(map(len, on)) == len(own) and sum(map(bool, on)) > max(len(cols) * 0.6, 1) and _set_alike(on, rows, words):
+                foot = max(w[3] for w in own) + max(min(min(w[1] for w in own) - low, 5), 1)
+                rows.append(SimpleNamespace(cells=[(a, low, b, foot) for a, b in cols]))
+                low = foot
+        if len(rows) > 1:
+            out.append(SimpleNamespace(bbox=(x0, rows[0].cells[0][1], x1, low), rows=rows, row_count=len(rows), col_count=len(cols), ruled=True))
+    return out
+
+
 def _heads_over(page, t):
     """A table whose rows are coloured or divided by lines, but not the row of the names over the columns, that has only
     a line under it (a timetable): that row is of the table too."""
@@ -484,16 +598,7 @@ def _heads_over(page, t):
     # (a name over nearly every column, each one within its own, and not one more row of amounts)
     if sum(map(len, on)) != len(words) or sum(map(bool, on)) < len(first) - 1 or sum(bool(re.search(r"\d[.,]?\d", s)) for s in said) > len(said) / 2:
         return t
-    # and set as what is under it: from the same side, or in the middle
-    alike, ends = 0, lambda some: (min(w[0] for w in some), max(w[2] for w in some))      # noqa: E731
-    for k, some in enumerate(on):
-        cells = [row.cells[k] for row in t.rows if row.cells[k]]
-        under = [u for u in ([w for w in every if c[0] - 1 < w[0] and w[2] < c[2] + 1 and c[1] < (w[1] + w[3]) / 2 < c[3]] for c in cells) if u]
-        if some:
-            a, b = ends(some)
-            under = under or [[c] for c in cells]   # (circles to tick)
-            alike += sum(min(abs(p - a), abs(q - b), abs(p + q - a - b) / 2) < 3.5 for p, q in map(ends, under)) > len(under) * 0.5
-    if alike < sum(map(bool, on)) * 0.7:
+    if not _set_alike(on, t.rows, every):
         return t
     top = min(w[1] for w in words) - max(min(y - low, 4), 0.5)
     head = SimpleNamespace(cells=[(c[0], top, c[2], y) for c in first])

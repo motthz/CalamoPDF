@@ -232,6 +232,8 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
     tall_ = 0.0
     upright = all(l["dir"][0] > 0.99 for l in b["lines"])
     whole = _set([l["bbox"] for l in b["lines"]]) if upright and len(b["lines"]) > 1 else "left"
+    if whole == "center" and len(b["lines"]) < 7 and bb[2] - bb[0] < W * 0.5 and abs(bb[0] + bb[2] - W) < 6 and not any(re.search(r"[-\u00ad\u2010]\s*$", _line_text(l)) for l in b["lines"]):       # (an invitation: much narrower than the page, its lines end where they were meant to)
+        b = dict(b, loose=True)
     parts = _paragraphs(b, upright)
     for lines in parts:
         para = word.add_paragraph()
@@ -534,7 +536,7 @@ def _write_table(word, cells, box, left, line=None):
                         _sides(tc, {s: v for s, v in sides.items() if s != "top" and s != "bottom" or s == "top" and k == ri or s == "bottom" and k == low})
                         tc = tc._tc_below if k < low else tc
             shades = {look[2] for l in c["lines"] for _, _, _, look in l}
-            if len(shades) == 1 and None not in shades or c.get("fill"):
+            if len(shades) == 1 and None not in shades and not c.get("pill") or c.get("fill"):
                 fill = c.get("fill") or next(iter(shades))
                 _shade(cell._tc.get_or_add_tcPr(), fill)
                 c["lines"] = [[(t, r, s, (look[0], look[1], None if look[2] == fill else look[2])) for t, r, s, look in l] for l in c["lines"]]
@@ -549,7 +551,8 @@ def _write_table(word, cells, box, left, line=None):
                     _picture(para.add_run(), png, min(r.width, max(q.width - 2 * side_, 6)))
                 mid, over = sum(r.x0 + r.x1 for r, _ in seen) / 2 / len(seen), max(r.y1 for r, _ in seen)
                 para.alignment = WD_ALIGN_PARAGRAPH.CENTER if abs(2 * mid - q.x0 - q.x1) < 4 else None
-                if not c["lines"] or all(over < l[0][1].y1 for l in c["lines"]):
+                beside = c["lines"] and all(r.x1 < c["lines"][0][0][1].x0 + 2 and abs(r.y0 + r.y1 - c["lines"][0][0][1].y0 - c["lines"][0][0][1].y1) < max(r.height, 12) for r, _ in seen)
+                if not c["lines"] or not beside and all(over < l[0][1].y1 for l in c["lines"]):
                     cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
                     if c["lines"]:
                         para.paragraph_format.space_after = Pt(2)
@@ -582,9 +585,14 @@ def _write_table(word, cells, box, left, line=None):
                 a, z = min(l[0][1].x0 for l in lines) - q.x0, q.x1 - max(l[-1][1].x1 for l in lines)
                 return "center" if a > 6 and abs(a - z) < 3 or a > 2.5 and abs(a - z) < 0.8 else "right" if z <= 12 and a > z + 6 else None
             mode = side(c["lines"])
-            if mode == "center" and "\n" in c["joins"] and side(c["lines"][:1]) is None and side(c["lines"][-1:]) == "right":
+            # two things on one row, far from each other: the second stays where it is
+            wide_ = {li: b[0][1].x0 for li, (a, b) in enumerate(zip(c["lines"], c["lines"][1:]), start=1) if c["joins"][li] == " "
+                     and min(a[0][1].y1, b[0][1].y1) - max(a[0][1].y0, b[0][1].y0) > a[0][1].height * 0.5 and b[0][1].x0 - a[-1][1].x1 > a[0][1].height * 2.5}
+            if wide_:
                 mode = None
-            if mode != "right" and regular and _ends_with(c, [o[ci] for o in cells if len(o) > ci and o[ci] and o[ci]["lines"] and o[ci] is not c]):
+            elif mode == "center" and "\n" in c["joins"] and side(c["lines"][:1]) is None and side(c["lines"][-1:]) == "right":
+                mode = None
+            if mode != "right" and not wide_ and regular and _ends_with(c, [o[ci] for o in cells if len(o) > ci and o[ci] and o[ci]["lines"] and o[ci] is not c]):
                 mode = "right"
             if mode == "center":                    # (as long as its column is wide, but the others begin where it does)
                 x = min(l[0][1].x0 for l in c["lines"])
@@ -593,7 +601,7 @@ def _write_table(word, cells, box, left, line=None):
                     mode = None
             para.alignment = ALIGN.get(mode)
             if mode is None and regular:            # one set in under the others of its column
-                x = lambda o: min(l[0][1].x0 for l in o["lines"]) - o["bbox"].x0                       # noqa: E731
+                x = lambda o: min([l[0][1].x0 for l in o["lines"]] + [r.x0 for r, _ in o.get("pictures", [])]) - o["bbox"].x0                       # noqa: E731
                 far = x(c) - min((x(o[ci]) for o in cells if len(o) > ci and o[ci] and o[ci]["lines"] and side(o[ci]["lines"], o[ci]["bbox"]) is None), default=x(c))
                 if 3 < far < q.width * 0.4 and "".join(ch[0] for ch in c["lines"][0]).strip()[:1].isalpha():
                     para.paragraph_format.left_indent = Pt(far)
@@ -618,6 +626,10 @@ def _write_table(word, cells, box, left, line=None):
                     para.alignment = ALIGN.get(apart[li])
                 elif j == "\n":
                     para.add_run().add_break()
+                elif li in wide_:
+                    end = q.x1 - l[-1][1].x1 < 12
+                    para.add_run("\t")
+                    para.paragraph_format.tab_stops.add_tab_stop(Pt(q.width - 2 * side_ - 0.5 if end else wide_[li] - q.x0 - side_), WD_TAB_ALIGNMENT.RIGHT if end else WD_TAB_ALIGNMENT.LEFT)
                 elif j:
                     _join(para, pieces)
                 _write_runs(para, pieces)
@@ -769,6 +781,9 @@ def _write_zone(word, zone, W, left, usable):
             tbl.rows[0].height = Pt(max(min(box.height, W * 1.2 if word.part.document.sections[-1].top_margin else box.height, _tallest(word)), tbl.rows[0].height.pt if tbl.rows[0].height else 0))        # at least
         first._p.getparent().remove(first._p)
         texts = [it for it in c["items"] if it["kind"] == "text" and all(l["dir"][0] > 0.99 for l in it["block"]["lines"])]
+        for it in texts:                            # an address in a box: it had room for longer lines
+            if (c["line"] or c["fill"]) and 1 < len(it["block"]["lines"]) < 7 and it["bbox"][2] - it["bbox"][0] < (box.width - 2 * inner) * 0.75:
+                it["block"] = dict(it["block"], loose=True)
         ends = [_ends(it["block"]["lines"]) for it in texts]
         if len(texts) > 1 and len(texts) == len(c["items"]) and _set([(min(q[0] for q in e), e[0][1], max(q[2] for q in e), e[0][3]) for e in ends]) == "right":
             for it in texts:                        # some lines against the right side, the longest too

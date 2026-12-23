@@ -532,9 +532,8 @@ def bend(page, mine, area, how):
             out.append(b" ".join([b"%.4f %.4f" % (z.x, z.y) for z in q] + [op]))
         return b" ".join(out)
     try:
-        for m, ops, _ in (p for path in paths for p in path[4]):
-            if abs(m.a * m.b) + abs(m.c * m.d) > 1e-6 and any(o == b"re" for o, _ in ops):
-                return False                            # on a slant
+        # (a stamp on a slant elsewhere on the page has nothing to do with these)
+        slant = {j for j, path in enumerate(paths) for m, ops, _ in path[4] if abs(m.a * m.b) + abs(m.c * m.d) > 1e-6 and any(o == b"re" for o, _ in ops)}
         paints = [k for k, p in enumerate(paths) if p[2] != b"n"]
         shown = [fitz.Rect(d["rect"]) * page.rotation_matrix for d in before]
         room = [2 + (d.get("width") or 0) for d in before]
@@ -555,6 +554,8 @@ def bend(page, mine, area, how):
             for j, (a, b, op, cut, ps, state) in enumerate(paths):
                 if j not in chosen and not (op == b"n" and cut and box(ps) in fitz.Rect(area)):
                     continue
+                if j in slant:
+                    return False
                 new = [write(m, ops, q) for m, ops, pts in ps 
                        for q in (how(pts) if not cut else how(pts)[:1] or [pts] if _holds_picture(data, b) else [wide(pts)])]
                 if not new:

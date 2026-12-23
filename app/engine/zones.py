@@ -235,7 +235,7 @@ def _goes_on(cols):
         tall = [it for it in c if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"]))]
         if not tall:
             return False
-        if min(it["bbox"][1] for it in tall) > top + high * 0.4 and any(sum(it["kind"] == "rule" for it in o) > 1 for o in cols):
+        if min(it["bbox"][1] for it in tall) > top + high * 0.4 and any(sum(it["kind"] == "rule" for it in o) > 1 or any(it["kind"] == "table" for it in o) for o in cols):
             return False                            # (a chart and a little table, with some text under them)
         wide.append(max(it["bbox"][2] - it["bbox"][0] for it in tall))
         lines = [l for it in tall for l in it["block"]["lines"]]            # (the sources at the end are smaller)

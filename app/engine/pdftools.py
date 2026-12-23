@@ -620,7 +620,7 @@ class PdfToolsMixin:
                     out += [(c + (1.5, 1.5, -1.5, -1.5), f"{name[:36]} {n}") for k, (c, name) in enumerate(zip(r, names))
                             if c and not full[n][k] and c.width >= 20 and c.height >= 10]
                 continue
-            if any(not any(r) for r in full):
+            if t.get("ruled") or any(not any(r) for r in full):        # (only lines under its rows: what is empty is not a box)
                 continue
             for k in range(1, wide):
                 rows = [(r, f) for r, f in zip(t["rows"], full) if len(r) > k and r[k]]
