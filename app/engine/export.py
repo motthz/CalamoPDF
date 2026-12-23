@@ -682,6 +682,8 @@ def _write_zone(word, zone, W, left, usable):
             free = q.x0 - (last["bbox"].x1 if last["fill"] or last["line"] else max(it["bbox"][2] for it in last["items"]))
             if len(rows) > 1 and (_set(rows) == "right" or min(e[2] for e in rows) > left + usable - 2) and free > 30:
                 cells[k] = dict(c, bbox=q + (-min(free * 0.4, 40), 0, 0, 0), right=True)
+            elif free > 30 and q.x1 > left + usable - 3 and any(q.width - (e[2] - e[0]) < 3 for e in rows):       # (who signs, in the middle: as wide as the cell)
+                cells[k] = dict(c, bbox=q + (-6, 0, 6, 0))
     for c, then in zip(cells, cells[1:] + [None]):
         a, b = c["bbox"].x0, c["bbox"].x1
         boxed = [bool(q and (q["fill"] or q["line"])) for q in (c, then)]
@@ -1398,8 +1400,9 @@ def _float_text(p, l, under):
     r, (dx, dy) = fitz.Rect(l["bbox"]), l["dir"]
     high = max(s["size"] for s in l["spans"]) * (1.25 if abs(l["dir"][0]) < 0.01 else 0.95)
     c, s = abs(dx), abs(dy)
-    wide = (r.width - high * s) / c if c > s else (r.height - high * c) / s
-    wide = max(wide * 1.06, high)
+    line = max(sp["size"] * min(max(sp.get("ascender", 0.9) - sp.get("descender", -0.2), 0.95), 1.4) for sp in l["spans"]) if c > 0.01 else high       # as high as its box is
+    wide = (r.width - line * s) / c if c > s else (r.height - line * c) / s
+    wide = max(wide * (1.02 if c > 0.01 else 1.06), high)
     n = 1000 + sum(1 for e in p.getroottree().iter() if str(e.tag).endswith(("}docPr", "}textpath")))
     pieces = LK.runs(l["chars"]) if l.get("chars") else [(s["text"], s, (False, False, None)) for s in l["spans"]]
     if c > 0.01:                                    # slanting: as Word itself writes "Bozza" across the sheet

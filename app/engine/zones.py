@@ -309,7 +309,8 @@ def arrange(items, boxes):
         p = boxes.pop(0)
         r = p["bbox"]
         inside = [it for it in items if it["kind"] != "zone" and abs(fitz.Rect(it["bbox"]) & r) >= abs(fitz.Rect(it["bbox"])) * 0.8
-                  and (r + (-2, -2, 2, 2)).contains(fitz.Point((it["bbox"][0] + it["bbox"][2]) / 2, (it["bbox"][1] + it["bbox"][3]) / 2))]
+                  and (r + (-2, -2, 2, 2)).contains(fitz.Point((it["bbox"][0] + it["bbox"][2]) / 2, (it["bbox"][1] + it["bbox"][3]) / 2))
+                  or it["kind"] == "rule" and p["fill"] and not p["line"] and -0.5 < it["bbox"][1] - r.y1 < 1.2 and max(abs(it["bbox"][0] - r.x0), abs(it["bbox"][2] - r.x1)) < 3]        # (the line at its foot)
         if not any(it["kind"] in ("text", "table") for it in inside) or any(it["kind"] == "image" and abs(fitz.Rect(it["bbox"])) > abs(r) * 0.85 for it in inside):
             continue
         inner = [q for q in boxes if (r + (-2, -2, 2, 2)).contains(q["bbox"])]
