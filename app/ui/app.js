@@ -986,11 +986,11 @@ function positionPop() {
   if (!S.pop || !S.pop.anchor) return;
   // the page was drawn again: the line has a new element
   if (!S.pop.anchor.isConnected && S.pop.line) S.pop.anchor = $(`.ink[data-id="${S.pop.line.id}"]`, S.pop.P.overlay) || S.pop.anchor;
-  if (!S.pop.anchor.isConnected) return;
-  const pop = $("#inkPop"), r = S.pop.anchor.getBoundingClientRect();
-  const h = pop.offsetHeight, w = pop.offsetWidth;
+  const pop = $("#inkPop"), h = pop.offsetHeight, w = pop.offsetWidth;
+  // (a line that is no longer there: it stays where it is, inside the window)
+  const now = pop.getBoundingClientRect(), r = S.pop.anchor.isConnected ? S.pop.anchor.getBoundingClientRect() : { left: now.left, bottom: now.top - 10, top: now.top };
   let top = r.bottom + 10;
-  if (top + h > window.innerHeight - 30) top = r.top - h - 10;
+  if (S.pop.anchor.isConnected && top + h > window.innerHeight - 30) top = r.top - h - 10;
   top = Math.max(56, Math.min(top, window.innerHeight - h - 30));
   pop.style.top = top + "px";
   pop.style.left = Math.min(Math.max(r.left, 12), window.innerWidth - w - 12) + "px";

@@ -54,7 +54,8 @@ def settle(doc):
     """Small things some programs leave out, that make PyMuPDF go wrong when a page is changed
     or copied: fonts kept in the page tree and not in the page (what is written on the page hid
     them, and its text became unreadable), comments and links written inside the page and not as
-    objects of their own (they got lost), sizes in units of their own. Returns doc."""
+    objects of their own (they got lost), sizes in units of their own, edges beyond the sheet.
+    Returns doc."""
     from pymupdf import mupdf
     pdf = fitz._as_pdf_document(doc)
     res, annots = fitz.PDF_NAME("Resources"), fitz.PDF_NAME("Annots")
@@ -73,6 +74,14 @@ def settle(doc):
                 # change to the text of the page would carry them out
                 if mupdf.pdf_to_name(mupdf.pdf_dict_get(mupdf.pdf_array_get(those, k), fitz.PDF_NAME("Subtype"))) == "Redact":
                     mupdf.pdf_dict_put_bool(mupdf.pdf_array_get(those, k), mupdf.pdf_new_name(THEIRS), 1)
+            # a cut wider than the sheet itself: what is written on the page would land beside its place
+            cut = mupdf.pdf_dict_get_inheritable(page, fitz.PDF_NAME("CropBox"))
+            if mupdf.pdf_is_array(cut):
+                cut, all_ = mupdf.pdf_to_rect(cut), mupdf.pdf_to_rect(mupdf.pdf_dict_get_inheritable(page, fitz.PDF_NAME("MediaBox")))
+                cut, all_ = fitz.Rect(cut.x0, cut.y0, cut.x1, cut.y1), fitz.Rect(all_.x0, all_.y0, all_.x1, all_.y1)
+                seen = cut & all_
+                if not all_.contains(cut) and seen.width > 1 and seen.height > 1:
+                    mupdf.pdf_dict_put_rect(page, fitz.PDF_NAME("CropBox"), mupdf.FzRect(*seen))
             # a sheet measured in larger units (a drawing of a machine, of a building)
             unit = mupdf.pdf_dict_get_real(page, fitz.PDF_NAME("UserUnit"))
             if unit and abs(unit - 1) > 1e-6:

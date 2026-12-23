@@ -1036,8 +1036,8 @@ class EditingMixin:
                             rows.append(w)
                         else:
                             rows[-1] = f"{rows[-1]} {w}" if rows[-1] else w
-                    if key == "footer":
-                        y -= (len(rows) - 1) * z * 1.2
+                    # large letters near the edge stay on the paper
+                    y = max(y, R.y0 + z * 0.95 + 1) if key == "header" else min(y, R.y1 - z * 0.25 - 1) - (len(rows) - 1) * z * 1.2
                     for row in rows:
                         w = long(row, z)
                         x = {"left": R.x0 + margin, "right": R.x1 - margin - w}.get(align, (R.x0 + R.x1 - w) / 2)
@@ -1048,11 +1048,15 @@ class EditingMixin:
                 if wm:
                     wsize = float(spec.get("wm_size") or max(36, min(R.width, R.height) / max(len(wm), 4) * 1.4))
                     wcol = _hex(spec.get("wm_color") or "#c0392b", (0.75, 0.2, 0.2))
-                    w = font.text_length(wm, fontsize=wsize)
+                    angle = float(spec.get("wm_angle", 45))
+                    a, b = abs(math.cos(math.radians(angle))), abs(math.sin(math.radians(angle)))
+                    long = font.text_length(wm, fontsize=1)
+                    if not spec.get("wm_size"):                       # a long text is smaller, to stay in the page
+                        wsize = min(wsize, 0.94 * R.width / (long * a + b), 0.94 * R.height / (long * b + a))
+                    w = long * wsize
                     c = fitz.Point((R.x0 + R.x1) / 2, (R.y0 + R.y1) / 2)
                     tw = fitz.TextWriter(page.rect, color=wcol)
                     _append_words(tw, (c.x - w / 2, c.y + wsize * 0.35), wm, font, wsize)
-                    angle = float(spec.get("wm_angle", 45))
                     rot = fitz.Matrix(1, 0, 0, 1, -c.x, -c.y) * fitz.Matrix(angle) * fitz.Matrix(1, 0, 0, 1, c.x, c.y)       # upwards, left to right
                     _write_upright(page, tw, opacity=float(spec.get("wm_opacity") or 0.18), pre=rot)
                 self._touch(i)
