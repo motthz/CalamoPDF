@@ -3361,6 +3361,9 @@ def t_plain_hyphens():
     s.add_text(0, 60, 200, "Tel. 02-1234 da-a", {"family": "Arial", "size": 12})
     t = fitz.open("pdf", s.doc.tobytes())[0].get_text()
     ok("trattini copiabili", "Codice AB-12 e-mail nuova" in t and "Tel. 02-1234 da-a" in t, ascii(t))
+    s.add_text(0, 60, 240, "uno; due · 5 µm Ω", {"family": "Arial", "size": 12})
+    t = fitz.open("pdf", s.doc.tobytes())[0].get_text()
+    ok("punto e virgola copiabile", "uno; due · 5 µm Ω" in t, ascii(t[-30:]))
     ok("trattini trovati", len(s.search("AB-12")) == 1 and len(s.search("02-1234")) == 1)
 
 

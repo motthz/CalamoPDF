@@ -219,7 +219,11 @@ def clear_text(page, rects):
         _redact(page, keep_links=True, **REDACT_KW)
 
 
-_BF = re.compile(rb"(<[0-9a-f]{4}> ?<)(00a0|00ad)(?=>)", re.I)
+# signs that a font can draw with one glyph, the rare one -> the one people write
+_SAME_GLYPH = {b"00a0": b"0020", b"00ad": b"002d", b"2010": b"002d", b"2011": b"002d", b"037e": b"003b", b"0387": b"00b7", b"2219": b"00b7",
+               b"2126": b"03a9", b"03bc": b"00b5", b"2206": b"0394", b"02c9": b"00af", b"2215": b"2044", b"212a": b"004b", b"212b": b"00c5",
+               b"1fef": b"0060"}
+_BF = re.compile(rb"(<[0-9a-f]{4}> ?<)(" + b"|".join(_SAME_GLYPH) + rb")(?=>)", re.I)
 
 
 def fonts_of(page):
@@ -228,8 +232,8 @@ def fonts_of(page):
 
 def plain_marks(page, before):
     """Windows fonts draw the hyphen and the invisible one of the end of a line with the same
-    glyph (the space and the no-break space, too), and MuPDF records the wrong one: copied from
-    the PDF "e-mail" would be "email". The fonts just added to the page are told the common ones."""
+    glyph (the space and the no-break space, the semicolon and the Greek question mark, too),
+    and MuPDF records the wrong one: copied from the PDF "e-mail" would be "email". The fonts just added to the page are told the common ones."""
     doc = page.parent
     for f in fonts_of(page) - before:
         kind, val = doc.xref_get_key(f, "ToUnicode") if f else ("null", "")
@@ -237,10 +241,9 @@ def plain_marks(page, before):
             continue
         x = int(val.split()[0])
         data = doc.xref_stream(x) or b""
-        plain = {b"00a0": b"0020", b"00ad": b"002d"}
         # (a font with a glyph for each says so already)
-        has = {k: re.search(rb"> ?<%s>\s*[\r\n]" % v, data, re.I) for k, v in plain.items()}
-        new = _BF.sub(lambda m: m.group() if has[m.group(2).lower()] else m.group(1) + plain[m.group(2).lower()], data)
+        has = {k: re.search(rb"> ?<%s>\s*[\r\n]" % v, data, re.I) for k, v in _SAME_GLYPH.items()}
+        new = _BF.sub(lambda m: m.group() if has[m.group(2).lower()] else m.group(1) + _SAME_GLYPH[m.group(2).lower()], data)
         if new != data:
             doc.update_stream(x, new)
 
