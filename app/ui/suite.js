@@ -657,7 +657,13 @@ async function signReady() {
   const cert = $("#certSel").value, pw = $("#certPw").value;
   if (!cert) { focusCard("certSel"); toast("Prima crea un certificato personale o scegli il file del tuo certificato.", "warn"); return null; }
   if (!pw) { focusCard("certPw"); toast("Scrivi la password del certificato.", "warn"); return null; }
-  try { await call("certificate_info", cert, pw); } catch (e) { toast(e.message, "err"); focusCard("certPw"); return null; }
+  let info;
+  try { info = await call("certificate_info", cert, pw); } catch (e) { toast(e.message, "err"); focusCard("certPw"); return null; }
+  if (info.expired && S.certOld !== cert) {                 // asked once
+    if (!await modal("Il certificato è scaduto", `“${info.name}” valeva fino al ${info.validTo}: chi riceve il documento vedrà una firma non valida.`,
+      [["Annulla", false, "ghost"], ["Firma lo stesso", true, "primary"]])) return null;
+    S.certOld = cert;
+  }
   return { cert, pw };
 }
 async function doSign(index, rect, field) {
@@ -709,7 +715,7 @@ Object.assign(COMMANDS, {
     if (!r.signatures.length) { L.innerHTML = `<p class="muted small">Questo PDF non ha firme digitali.</p>`; return; }
     L.innerHTML = (r.dirty ? `<p class="muted small">Verificata la versione salvata del file (le modifiche non salvate non sono firmate).</p>` : "")
       + r.signatures.map(x => {
-        const cls = !x.intact ? "bad" : x.trusted || x.later || x.valid ? (x.changedAfter ? "warn" : "ok") : "warn";
+        const cls = !x.intact ? "bad" : x.expired ? "warn" : x.trusted || x.later || x.valid ? (x.changedAfter ? "warn" : "ok") : "warn";
         return `<div class="sig-res ${cls}"><svg><use href="#${cls === "ok" ? "i-check-c" : "i-warn"}"/></svg>
           <div><b>${esc(x.signer || "Firmatario sconosciuto")}</b><small>${x.time ? "il " + esc(x.time) : ""}${x.timestamped ? " · marca temporale" : ""} · campo “${esc(x.field)}”</small>
           <p>${esc(x.summary)}</p></div></div>`;

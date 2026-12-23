@@ -8,6 +8,7 @@ signatures already in the file stay valid."""
 import datetime
 import io
 import os
+import re
 import sys
 
 from .storage import path as data_path, work_folder
@@ -40,19 +41,21 @@ def create_certificate(name, email="", org="", password="", years=3):
     from cryptography.hazmat.primitives.serialization import pkcs12
     from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-    name = (name or "").strip()
+    name, email, org = (name or "").strip(), (email or "").strip(), (org or "").strip()
     if not name:
         raise RuntimeError("Scrivi il tuo nome e cognome.")
-    if len(name) > 64 or len((org or "").strip()) > 64:
+    if len(name) > 64 or len(org) > 64:
         raise RuntimeError("Il nome e l'organizzazione possono avere al massimo 64 caratteri.")
     if len(password or "") < 4:
         raise RuntimeError("Scegli una password di almeno 4 caratteri per proteggere il certificato.")
+    if email and not re.fullmatch(r"[!-?A-~]+@[A-Za-z0-9.-]+\.[A-Za-z0-9-]+", email):
+        raise RuntimeError("L'indirizzo email non è valido: scrivilo senza spazi né lettere accentate, o lascialo vuoto.")
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     attrs = [x509.NameAttribute(NameOID.COMMON_NAME, name), x509.NameAttribute(NameOID.COUNTRY_NAME, "IT")]
     if org:
-        attrs.append(x509.NameAttribute(NameOID.ORGANIZATION_NAME, org.strip()))
+        attrs.append(x509.NameAttribute(NameOID.ORGANIZATION_NAME, org))
     if email:
-        attrs.append(x509.NameAttribute(NameOID.EMAIL_ADDRESS, email.strip()))
+        attrs.append(x509.NameAttribute(NameOID.EMAIL_ADDRESS, email))
     subject = x509.Name(attrs)
     now = datetime.datetime.now(datetime.timezone.utc)
     builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
@@ -65,7 +68,7 @@ def create_certificate(name, email="", org="", password="", years=3):
                                             crl_sign=False, encipher_only=False, decipher_only=False), critical=True)
                .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.EMAIL_PROTECTION]), critical=False))
     if email:
-        builder = builder.add_extension(x509.SubjectAlternativeName([x509.RFC822Name(email.strip())]), critical=False)
+        builder = builder.add_extension(x509.SubjectAlternativeName([x509.RFC822Name(email)]), critical=False)
     cert = builder.sign(key, hashes.SHA256())
     data = pkcs12.serialize_key_and_certificates(name.encode("utf-8"), key, cert, None,
                                                  serialization.BestAvailableEncryption(password.encode("utf-8")))
@@ -210,7 +213,13 @@ def sign(data, out_path, cert_path, password, page=0, box=None, field=None, reas
         timestamper = HTTPTimeStamper(tsa_url.strip(), timeout=15)
     pdf_signer = signers.PdfSigner(meta, signer=signer, stamp_style=style, timestamper=timestamper)
     buf = io.BytesIO()
-    pdf_signer.sign_pdf(w, output=buf)
+    try:
+        pdf_signer.sign_pdf(w, output=buf)
+    except Exception as e:
+        if timestamper is None or type(e).__name__ != "TimestampRequestError":
+            raise
+        raise RuntimeError("Il servizio della marca temporale non risponde: controlla la connessione a Internet, "
+                           "oppure togli «Aggiungi marca temporale» e firma di nuovo.")
     tmp = out_path + ".calamo-tmp"
     with open(tmp, "wb") as f:
         f.write(buf.getvalue())
@@ -233,7 +242,7 @@ def verify(data, opened=""):
     out = []
     for es in r.embedded_signatures:
         item = {"field": es.field_name, "signer": "", "time": "", "intact": False, "valid": False,
-                "trusted": False, "whole": False, "changedAfter": False, "summary": "", "selfSigned": False}
+                "trusted": False, "whole": False, "changedAfter": False, "summary": "", "selfSigned": False, "expired": False}
         try:
             cert = es.signer_cert
             nat = cert.subject.native
@@ -248,6 +257,7 @@ def verify(data, opened=""):
             if t:
                 item["time"] = t.astimezone().strftime("%d/%m/%Y %H:%M")
                 item["timestamped"] = bool(st.timestamp_validity)
+                item["expired"] = t > es.signer_cert.not_valid_after
             cov = str(getattr(st, "coverage", ""))
             item["whole"] = "ENTIRE_FILE" in cov
             item["changedAfter"] = not item["whole"]
@@ -274,5 +284,7 @@ def verify(data, opened=""):
                                    "(non emesso da un ente riconosciuto)." if item["selfSigned"] else
                                    "Integra: il documento non è cambiato dopo la firma. L'ente che ha emesso il "
                                    "certificato non è tra quelli riconosciuti da questo PC.")
+        if item["intact"] and item["expired"]:
+            item["summary"] += " Quando è stata messa la firma il certificato era già scaduto."
         out.append(item)
     return out

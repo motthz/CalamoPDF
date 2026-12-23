@@ -595,7 +595,7 @@ class Api:
         name, ext = os.path.splitext(unquote(rest).rsplit("/", 1)[-1])
         if ext.lower().lstrip(".") in {"pdf", *CONVERT.ALL_EXT} - {"html", "htm", "xhtml"}:       # a file: its own name
             host = re.sub(r'[\\:*?"<>|]', "_", name)
-        return {"info": self._adopt_bytes(data, (host or "Pagina web") + ".pdf")}
+        return {"info": self._adopt_bytes(data, (host.replace(":", "_") or "Pagina web") + ".pdf")}
 
     @safe
     def export_images(self, spec, fmt="png", dpi=150):
