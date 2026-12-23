@@ -1251,6 +1251,57 @@ def t_rows_with_things():
     ok("l'evidenziazione segue la frase spostata", abs(s.objects(0)[0]["rect"][1] - y - 50) < 1, s.objects(0))
 
 
+def t_rows_drawn():
+    """Adding or removing a row: each row keeps its height and its colour, nothing stays below;
+    also on a page that is turned and cropped."""
+    grid = [100, 124, 148, 188, 212]
+    for kind in ("celle", "linee"):
+        for rot in (0, 90):
+            d = fitz.open()
+            p = d.new_page(width=600, height=800)
+            turn = lambda r: fitz.Rect(r) if not rot else fitz.Rect(r[1], 600 - r[2], r[3], 600 - r[0])     # noqa: E731,B023
+            for i in range(4):
+                p.draw_rect(turn((60, grid[i], 460, grid[i + 1])), color=None, fill=((0.2, 0.3, 0.6), (0.9, 0.9, 0.9), (1, 0.9, 0.8), (0.8, 1, 0.8))[i])
+                for c in range(2):
+                    if kind == "celle":
+                        p.draw_rect(turn((60 + 200 * c, grid[i], 260 + 200 * c, grid[i + 1])))
+                    at = fitz.Point(66 + 200 * c, grid[i] + 15)
+                    p.insert_text(at if not rot else (at.y, 600 - at.x), f"R{i}C{c}", fontsize=10, rotate=rot)
+            if kind == "linee":
+                for y in grid:
+                    r = turn((60, y, 460, y))
+                    p.draw_line(r.tl, r.br)
+                for x in (60, 260, 460):
+                    r = turn((x, 100, x, 212))
+                    p.draw_line(r.tl, r.br)
+            if rot:
+                p.set_cropbox(fitz.Rect(20, 30, 590, 580))
+                p.set_rotation(90)
+            s = Session()
+            s.open_bytes(d.tobytes(), "x.pdf")
+
+            def seen(k=0):
+                t = s._find_tables(0)[k]
+                y0 = t["bbox"].y0
+                pix = s.doc[0].get_pixmap()
+                x = int(t["bbox"].x0 + 150)
+                return ([round(r[0].height) for r in t["rows"]], [pix.pixel(x, int((r[0].y0 + r[0].y1) / 2)) for r in t["rows"]],
+                        pix.pixel(x, int(t["bbox"].y1 + 8)), [sorted(l["text"] for l in self_lines(t, r)) for r in t["rows"]], y0)
+
+            def self_lines(t, row):
+                sp = s._spans(s.doc[0])
+                return [{"text": s._cell_text(sp, c)} for c in row]
+            h0, c0, _, t0, _ = seen()
+            for op, h, order in (("add", [24, 24, 24, 40, 24], [0, 1, 1, 2, 3]), ("delete", [24, 40, 24], [0, 2, 3])):
+                s.table_row(0, 0, 1, op)
+                h1, c1, under, t1, _ = seen()
+                want = [t0[i] for i in order]
+                if op == "add":
+                    want[2] = ["", ""]
+                ok(f"riga ({op}, {kind}, {rot}°): altezze, colori e testi", h1 == h and c1 == [c0[i] for i in order] and t1 == want and under == (255, 255, 255), (h1, c1, under, t1))
+                s.undo()
+
+
 def t_as_drawn():
     """Text that cannot be written again the same is moved as it is drawn, and not changed."""
     d = fitz.open()
@@ -1388,7 +1439,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

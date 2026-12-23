@@ -1510,8 +1510,8 @@ class PdfToolsMixin:
                 if r.width < 40 or r.height < 18:
                     raise RuntimeError("Il riquadro della firma è troppo piccolo.")
                 # displayed -> PDF user space (origin bottom left)
-                from .document import _mupdf_ctm
-                u = r * ~_mupdf_ctm(page)
+                from .pages import ctm
+                u = r * ~ctm(page)
                 u.normalize()
                 box = (u.x0, u.y0, u.x1, u.y1)
             turn = self.doc[int(index)].rotation

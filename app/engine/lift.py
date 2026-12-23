@@ -254,7 +254,7 @@ def _ops(data):
 def _cm(now, page, to):
     """The instruction that, where the matrix in force is `now`, carries what follows as `to`
     carries the points of the screen."""
-    seen = page.transformation_matrix * page.rotation_matrix
+    seen = PG.ctm(page)
     m = now * seen * to * ~seen * ~now
     return b"q " + b" ".join(b"%.6f" % v for v in m) + b" cm "
 
@@ -312,6 +312,81 @@ def drawings(page, mine, to=None):
             page.parent.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{c} 0 R" for c in old) + "]")
     except Exception:
         pass
+    return False
+
+
+def bend(page, mine, area, how):
+    """Change the shape of some drawings (mine: their places in pages.drawings()), each where it
+    is among the others. how(points of one piece, on the screen) gives the pieces it becomes: none,
+    one or more lists of as many points. Clippings inside area (on the screen) follow. False,
+    and nothing changed, when they are not all drawn by the page itself."""
+    before, seen = PG.drawings(page), PG.ctm(page)
+    data, old = page.read_contents(), page.get_contents()
+    paths, pieces, cut, state = [], [], False, b""
+    for op, a, b, now in _ops(data):
+        if op in (b"m", b"re", b"l", b"c", b"v", b"y", b"h"):
+            v = [float(x) for x in data[a:b].split()[:-1]]
+            m = now * seen
+            if op == b"re":
+                x, y, w, h = v[-4:]
+                pts = [fitz.Point(x, y) * m, fitz.Point(x + w, y + h) * m]
+            else:
+                pts = [fitz.Point(v[i], v[i + 1]) * m for i in range(0, len(v) - 1, 2)]
+            if op in (b"m", b"re") or not pieces:
+                pieces.append((m, [], []))
+            pieces[-1][1].append((op, len(pts)))
+            pieces[-1][2].extend(pts)
+            if len(pieces) == 1 and len(pieces[0][1]) == 1:
+                start = a
+        elif op in (b"W", b"W*"):
+            cut = op
+        elif op in (b"S", b"s", b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*", b"n"):
+            if pieces:
+                paths.append((start, b, op, cut, pieces, state))
+            pieces, cut, state = [], False, b""
+        elif pieces:                                    # a colour given between the path and the paint
+            state += data[a:b] + b" "
+
+    def box(ps):
+        q = [z for _, _, pts in ps for z in pts]
+        return fitz.Rect(min(z.x for z in q), min(z.y for z in q), max(z.x for z in q), max(z.y for z in q))
+
+    def write(m, ops, pts):
+        out, i, back = [], 0, ~m
+        for op, n in ops:
+            q = [z * back for z in pts[i:i + n]]
+            i += n
+            if op == b"re":
+                q[1] = q[1] - q[0]
+            out.append(b" ".join([b"%.4f %.4f" % (z.x, z.y) for z in q] + [op]))
+        return b" ".join(out)
+    try:
+        for m, ops, _ in (p for path in paths for p in path[4]):
+            if abs(m.a * m.b) + abs(m.c * m.d) > 1e-6 and any(o == b"re" for o, _ in ops):
+                return False                            # on a slant
+        paints = [k for k, p in enumerate(paths) if p[2] != b"n"]
+        shown = [fitz.Rect(d["rect"]) * page.rotation_matrix for d in before]
+        room = [2 + (d.get("width") or 0) for d in before]
+        free = len(before) - len(paints)
+        for off in sorted(range(min(free, 0), max(free, 0) + 1), key=abs)[:12]:
+            chosen = {paints[k - off]: k for k in mine if 0 <= k - off < len(paints)}
+            if len(chosen) < len(mine) or any(max(abs(u - v) for u, v in zip(box(paths[j][4]), shown[k])) > room[k] for j, k in chosen.items()):
+                continue
+            out, last, less = [], 0, set()
+            for j, (a, b, op, cut, ps, state) in enumerate(paths):
+                if j not in chosen and not (op == b"n" and cut and box(ps) in fitz.Rect(area)):
+                    continue
+                new = [write(m, ops, q) for m, ops, pts in ps for q in (how(pts)[:1] or [pts] if cut else how(pts))]
+                if not new:
+                    less.add(chosen[j])
+                out += [data[last:a], state] + ([b" ".join(new), (b" " + cut if cut else b"") + b" " + op] if new else [])
+                last = b
+            _content(page, b"".join(out) + data[last:])
+            if [_look(d)[2:4] for d in PG.drawings(page)] == [_look(d)[2:4] for k, d in enumerate(before) if k not in less]:
+                return True
+            page.parent.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{c} 0 R" for c in old) + "]")
+    except Exception:
+        page.parent.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{c} 0 R" for c in old) + "]")
     return False
 
 
@@ -373,7 +448,7 @@ def picture(page, xref, box, to=None):
     here only, also when other pages show it too, and under or over the rest as it was. False
     when it is not drawn by the page itself, or where it goes it would be cut."""
     names = {b"/" + im[7].encode() for im in page.get_images(full=True) if im[0] == xref}
-    seen = page.transformation_matrix * page.rotation_matrix
+    seen = PG.ctm(page)
     data, old = page.read_contents(), page.get_contents()
     before = _pictures(page)
     calls, clip, stack, points, cuts, plain = [], fitz.Rect(page.rect), [], [], False, True

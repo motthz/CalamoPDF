@@ -11,6 +11,7 @@ import numpy as np
 import pymupdf as fitz
 
 from . import fonts as F
+from . import lift as LIFT
 from . import marks as MK
 from . import pages as PG
 from .pages import table_page
@@ -397,7 +398,63 @@ class ExtrasMixin:
                for o in self.objects(page.number)]
         return out + [(_shown(page, w.rect), w.xref, "solid") for w in page.widgets() or []]
 
-    def _row_as_it_is(self, page, row, dy, room):
+    def _reshape(self, page, t, r, op):
+        """How the drawing of a table changes when a row is added under r, or r is taken away:
+        (drawings, how each piece changes (lift.bend), height of the row, the rows as they will
+        be, True if the drawing of a row goes up or down with its text)."""
+        rows, box, tol = t["rows"], t["bbox"], 1.5
+        drawn = [(k, d, _shown(page, d["rect"])) for k, d in enumerate(PG.drawings(page))]
+        mine = [(k, d, q) for k, d, q in drawn if q.x0 >= box.x0 - 4 and q.x1 <= box.x1 + 4 and q.y0 >= box.y0 - 4 and q.y1 <= box.y1 + 4]
+        top, bot = [x[0].y0 for x in rows], [x[0].y1 for x in rows]
+        n = len(rows)
+        # one row white and one grey: the shades stay, only the text goes up or down
+        shade = []
+        for i in range(n):
+            mid = fitz.Point(rows[i][0].x0 + 3, (top[i] + bot[i]) / 2)
+            shade.append(next((tuple(d["fill"]) for _, d, q in reversed(mine) if d.get("fill") and mid in q and q.height < (bot[i] - top[i]) * 1.3), None))
+        still = (n >= 4 and max(bot[i] - top[i] for i in range(n)) - min(bot[i] - top[i] for i in range(n)) < 1 and shade[1] != shade[2]
+                 and all(shade[i] == shade[i + 2] for i in range(1, n - 2))
+                 and not any(top[i] + tol < q.y0 and q.y1 < bot[i] - tol for _, _, q in mine for i in range(n)))
+        k = n - 1 if still else r
+        ys = lambda pts, f: [[fitz.Point(q.x, f(q.y)) for q in pts]]
+        if op == "add":
+            like = k - 1 if still else 1 if k == 0 and n > 1 else k
+            a0, a1, cut = top[like], bot[like], bot[k]
+            h = a1 - a0
+
+            def how(pts):
+                a, b = min(q.y for q in pts), max(q.y for q in pts)
+                if b <= cut + tol and not (k == n - 1 and a < top[k] - tol and b >= cut - tol):
+                    out = [pts]
+                elif a >= cut - tol and not (like > k and a <= cut + tol and b > a1 + tol):
+                    out = ys(pts, lambda y: y + h)
+                else:
+                    edge = cut - tol if k == n - 1 else cut + tol
+                    out = ys(pts, lambda y: y + h if y >= edge else y)
+                if a >= a0 - tol and b <= a1 + tol and b > a0 + tol and (a <= a0 + tol or b >= a1 - tol):
+                    out = ys(pts, lambda y: y + cut - a0) + out         # the same for the new row
+                return out
+            down = lambda row, dy: [fitz.Rect(c.x0, c.y0 + dy, c.x1, c.y1 + dy) for c in row]
+            after = [list(x) for x in rows[:k + 1]] + [down(rows[like], cut - a0)] + [down(x, h) for x in rows[k + 1:]]
+        else:
+            a0, a1 = top[k], bot[k]
+            h = a1 - a0
+
+            def how(pts):
+                a, b = min(q.y for q in pts), max(q.y for q in pts)
+                if b <= a0 + tol:
+                    return [pts]
+                if b <= a1 + tol and b - a < tol and 0 < k < n - 1:       # the line under it: there is the one over it
+                    return []
+                if a >= a1 - tol:
+                    return ys(pts, lambda y: y - h)
+                if a >= a0 - tol and b <= a1 + tol:
+                    return []
+                return ys(pts, lambda y: y if y <= a0 + tol else y - h if y >= a1 - tol else a0)
+            after = [list(x) for x in rows[:k]] + [[fitz.Rect(c.x0, c.y0 - h, c.x1, c.y1 - h) for c in x] for x in rows[k + 1:]]
+        return [i for i, _, _ in mine], how, h, after, not still
+
+    def _row_as_it_is(self, page, row, dy, room, along=("rule",)):
         """The text of a row taken dy up or down without writing it again: bold words, sizes
         and places stay. False if the row it goes to is too low for it."""
         self.resolver.note(page)
@@ -413,7 +470,7 @@ class ExtrasMixin:
         if any(l["bbox"].y1 - (l["bbox"].height * 0.15) + dy > room for l in lines):
             return False
         if lines:
-            self._shift_lines(page, lines, 0, dy, links=False)
+            self._shift_lines(page, lines, 0, dy, along=along)
         return True
 
     def _carry(self, page, things, dy):
@@ -457,6 +514,30 @@ class ExtrasMixin:
         for b in sorted(below, key=lambda b: -b["bbox"][1] if dy > 0 else b["bbox"][1]):
             self.move_block(index, b["bbox"], 0, dy, checkpoint=False, along=False)
 
+    def _draw_row(self, page, rows, color, lw):
+        """A row more at the end of a table, where its drawing could not be changed."""
+        from .document import _unrot, _view_matrix
+        last = fitz.Rect(rows[-1][0].x0, rows[-1][0].y0, rows[-1][-1].x1, rows[-1][0].y1)
+        h = last.height
+        # shading of the last row repeats on the new one
+        try:
+            for d in PG.drawings(page):
+                fr = _shown(page, d["rect"])
+                if d.get("fill") and fr.y0 >= last.y0 - 1 and fr.y1 <= last.y1 + 1 and fr.width > 3:
+                    page.draw_rect(_unrot(page, fitz.Rect(fr.x0, fr.y0 + h, fr.x1, fr.y1 + h)),
+                                   color=None, fill=d["fill"], overlay=True)
+        except Exception:
+            pass
+        y0, y1 = last.y1, last.y1 + h
+        xs = sorted({round(c.x0, 2) for c in rows[-1]} | {round(rows[-1][-1].x1, 2)})
+        shape, back = page.new_shape(), ~_view_matrix(page)
+        for x in xs:
+            a, b = fitz.Point(x, y0) * back, fitz.Point(x, y1) * back
+            shape.draw_line(a, b)
+        shape.draw_line(fitz.Point(last.x0, y1) * back, fitz.Point(last.x1, y1) * back)
+        shape.finish(color=color, width=lw)
+        shape.commit(overlay=True)
+
     def table_row(self, index, tid, r, op):
         """Add a row under row r ('add') or delete row r ('delete'). The rows below keep
         their text (moved one row down or up); the table grows or shrinks at the bottom and
@@ -481,42 +562,37 @@ class ExtrasMixin:
             h = last.height
             box = t["bbox"]
             self._checkpoint(index)
+            mine, how, high, after, whole = self._reshape(page, t, r, op)
+            old = page.get_contents()
+            area = box + (-3, -3, 3, 3)
+            bent = bool(mine) and LIFT.bend(page, mine, area, how)
+            if bent and op == "add":                    # first the room for it
+                self.doc.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{c} 0 R" for c in old) + "]")
+            if bent:
+                h = high
+            along = () if bent and whole else ("rule",)
             links = {j: [m for c in rows[j] for m in MK.links_in(page, c)] for j in range(r if op == "delete" else r + 1, len(rows))}
             inside = {j: [o for o in self._things(page) if rows[j][0].y0 - 2 <= o[0].y0 and o[0].y1 <= rows[j][0].y1 + 2
                           and box.x0 - 2 <= o[0].x0 and o[0].x1 <= box.x1 + 2] for j in range(r, len(rows))}
             if op == "add":
                 self._shift_below(index, page, t, h)
+                bent = bent and LIFT.bend(page, mine, area, how)
                 color, lw = self._table_lines(page, t)
-                # shading of the last row repeats on the new one
-                try:
-                    for d in PG.drawings(page):
-                        fr = _shown(page, d["rect"])
-                        if d.get("fill") and fr.y0 >= last.y0 - 1 and fr.y1 <= last.y1 + 1 and fr.width > 3:
-                            page.draw_rect(_unrot(page, fitz.Rect(fr.x0, fr.y0 + h, fr.x1, fr.y1 + h)),
-                                           color=None, fill=d["fill"], overlay=True)
-                except Exception:
-                    pass
-                y0, y1 = box.y1, box.y1 + h
-                xs = sorted({round(c.x0, 2) for c in rows[-1]} | {round(rows[-1][-1].x1, 2)})
-                shape, back = page.new_shape(), ~_view_matrix(page)
-                for x in xs:
-                    a, b = fitz.Point(x, y0) * back, fitz.Point(x, y1) * back
-                    shape.draw_line(a, b)
-                shape.draw_line(fitz.Point(box.x0, y1) * back, fitz.Point(box.x1, y1) * back)
-                shape.finish(color=color, width=lw)
-                shape.commit(overlay=True)
-                new_rows = [list(x) for x in rows] + [[fitz.Rect(c.x0, c.y0 + h, c.x1, c.y1 + h) for c in rows[-1]]]
+                new_rows = after if bent else [list(x) for x in rows] + [[fitz.Rect(c.x0, c.y0 + h, c.x1, c.y1 + h) for c in rows[-1]]]
+                if not bent:
+                    self._draw_row(page, rows, color, lw)
                 moved = list(range(r + 1, len(rows)))           # these rows go one down
                 for j in reversed(moved):
                     down = new_rows[j + 1][0].y0 - rows[j][0].y0
                     MK.place(page, links[j], lambda m: [m["rect"] + (0, down, 0, down)])
                     self._carry(page, inside[j], down)
-                    if not self._row_as_it_is(page, rows[j], down, new_rows[j + 1][0].y1):
+                    if not self._row_as_it_is(page, rows[j], down, new_rows[j + 1][0].y1, along):
                         if sum(self._clear_cell(page, spans, c) for c in rows[j]):
                             _redact(page, **REDACT_KW)
                         for c, cell in enumerate(new_rows[j + 1]):
                             self._write_cell(page, cell, texts[j][c], styles[j][c])
             else:
+                new_rows = after if bent else rows
                 moved = list(range(r + 1, len(rows)))           # these rows go one up
                 if sum(self._clear_cell(page, spans, c) for c in rows[r]):
                     _redact(page, **REDACT_KW)
@@ -526,32 +602,33 @@ class ExtrasMixin:
                         self._drop_image(index, x, "Nella riga c'è un'immagine usata anche altrove: togli prima quella.")
                 PG.drop(page, [x for _, x, kind in inside[r] if kind != "image"])
                 for j in moved:
-                    up = rows[j - 1][0].y0 - rows[j][0].y0
+                    up = new_rows[j - 1][0].y0 - rows[j][0].y0
                     self._carry(page, inside[j], up)
                     MK.place(page, links[j], lambda m: [m["rect"] + (0, up, 0, up)])
-                    if not self._row_as_it_is(page, rows[j], up, rows[j - 1][0].y1):
+                    if not self._row_as_it_is(page, rows[j], up, new_rows[j - 1][0].y1, along):
                         if sum(self._clear_cell(page, spans, c) for c in rows[j]):
                             _redact(page, **REDACT_KW)
-                        for c, cell in enumerate(rows[j - 1]):
+                        for c, cell in enumerate(new_rows[j - 1]):
                             self._write_cell(page, cell, texts[j][c], styles[j][c])
-                # the last row goes: its own lines are removed, what is left of the borders
-                # crossing it is covered with the paper
-                _, lw = self._table_lines(page, t)
-                band = fitz.Rect(box.x0 - lw * 2 - 1, last.y0 + lw * 0.75 + 0.2, box.x1 + lw * 2 + 1, last.y1 + lw * 2 + 0.5)
-                paper = self._paper_colour(page, last)
-                page.add_redact_annot(_to_text(page, band), fill=False)
-                _redact(page, images=fitz.PDF_REDACT_IMAGE_NONE,
-                                      graphics=fitz.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
-                                      text=fitz.PDF_REDACT_TEXT_REMOVE)
-                # a picture of the paper, not a filled rectangle: a rectangle would draw the
-                # edges of a new row for whoever looks for the table's lines
-                from PIL import Image
-                import io as _io
-                buf = _io.BytesIO()
-                Image.new("RGB", (2, 2), tuple(int(v * 255) for v in paper)).save(buf, "PNG")
-                xref = page.insert_image(_unrot(page, band), stream=buf.getvalue(), keep_proportion=False, overlay=True)
-                from .graphics import tag_image
-                tag_image(self.doc, xref, "Cover")
+                if not bent:
+                    # the last row goes: its own lines are removed, what is left of the borders
+                    # crossing it is covered with the paper
+                    _, lw = self._table_lines(page, t)
+                    band = fitz.Rect(box.x0 - lw * 2 - 1, last.y0 + lw * 0.75 + 0.2, box.x1 + lw * 2 + 1, last.y1 + lw * 2 + 0.5)
+                    paper = self._paper_colour(page, last)
+                    page.add_redact_annot(_to_text(page, band), fill=False)
+                    _redact(page, images=fitz.PDF_REDACT_IMAGE_NONE,
+                                          graphics=fitz.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
+                                          text=fitz.PDF_REDACT_TEXT_REMOVE)
+                    # a picture of the paper, not a filled rectangle: a rectangle would draw the
+                    # edges of a new row for whoever looks for the table's lines
+                    from PIL import Image
+                    import io as _io
+                    buf = _io.BytesIO()
+                    Image.new("RGB", (2, 2), tuple(int(v * 255) for v in paper)).save(buf, "PNG")
+                    xref = page.insert_image(_unrot(page, band), stream=buf.getvalue(), keep_proportion=False, overlay=True)
+                    from .graphics import tag_image
+                    tag_image(self.doc, xref, "Cover")
                 self._shift_below(index, page, t, -h)
             self._touch(index)
             ts = self._find_tables(index)

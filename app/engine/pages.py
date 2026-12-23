@@ -255,7 +255,7 @@ def drop(page, xrefs):
 
 def shift(page, xrefs, dx, dy):
     """Move comments and fields as they are, look included, by so much on the screen."""
-    doc, m = page.parent, page.derotation_matrix * ~page.transformation_matrix
+    doc, m = page.parent, ~ctm(page)
     v = fitz.Point(dx, dy) * m - fitz.Point(0, 0) * m
 
     def move(x, key):
@@ -324,6 +324,14 @@ def drawings(page):
     one = fitz.open()
     insert(one, page.parent, from_page=page.number, to_page=page.number, annots=False, links=False, widgets=False)
     return out[:len(one[0].get_drawings())]
+
+
+def ctm(page):
+    """From the file's own coordinates to the screen's. (page.transformation_matrix is wrong
+    on a turned page that is also cropped.)"""
+    mb, m = fitz.mupdf.FzRect(), fitz.mupdf.FzMatrix()
+    fitz.mupdf.pdf_page_transform(fitz._as_pdf_page(page), mb, m)
+    return fitz.Matrix(m.a, m.b, m.c, m.d, m.e, m.f)
 
 
 def text(page, kind, flags):
@@ -505,7 +513,7 @@ def _relink(src, out, pages, at):
             fr = fitz.Rect(l["from"])
             if any(_same(fr, x) for x in there):
                 continue
-            box = fr * ~new.transformation_matrix
+            box = fr * ~ctm(new)
             rect = "[%g %g %g %g]" % tuple(box.normalize())
             to, target = l.get("to"), out[at + where[t]]
             y = "null"

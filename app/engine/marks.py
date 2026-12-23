@@ -143,7 +143,7 @@ def find(page, lines, flags):
 
 
 def _pdf_rect(page, r):
-    r = (fitz.Rect(r) * page.derotation_matrix * ~page.transformation_matrix).normalize()
+    r = (fitz.Rect(r) * ~PG.ctm(page)).normalize()
     return "[%.3f %.3f %.3f %.3f]" % tuple(r)
 
 

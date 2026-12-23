@@ -45,13 +45,6 @@ def _rgb(hexstr):
     return tuple(int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
 
 
-def _mupdf_ctm(page):
-    """MuPDF's PDF space -> displayed coordinates (what rendering uses)."""
-    mb, ctm = fitz.mupdf.FzRect(), fitz.mupdf.FzMatrix()
-    fitz.mupdf.pdf_page_transform(fitz._as_pdf_page(page), mb, ctm)
-    return fitz.Matrix(ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f)
-
-
 def _view_matrix(page):
     """Page coordinates (drawing, text extraction) -> displayed coordinates (what the user
     sees and the OCR reads). Built like MuPDF does for rendering, so it is right also on
@@ -59,7 +52,7 @@ def _view_matrix(page):
     if not page.rotation:
         return fitz.Identity
     try:
-        return ~page.transformation_matrix * _mupdf_ctm(page)
+        return ~page.transformation_matrix * PG.ctm(page)
     except Exception:
         return page.rotation_matrix
 
@@ -153,7 +146,7 @@ def _write_upright(page, tw, opacity=-1, pre=None):
         shift = fitz.Identity
         if bool(cb) or mb.y0 != 0 or delta != 0:
             shift = fitz.Matrix(1, 0, 0, 1, cb.x, cb.y + mb.y0 - delta)
-        m = ~tw.ctm * ~_mupdf_ctm(page) * ~shift
+        m = ~tw.ctm * ~PG.ctm(page) * ~shift
     except Exception:
         return tw.write_text(page, opacity=opacity)
     if pre is not None:                       # e.g. a watermark turned around its centre
@@ -173,7 +166,7 @@ def _write_hidden(page, tw):
         shift = fitz.Identity
         if bool(cb) or mb.y0 != 0 or delta != 0:
             shift = fitz.Matrix(1, 0, 0, 1, cb.x, cb.y + mb.y0 - delta)
-        tw.write_text(page, matrix=~tw.ctm * ~_mupdf_ctm(page) * ~shift, render_mode=3)
+        tw.write_text(page, matrix=~tw.ctm * ~PG.ctm(page) * ~shift, render_mode=3)
     except Exception:
         pass
 

@@ -429,11 +429,11 @@ class EditingMixin:
         to = fitz.Rect(*place(box.x0, box.y0), *place(box.x1, box.y1))
         return lambda: page.show_pdf_page(_unrot(page, to), one, 0, clip=box, rotate=page.rotation)
 
-    def _shift_lines(self, page, lines, dx, dy, links=True):
+    def _shift_lines(self, page, lines, dx, dy, along=("rule", "link")):
         """These lines (Session._line_list), with what underlines them, dx/dy further on."""
         from .document import _write_upright
         pieces = self._spans_of(page, lines)
-        marks = [m for m in MK.find(page, lines, self.TEXT_FLAGS) if links or m["kind"] != "link"]
+        marks = [m for m in MK.find(page, lines, self.TEXT_FLAGS) if m["kind"] in along]
         whole = LIFT.form(page, lines, [], self.TEXT_FLAGS, fitz.Matrix(1, 0, 0, 1, dx, dy))        # laid here before, in one piece
         lay = self._lay_as_drawn(page, lines, lambda x, y: (x + dx, y + dy)) if not whole and self._drawn_only(page, lines) else None
         if whole:
