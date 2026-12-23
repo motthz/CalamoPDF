@@ -790,7 +790,9 @@ class PdfToolsMixin:
         pictures = [fitz.Rect(q["bbox"]) for q in PG.pictures(page)]
         # a frame round a drawing is no box to write in, nor is an empty cell among written ones
         shapes = [fitz.Rect(d["rect"]) for d in drawings if any(i[0] == "c" for i in d["items"])]
-        frames = [r for r in boxes if r.height >= 34 and any(q in r and q.width > 6 and q.height > 6 and abs(q) < abs(r) * 0.8 for q in shapes)]
+        frames = [r for r in boxes if r.height >= 34 and any(q in r and q.width > 6 and q.height > 6 and abs(q) < abs(r) * 0.8 for q in shapes)
+                  or r.height > 60 and (sum(q in r and q.width > 6 and q.height > 6 and abs(q) < abs(r) * 0.8 for q in solid) > 1          # (the bars of a chart, its points)
+                                        or sum(q in r and q.width > 2 for q in shapes) > 2)]
         boxes = [r for r in boxes if r not in frames]
         chars = [fitz.Point((c["bbox"][0] + c["bbox"][2]) / 2, (c["bbox"][1] + c["bbox"][3]) / 2) for b in raw.get("blocks", [])
                  for l in b.get("lines", []) for s in l["spans"] for c in s["chars"] if c["c"].isalnum() and c["c"] not in "xX"]
@@ -817,6 +819,10 @@ class PdfToolsMixin:
                 cands.append(("checkbox", fitz.Rect(r), label_box(r)))
             elif r.width >= 60 and 12 <= r.height <= 300:
                 inner = fitz.Rect(r.x0 + 2, r.y0 + 2, r.x1 - 2, r.y1 - 2)
+                # (a day without a turn, in a table that is nearly all written)
+                alike = [q for q in boxes if abs(q.width - r.width) < 1 and abs(q.height - r.height) < 1]
+                if len(alike) > 11 and sum(any(p in q for p in chars) for q in alike) > len(alike) * 0.75:
+                    continue
                 if not any(_overlaps(t, inner, 0.2) for t in text_boxes) and (r.height <= 60 or label(r) and r.width > 150 and not any(
                         r.intersects(q) for q in pictures) and not any(q != r and q in r for q in boxes)):
                     cands.append(("area" if r.height > 34 else "text", inner, label(r)))
@@ -841,6 +847,11 @@ class PdfToolsMixin:
                 marks.setdefault((round(h[0]), round(h[1])), []).append((h, at[0].rstrip(".")))
         chart = [h for some in marks.values() if len(some) > 2 and [v for _, v in some] != [str(k) for k in range(1, len(some) + 1)] for h, _ in some]
         whole = [h for h in whole if h not in chart]
+        # the lines from a dish to its price, from a chapter to its page
+        near = lambda x, y: {w[4] for w in words if x(w) and w[1] - 1 < y < w[3] + 1}                               # noqa: E731
+        led = [h for h in whole if near(lambda w: -2 < h[0] - w[2] < 12, h[2]) and any(                              # noqa: B023
+            re.fullmatch(r"€|EUR|€?\d[\d.]*(,\d+)?€?", t) for t in near(lambda w: -2 < w[0] - h[1] < 12, h[2]))]      # noqa: B023
+        whole = [h for h in whole if len(led) < 2 or h not in led]
         ends = [(h[0], heads(*h)) for h in whole]
         for k, (x0, x1, y) in enumerate(whole):
             if ends[k][1] or any(low == y and abs(x - x0) < 3 for x, low in ends):
@@ -1088,16 +1099,18 @@ class PdfToolsMixin:
         """Titles found in the text (bigger or bold short lines), as bookmarks to propose."""
         with self.lock:
             sizes = Counter()
-            lines = []
+            lines, heads = [], {}                   # heads: a line in bold with other text right under it -> is that a paragraph?
             for i, page in enumerate(self.doc):
                 d = PG.together(page.get_text("dict"), page, fitz.TEXTFLAGS_DICT)
+                way = Counter(tuple(round(v) for v in l["dir"]) for b in d["blocks"] for l in b.get("lines", ())).most_common(1)
                 # what is written in a form field is not a title
                 fields = [fitz.Rect(w.rect) for w in (page.widgets() or [])]
                 for b in d["blocks"]:
                     if b.get("type") != 0:
                         continue
                     blines = LK.stretched(b["lines"], lambda l: l["bbox"], LK.one_line) if all(l["dir"][0] > 0.99 for l in b["lines"]) else b["lines"]
-                    for l in blines:
+                    heavy = [all(s["flags"] & 16 or "bold" in s["font"].lower() for s in l["spans"] if s["text"].strip()) for l in blines]
+                    for n, l in enumerate(blines):
                         if fields and any(f.contains(fitz.Point((l["bbox"][0] + l["bbox"][2]) / 2, (l["bbox"][1] + l["bbox"][3]) / 2)) for f in fields):
                             continue
                         spans = [s for s in l["spans"] if s["text"].strip()]
@@ -1108,6 +1121,10 @@ class PdfToolsMixin:
                             sizes[round(s["size"], 1)] += len(s["text"])
                         size = max(s["size"] for s in spans)
                         bold = all(s["flags"] & 16 or "bold" in s["font"].lower() for s in spans)
+                        if tuple(round(v) for v in l["dir"]) != way[0][0]:
+                            bold = False            # (the name of a room written upwards)
+                        if n == 0 and bold and len(blines) > 2 and not heavy[1] and blines[1]["bbox"][1] > l["bbox"][3] - size * 0.5 and text[-1] not in ".,;:":
+                            heads[len(lines)] = not LK.by_hand(LK.said(blines[1:]))
                         lines.append((i, l["bbox"], text, round(size, 1), bold, len(blines)))
             if not sizes:
                 return []
@@ -1123,6 +1140,12 @@ class PdfToolsMixin:
                     runs.append(run)
                 run = 1
             body = sizes.most_common(1)[0][0]
+            # (over some lines that are no paragraph it is a title if others like it, one under the other, are)
+            look = lambda l: (l[0], 0 if re.match(r"\d{1,2}[.)] ", l[2]) else round(l[1][0] / 3), *l[3:5])                 # noqa: E731
+            alike = {look(l) for k, l in enumerate(lines) if l[4] and runs[k] == 1 and (l[5] == 1 or heads.get(k))}
+            for k, flows in heads.items():
+                if runs[k] == 1 and (flows or look(lines[k]) in alike):
+                    lines[k] = (*lines[k][:5], 1)
             # the rows of a table and the lines of an address, bigger than small print, are not titles
             rows, looks = Counter((i, round((q[1] + q[3]) / 6), z, h) for i, q, _, z, h, _ in lines), {}
             for (i, q, _, z, h, _), nb in zip(lines, runs):
@@ -1160,7 +1183,7 @@ class PdfToolsMixin:
                     continue                          # running headers and footers
                 if (size, bold) in common and size < body * 1.7:
                     continue
-                if at in labels and size < body * 1.7 or _AMOUNT.fullmatch(text) or re.fullmatch(r"(https?://|www\.)\S+|\S+@\S+\.\w+", text):
+                if at in labels and size < body * 1.7 or _AMOUNT.fullmatch(text) or len(text.split()) > 6 and text[-1] == "." and size < body * 1.3 or re.fullmatch(r"(https?://|www\.)\S+|\S+@\S+\.\w+", text):
                     continue
                 if size >= body * 1.18 or (bold and size >= body * 0.98 and nb <= 2 and len(text) < 70):
                     if cands and last is lines[at - 1] and last[0] == i and last[3:5] == (size, bold) and -size < box[1] - last[1][3] < size * 0.7 \

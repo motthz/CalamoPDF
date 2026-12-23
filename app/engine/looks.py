@@ -227,15 +227,19 @@ def script(pieces):
     main = max((sp["size"] for t, sp, _ in pieces if t.strip()), default=0)
     full = [(n, sp["origin"][1]) for n, (t, sp, _) in enumerate(pieces) if t.strip() and sp["size"] == main]
     out = []
-    for n, (_, sp, _) in enumerate(pieces):
+    for n, (said, sp, _) in enumerate(pieces):
         kind = ""
+        if not any(q[0] < n for q in full) and len(re.sub(r"[\W\d_]", "", said)) > 2:
+            out.append((kind, sp["size"]))          # (a small label before a name in large letters)
+            continue
         # (against the letters beside it: those over the line of a fraction are higher than the rest)
         base = max((q for q in full if q[0] < n), default=min(full, default=None))
         base = base and base[1]
-        if sp["size"] < main * 0.9 and base is not None and len(pieces) > 1:
+        # (some makers leave it nearly as large as the rest: well over or under the line it is one all the same)
+        if base is not None and len(pieces) > 1 and (sp["size"] < main * 0.9 or sp["size"] < main and main * 0.2 < abs(sp["origin"][1] - base) < main * 0.6):
             if sp["flags"] & 1 and sp["origin"][1] < base + main * 0.02 or sp["origin"][1] < base - main * 0.12:
                 kind = "super"
-            elif base + main * 0.05 < sp["origin"][1] < base + main * 0.4:
+            elif base + main * 0.05 < sp["origin"][1] < base + main * (0.4 if sp["size"] < main * 0.9 else 0.6):
                 kind = "sub"
         out.append((kind, main if kind else sp["size"]))
     return out
@@ -331,7 +335,7 @@ def _cell_joins(lines, box):
         return []
     ends = [(l[0][1].x0, l[-1][1].x1, l[0][1].y0, l[0][1].y1) for l in lines]
     edge = max(min(min(e[0] for e in ends) - box.x0, box.x1 - max(e[1] for e in ends)), 0)
-    if len({round(e[0]) for e in ends}) > 1:            # lines in the middle: the room beside them is no margin
+    if len({round(e[0]) for e in ends}) > 1 or edge > box.width * 0.2:      # lines in the middle: the room beside them is no margin
         edge = min(edge, 8)
     out = [""]
     for k, l, p, q in zip(lines, lines[1:], ends, ends[1:]):
@@ -878,6 +882,9 @@ def against_right(boxes):
     return max(x0) - min(x0) > high and max(middles) - min(middles) > 5 and all(abs(v - mid) < 1.6 or 0 < v - mid < high * 0.3 for v in x1)
 
 
+PHONE = re.compile(r"\s*\+\d{1,3}[ \d./-]{6,}")         # (never the rest of a sentence, where the line before ends)
+
+
 def by_hand(rows):
     """Is every one of these few lines, [(box, text)], a line of its own (an address, a number and
     its date), not a sentence that goes on? The next word would have fit, or they all begin as names
@@ -889,7 +896,7 @@ def by_hand(rows):
         return True
     for (p, a), (q, b) in zip(rows, rows[1:]):
         word = (b.split() or [""])[0]
-        if not (MARK.match(b) or (q[2] - q[0]) * (len(word) + 1) / max(len(b), 1) < right - p[2] - (p[3] - p[1]) * 0.5) or cut_word(a, b):
+        if not (MARK.match(b) or PHONE.match(b) or (q[2] - q[0]) * (len(word) + 1) / max(len(b), 1) < right - p[2] - (p[3] - p[1]) * 0.5) or cut_word(a, b):
             return False
     return True
 
@@ -1164,14 +1171,24 @@ def as_read(session, pages=None):
 
 def _grids(page):
     """[(box, [(box of the row, its text, True)])] of the ruled tables with cells of more lines (a timetable)."""
-    if page.rotation or len({round(x) for x, y0, y1 in PG.bars(page)}) < 3:
+    if page.rotation:
+        return []
+    rules = {}
+    for r, _, _ in _joined(_drawn(page)[0]):
+        rules.setdefault((round(r.x0), round(r.x1)), []).append(r.y0)
+    beside = [(k, min(ys), max(ys)) for k, ys in rules.items() if len(ys) > 2]
+    beside = any(a[1] < b[0] and min(d, f) - max(c, e) > min(d - c, f - e) * 0.5 for a, c, d in beside for b, e, f in beside)       # two tables side by side?
+    if len({round(x) for x, y0, y1 in PG.bars(page)}) < 3 and not beside:
         return []
     from .export import _tables
-    out, written = [], None
-    for t in _tables(page):
+    out, written, tables = [], None, _tables(page)
+    for t in tables:
         written = page_lines(page) if written is None else written
         cells = cells_of(written, [row.cells for row in t.rows])
         most = max((len(c["lines"]) for r in cells for c in r if c), default=0)
+        a, few = fitz.Rect(t.bbox), 3
+        if any(b.x0 > a.x1 - 1 or b.x1 < a.x0 + 1 for b in (fitz.Rect(o.bbox) for o in tables) if min(a.y1, b.y1) - max(a.y0, b.y0) > min(a.height, b.height) * 0.5):
+            most, few = max(most, 2), 2             # (else its rows and those of the other would be one)
         if len(cells) > 2 and len(cells[0]) > 2 and None in cells[0]:       # a form: its rows of three cells or more, with one of some lines
             for r in cells:
                 own = [c for c in r if c]
@@ -1181,7 +1198,7 @@ def _grids(page):
                         box |= c["bbox"]
                     out.append((box, [(box, "\t".join(" ".join(c["text"].split()) for c in own).rstrip("\t"), True)]))
             continue
-        if len(cells) < 3 or len(cells[0]) < 3 or None in cells[0] or not 1 < most < 5:
+        if len(cells) < 3 or len(cells[0]) < few or None in cells[0] or not 1 < most < 5:
             continue
         rows = []
         for r in cells:
@@ -1207,6 +1224,23 @@ def ticks(page):
         after = [q for q, _ in words if q.y0 < y < q.y1 and -1 < q.x0 - r.x1 < max(r.width, q.height) * 1.6]
         out.append((r, sign, min(after, key=lambda q: q.x0) if after else None))
     return out
+
+
+def _numbered_down(blocks):
+    """The texts, [(box, [(box, line, straight)])], that begin with a number, where the numbers go on from the foot
+    of a column to the head of the next (the questions of a quiz): they are read down, not across."""
+    found = [(int(m[1]), b) for b in blocks for m in [re.match(r"\s*(\d{1,3})[.)]\s", b[1][0][1])] if m]
+    found.sort(key=lambda f: (f[0], f[1][0].y0))
+    sides = []                                      # one after the other, each lower than the one before
+    for n, b in found:
+        if sides and n == sides[-1][-1][0] + 1 and abs(b[0].x0 - sides[-1][0][1][0].x0) < 8 and b[0].y0 > sides[-1][-1][1][0].y0:
+            sides[-1].append((n, b))
+        else:
+            sides.append([(n, b)])
+    for one, two in zip(sides, sides[1:]):
+        if min(len(one), len(two)) > 1 and two[0][0] == one[-1][0] + 1 and two[0][1][0].x0 > max(b[0].x1 for _, b in one) and two[0][1][0].y0 < one[1][1][0].y0:
+            return [b for _, b in one + two]
+    return []
 
 
 def page_text(page):
@@ -1246,7 +1280,16 @@ def page_text(page):
         inside = lambda r: fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2) in box      # noqa: E731,B023
         blocks = [(b, [l for l in part if not inside(l[0])]) for b, part in blocks]
         blocks = [(b, part) for b, part in blocks if part] + [(box, rows)]
-    blocks = by_cards(page, blocks, lambda b: b[0], lambda b: tall([l[:2] for l in b[1]]))
+    for one in list(blocks):                        # some labels, and beside them their values: row by row
+        labels = one[1]
+        if 2 < len(labels) < 15 and all(s and len(t) < 28 and not re.search(r"\d", t) for _, t, s in labels):
+            for two in blocks:
+                if two is not one and len(two[1]) == len(labels) and 0 < two[0].x0 - one[0].x1 < one[0].width * 2 and any(re.search(r"\d", t) for _, t, _ in two[1]) \
+                        and all(s and abs(p.y0 - q.y0) < 1.2 for (p, _, _), (q, _, s) in zip(labels, two[1])):
+                    blocks = [(b[0] | two[0], [l for pair in zip(labels, two[1]) for l in pair]) if b is one else b for b in blocks if b is not two]
+                    break
+    down = _numbered_down(blocks)
+    blocks = by_cards(page, blocks, lambda b: b[0], lambda b: tall([l[:2] for l in b[1]]) or any(b is o for o in down))
     out, last, bars, met = [], None, None, []
     def parted(a, b):
         """True if a line of a table is drawn between two texts of a row."""

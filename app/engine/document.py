@@ -124,7 +124,7 @@ def _rows(font, line, size, wide):
 
 
 # what begins a line of its own under a name: the town with its code, the tax number, how to call
-_OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|Codice fiscale|Tel[.:]|PEC[ :]|[Ee]-?mail[ :])")
+_OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|Codice fiscale|Tel[.:]|PEC[ :]|[Ee]-?mail[ :]|\+\d{1,3}[ \d./-]{6,})")
 LIST_MARK = re.compile(r"\s*(\d{1,3}[.)]|\[\d{1,3}\]|[A-Za-z][.)]|[•·▪◦‣●○■▷▶▸►➢➤✓✔❖➔\uf0a7\uf0b7–-])\s")
 
 
@@ -137,7 +137,7 @@ def risen(spans):
     out = []
     for s in spans:
         off = base - s["origin"][1]
-        out.append(dict(s, rise=off, share=s["size"] / size) if s["size"] < size * (0.93 if off > size * 0.2 and s["text"].strip().isdigit() else 0.85) and size * 0.08 < abs(off) < size * 0.7 else s)
+        out.append(dict(s, rise=off, share=s["size"] / size) if s["size"] < size * (0.98 if abs(off) > size * 0.2 and s["text"].strip().isdigit() else 0.85) and size * 0.08 < abs(off) < size * 0.7 else s)
     return out, base
 
 

@@ -82,6 +82,10 @@
 - **Lettere**: il destinatario a destra resta al suo posto e allineato a destra, anche in Word e nella traduzione.
 - **Scala di grigi**: diventano grigi anche i campi dei moduli.
 - **Giornali e verifiche**: le linee punteggiate restano punteggiate in Word, la grande iniziale resta con il suo articolo e il testo esce nell'ordine di lettura.
+- **Quiz e schede tecniche**: le domande su due colonne escono nell'ordine giusto, etichette e valori restano sulla stessa riga, pedici come C₉ si conservano.
+- **Segnalibri dai titoli**: trovati anche i titoli in grassetto attaccati al loro paragrafo.
+- **Riconosci campi**: niente più campi sui puntini tra un piatto e il suo prezzo, nei grafici e nei turni già compilati.
+- **Tabelle affiancate** (partite e classifica): nel testo una dopo l'altra, in Word al loro posto.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

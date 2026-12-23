@@ -137,7 +137,7 @@ def _paragraphs(b, upright):
                 near = q[0] - (_ends([prev])[0][2] if sign else p[2]) <= h * (0.5 if sign or pieces > 3 or LK.odd(prev, l) else 0.9)
                 alone = alone or _bare_number(b["lines"], prev, l) and len(out[-1]) == 1
                 out[-1].append((" " if near and not (alone and len(out[-1]) == 1) else "\t", l))
-            elif own or l.get("item") or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or LK.BLANK.search(_line_text(prev)) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) and not _bare_number(b["lines"], *(m for _, m in out[-1][:2])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
+            elif own or l.get("item") or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or LK.BLANK.search(_line_text(prev)) or _mark.match(text) or LK.PHONE.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) and not _bare_number(b["lines"], *(m for _, m in out[-1][:2])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
                 out[-1].append((" ", l))
@@ -280,7 +280,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         elif upright and mode in ("left", "justify") and len(boxes) > 1 and _mark.match(_line_text(lines[0][1])) and boxes[1][0] - x0 > 4:
             pf.left_indent = Pt(boxes[1][0] - left)          # the lines of an item under its text
             pf.first_line_indent = Pt(x0 - boxes[1][0])
-        elif mode in ("left", "justify") and indent > 6 and (len(lines) == 1 or len(parts) > 1 or x1 - x0 > usable * 0.6 or indent < usable * 0.15 or lines[1][0] == "\t"):
+        elif mode in ("left", "justify") and indent > 3 and (len(lines) == 1 or len(parts) > 1 or x1 - x0 > usable * 0.6 or indent < usable * 0.15 or lines[1][0] == "\t"):
             pf.left_indent = Pt(min(indent, max(usable * 0.6, usable - (x1 - x0) * (1 if any(j == "\t" for j, _ in lines) else 1.08))))        # (not a column: its text takes the whole line)
         elif mode == "left" and len(lines) < 4 and indent > usable * 0.4 and x1 - x0 < usable * 0.4:      # a few words on the right
             pf.left_indent = Pt(min(indent, usable - (x1 - x0) * 1.08))
@@ -490,7 +490,8 @@ def _write_table(word, cells, box, left, line=None):
         for k, col in enumerate(tbl.columns):
             col.width = Pt(max(ends[k] - xs[k], 4))
         ind = OxmlElement("w:tblInd")
-        ind.set(qn("w:w"), str(round((box[0] - left + side_) * 20)))         # (counted from the text of the cells)
+        # (counted from the text of the cells, but from the side of a table that is in a cell of another)
+        ind.set(qn("w:w"), str(round((box[0] - left + (0 if word._parent.__class__.__name__ == "Table" else side_)) * 20)))
         ind.set(qn("w:type"), "dxa")
         tbl._tbl.tblPr.append(ind)
         if side_ < 5.4:
@@ -1165,6 +1166,7 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                and any(p[2] < q[0] + 3 and p[2] - p[0] > (q[2] - q[0]) * 0.6 for p in tall)]        # (else who a letter is for, or who signs it)
     edges = [q[0][2] for q in (_ends(it["block"]["lines"]) for it in items if it["kind"] == "text") if len(q) > 2 and _set(q) == "justify"]
     last_bottom, late = top, 0.0               # late: how much lower than on the page Word is by now
+    real, done, wrapped = top, 0.0, False       # about how low Word is, with what the last thing takes; has the page gone on from the top of a column?
     row_para, row_bottom = None, None
     beside = None                               # the pictures just written
     usual = 0                                   # how far a paragraph is from the one before
@@ -1180,8 +1182,13 @@ def _write_items(word, items, W, left, usable, top, inside=False):
             space = usual                           # (as between the other paragraphs)
         elif kind == "text" and before is not None:
             usual = min(space, 12)
+        real += done
+        if not inside and wrapped and bb[1] > last_bottom + 60:     # what is under some columns, that in Word are one after the other
+            late = max(late, real - last_bottom)
+        wrapped = wrapped or bb[1] < last_bottom - 30
         late, space = max(late - space, 0), max(space - late, 0)            # (a little less where it is wide: the page must not spill over)
         gap = Pt(max(0, min(space, 40), space - 12 - bb[1] * 0.06))
+        done = gap.pt + bb[3] - bb[1]
         ruled = ruled if kind == "rule" else 0
         if kind == "text":
             # in a column what is set in is so from the side of the column, that becomes the margin
@@ -1189,6 +1196,8 @@ def _write_items(word, items, W, left, usable, top, inside=False):
             goes_on = before is not None and not inside and _goes_on(before, it)
             tall_ = _write_text(word, it["block"], bb, gap, W, max((a for a, b in columns if a - 3 <= bb[0] < b), default=left), usable, edges)
             late = max(late + tall_ - bb[3] + bb[1], 0) if not goes_on else 0.0
+            said, share = [len(q) for q in _paragraphs(it["block"], True)], min((bb[2] - bb[0]) / usable, 1)       # (its lines are as long as the page)
+            done = (0 if goes_on else gap.pt) + tall_ * sum(math.ceil(n * share) for n in said) / max(sum(said), 1)
             if goes_on:
                 _put_together(word, k)
             before, beside = it, None
@@ -1222,7 +1231,7 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                 if x0 - 3 < bb[0] and bb[2] < x1 + 3:
                     bb, text_to = [bb[0] - x0 + left, bb[1], bb[2] - x0 + left, bb[3]], text_to - x0 + left if text_to > x0 else text_to
                     break
-            if text_below is not None and bb[1] - text_below < 14 and bb[0] < text_to + 20 and it["width"] < 3 and not (before is not None and bb[0] > max(before["bbox"][0], left) + 12) and not (text_to > bb[2] + 12 and bb[2] - bb[0] < usable * 0.6) and word.paragraphs and not (
+            if text_below is not None and bb[1] - text_below < 14 and bb[0] < text_to + 20 and it["width"] < 3 and not (before is not None and bb[0] > max(before["bbox"][0], left) + 12) and not (text_to > bb[2] + 12 and bb[2] - bb[0] < usable * 0.9) and word.paragraphs and not (
                     word.paragraphs[-1].paragraph_format.left_indent and word.paragraphs[-1].paragraph_format.left_indent.pt > bb[0] - left + 25):
                 para = word.paragraphs[-1]
                 if bb[2] > left + usable + 1 and not para.alignment:
@@ -1554,6 +1563,13 @@ def _layout_rows(page, ink_lines):
                 own[-1].append(c)
         words = [w for w in words if not (box.x0 - 1 < (w[0] + w[2]) / 2 < box.x1 + 1 and box.y0 < (w[1] + w[3]) / 2 < box.y1)] + [
             (min(c["bbox"][0] for c in w), box.y0, max(c["bbox"][2] for c in w), box.y1, "".join(c["c"] for c in w)) for w in own if w]
+    lines = [l for b in page.get_text("dict", flags=LK.FLAGS)["blocks"] for l in b.get("lines", []) if any(s["text"].strip() for s in l["spans"])]
+    slant = [l for l in lines if abs(l["dir"][0]) < 0.3]
+    for l in slant if len(slant) < len(lines) * 0.3 else ():        # written upwards along a side: all in a cell, at half its height
+        box, text = fitz.Rect(l["bbox"]), "".join(s["text"] for s in l["spans"]).strip()
+        if len(text.split()) > 1:
+            mid = (box.y0 + box.y1) / 2
+            words = [w for w in words if not (box.x0 - 1 < (w[0] + w[2]) / 2 < box.x1 + 1 and box.y0 - 1 < w[1] and w[3] < box.y1 + 1)] + [(box.x0, mid - box.width / 2, box.x1, mid + box.width / 2, text)]
     if ink_lines:
         hidden = _hidden_rects(page)
         words = [w for w in words if not _inside(fitz.Rect(w[:4]), hidden)]
@@ -1607,10 +1623,11 @@ def _layout_rows(page, ink_lines):
         if len(row) > 4 and max(gaps) < min(gaps) * 1.15 and sum(w[4].islower() for w in row) > len(row) * 0.6:
             return [row]                            # (a line of a justified paragraph, its spaces wide)
         cells = [[row[0]]]
-        for w in row[1:]:
+        prose = len(row) > 6 and sum(w[4].islower() for w in row) > len(row) * 0.5          # (two columns of an article)
+        for k, w in enumerate(row[1:]):
             h, gap = max(w[3] - w[1], 4), w[0] - cells[-1][-1][2]
             # (a narrow gap too, where other rows begin a cell)
-            if gap > h * 1.2 or gap > h * 0.4 and sum(abs(x - w[0]) < 1.5 for x in starts) > 1 \
+            if gap > h * 1.2 or gap > h * 0.4 and not (prose and all(gap * 0.65 < q for q in gaps[max(k - 1, 0):k] * (len(cells[-1]) > 1) + gaps[k + 1:k + 2]) and gap < 1.3 * max([gaps[max(k - 1, 0)], *gaps[k + 1:k + 2]])) and sum(abs(x - w[0]) < 1.5 for x in starts) > 1 \
                     or gap > h * 0.4 and (amount(w) and amount(cells[-1][-1]) or sum(cells[-1][-1][2] < x < w[0] for x in cuts) > 1):
                 cells.append([w])
             else:
@@ -1625,7 +1642,7 @@ def _layout_rows(page, ink_lines):
     for k in sorted(range(len(grid)), key=lambda k: -len(grid[k])):
         for j, (x0, x1, _) in enumerate(grid[k]):
             over = [c for c in columns if min(x1, c[1]) - max(x0, c[0]) > 0 and c not in [place.get((k, i)) for i in range(j)]]
-            c = over[0] if over else None
+            c = next((c for c in over if abs(c[0] - x0) < 1), over[0]) if over else None         # (of two, the one that begins there)
             if c is None:
                 c = [x0, x1]
                 columns.append(c)

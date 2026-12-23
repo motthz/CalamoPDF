@@ -261,10 +261,8 @@ def _rows(lines):
 
 
 def _whole(items):
-    r = fitz.Rect(items[0]["bbox"])
-    for it in items:
-        r |= it["bbox"]
-    return r
+    # (not with |, that leaves out a line without a height)
+    return fitz.Rect(*(f(it["bbox"][k] for it in items) for k, f in enumerate((min, min, max, max))))
 
 
 def _order(items):
