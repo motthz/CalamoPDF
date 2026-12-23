@@ -135,7 +135,53 @@ def _redact(page, keep_links=True, **kw):
             MK.show_links(page, links)
 
 
-_BF = re.compile(rb"(<[0-9a-f]{4}>\s*<)(00a0|00ad)(?=>)", re.I)
+def clear_text(page, rects):
+    """Remove for good the letters under these areas (displayed coordinates): the ones that are
+    seen there, even in part. MuPDF alone measures the letters by their font, higher than they
+    are, and would take pieces of the lines above and below too."""
+    rects = [fitz.Rect(_to_text(page, r)) for r in rects]
+
+    def under():
+        out = []
+        for b in PG.text(page, "rawdict", fitz.TEXT_PRESERVE_WHITESPACE | fitz.TEXT_PRESERVE_LIGATURES)["blocks"]:
+            for l in b.get("lines", []):
+                dx, dy = l["dir"]
+                flat = max(abs(dx), abs(dy)) > 0.999
+                for s in l["spans"]:
+                    h, last = s["size"], None
+                    for c in s["chars"]:
+                        box = fitz.Rect(c["bbox"])
+                        ink, core = box, fitz.Rect(_middle(box), _middle(box)) + (-0.3, -0.3, 0.3, 0.3)
+                        if flat:
+                            o, w = c["origin"], box.width if abs(dx) > 0.5 else box.height
+                            low, high = -0.22 * h if c["c"] in "gjpqyQ,;()[]{}|@/\\_ç" else -0.02 * h, 0.75 * h
+                            # along the line and up from it, whichever way it goes
+                            at = lambda x, y: fitz.Point(o[0] + dx * x + dy * y, o[1] + dy * x - dx * y)        # noqa: E731,B023
+                            ink = fitz.Rect(at(0, low), at(w, high)).normalize()
+                            core = fitz.Rect(at(w * 0.2, 0.08 * h), at(w * 0.8, 0.3 * h)).normalize()
+                        both = [ink & r for r in rects]
+                        if not any(q.is_valid and q.width > min(ink.width * 0.12, 1) and q.height > min(ink.height * 0.12, 1) for q in both if ink.width > 0):
+                            last = None
+                            continue
+                        if last is not None and flat and not c["c"].isspace():
+                            last.include_rect(core)
+                        elif not c["c"].isspace():
+                            last = core
+                            out.append(last)
+        return out
+    done = under()
+    if not done:
+        return
+    for r in done:
+        page.add_redact_annot(r, fill=False)
+    _redact(page, keep_links=True, **REDACT_KW)
+    if under():                                         # something would not go: at any cost
+        for r in rects:
+            page.add_redact_annot(r, fill=False)
+        _redact(page, keep_links=True, **REDACT_KW)
+
+
+_BF = re.compile(rb"(<[0-9a-f]{4}> ?<)(00a0|00ad)(?=>)", re.I)
 
 
 def fonts_of(page):
@@ -275,6 +321,32 @@ def _overlap(a, b):
 
 def _norm(t):
     return "".join(c for c in t.lower() if c.isalnum() or c == " ").strip()
+
+
+LIGATURES = {"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl"}
+_SIGNS = {"'": "['\u2019\u2018]", '"': '["\u201c\u201d\u201e]', " ": "[ \xa0]", "-": "[-\xad\u2010\u2011]"}
+_JOINED = {"ffi": "ffi|\ufb03|f\ufb01|\ufb00i", "ffl": "ffl|\ufb04|f\ufb02|\ufb00l", "ff": "ff|\ufb00", "fi": "fi|\ufb01", "fl": "fl|\ufb02"}
+
+
+def typed(term):
+    """A term as it is typed, to be found as programs write it: capitals or not, with the
+    apostrophe of a book, with "fi" as one sign. A compiled expression."""
+    term = term.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+    return re.compile("".join(f"(?:{_JOINED[t.lower()]})" if t.lower() in _JOINED else _SIGNS.get(t, re.escape(t))
+                              for t in re.findall(r"(?i)ffi|ffl|ff|fi|fl|(?s:.)", term)), re.I)
+
+
+def in_its_place(found, term, repl):
+    """The new text with the capitals and the apostrophes of the one it takes the place of."""
+    if not repl:
+        return repl
+    if found != term and term == term.lower():
+        letters = [c for c in found if c.isalpha()]
+        if len(letters) > 1 and all(c.isupper() for c in letters):
+            repl = repl.upper()
+        elif found[:1].isupper():
+            repl = repl[:1].upper() + repl[1:]
+    return repl.replace("'", "\u2019") if "\u2019" in found and "\u2019" not in term else repl
 
 
 def _find_in_line(line, term):
@@ -792,6 +864,13 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         in the middle of a sentence, and takes every line of a centred one for a paragraph:
         the parts are put together again. comments: also what fields and text boxes say."""
         out = [q for b in (PG.together(page.get_text("dict", flags=flags), page, flags) if comments else PG.text(page, "dict", self.TEXT_FLAGS if flags is None else flags))["blocks"] for q in _apart(b)]
+        for k, b in enumerate(out):
+            if b.get("type") == 0 and len(b["lines"]) > 1:
+                # the first line, written again, comes after the others
+                seen = [(_shown(page, l["bbox"]), fitz.Point(l["spans"][0]["origin"]) * page.rotation_matrix) for l in b["lines"]]
+                if any(q.y < p.y - r.height * 0.5 and min(r.x1, t.x1) - max(r.x0, t.x0) > min(r.width, t.width) * 0.5 for (r, p), (t, q) in zip(seen, seen[1:])):
+                    order = sorted(range(len(seen)), key=lambda n: (round(seen[n][1].y), seen[n][1].x))
+                    out[k] = dict(b, lines=[b["lines"][n] for n in order])
         for box, text in self.__dict__.get("_wholes", {}).get(page.xref, []):
             inside = [b for b in out if b.get("type") == 0 and fitz.Point(_middle(_shown(page, b["bbox"]))) in box]
             if len(inside) < 2:
@@ -988,6 +1067,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         """The runs with the font of each: (text, span, font)."""
         for text, s in runs:
             if text:
+                if any(c in LIGATURES for c in text):       # one sign in the font of the page, letters in another
+                    font = self._font_for(page, s, "".join(LIGATURES.get(c, c) for c in text), override)
+                    text = "".join(LIGATURES[c] if c in LIGATURES and not font.has_glyph(ord(c)) else c for c in text)
                 for t, font in self.resolver.pieces(page, s["font"], s["flags"], text, override.get("family"),
                                                     override.get("bold"), override.get("italic")):
                     yield t, s, font
@@ -1010,6 +1092,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 else:
                     glued.append((t, s))
             runs = glued
+        before = None
         for text, s, font in self._pieces(page, runs, override):
             size = override.get("size") or s["size"]
             color = _rgb(override["color"]) if override.get("color") else \
@@ -1019,9 +1102,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             # (words set wide are far from each other: with a space between, or they are two lines)
             for t in re.findall(r"[^ ] ?| ", text) if track else re.findall(r" |[^ ]+", text) if wider else [text]:
                 if t != " ":
-                    _append_words(tw, (x, y), t, font, size, spaces or track > size * 0.1)
+                    # (between two fonts a gap is not always read as a space)
+                    _append_words(tw, (x, y), t, font, size, spaces or track > size * 0.1 or t[0] == " " and before not in (None, font) and bool(font.has_glyph(32)))
                 x += font.text_length(t, fontsize=size) + track * len(t) + (wider if t[-1:] == " " else 0)
             writers.append(tw)
+            before = font
         return x
 
     def _spans_of(self, page, lines):
@@ -1403,8 +1488,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             page = self.doc[index]
             r = fitz.Rect(rect)
             self._checkpoint(index)
-            page.add_redact_annot(_to_text(page, r), fill=False)
-            _redact(page, keep_links=False, **REDACT_KW)
+            clear_text(page, [r])
+            page.add_redact_annot(_to_text(page, r), fill=False)            # the links there
+            _redact(page, keep_links=False, **dict(REDACT_KW, text=fitz.PDF_REDACT_TEXT_NONE))
             self._cover(page, r)
             self._touch(index)
             return self.blocks(index)
@@ -1415,8 +1501,12 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             hits = []
             if not term:
                 return hits
+            # (the apostrophe and the quotes of the keyboard are not those of a book)
+            curly = re.sub(r'(^|[\s(])"', "\\1\u201c", term.replace("'", "\u2019")).replace('"', "\u201d")
+            plain = term.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+            terms = list(dict.fromkeys((term, curly, plain)))
             for i, page in enumerate(self.doc):
-                for r in list(page.search_for(term, flags=SEARCH_FLAGS)) + PG.wide_words(page, term):
+                for r in [r for t in terms for r in page.search_for(t, flags=SEARCH_FLAGS)] + PG.wide_words(page, term):
                     r = _shown(page, r)
                     hits.append({"page": i, "bbox": [r.x0, r.y0, r.x1, r.y1], "kind": "text"})
                 for j, l in enumerate(self.ink.get(i, [])):
@@ -1428,7 +1518,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         with self.lock:
             if not term:
                 return {"count": 0, "info": self.info()}
-            count, touched = 0, []
+            count, touched, look = 0, [], typed(term)
+            swap = lambda t: look.sub(lambda m: in_its_place(m.group(), term, repl), t)       # noqa: E731
             self._checkpoint()
             for i, page in enumerate(self.doc):
                 targets = []
@@ -1440,16 +1531,16 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     if not lines:
                         continue
                     txt, _, _ = self._paragraph(lines, _shown(page, b["bbox"]))
-                    if term in txt:
+                    if look.search(txt):
                         targets.append((list(_shown(page, b["bbox"])), txt))
                 for bbox, txt in targets:
                     try:
-                        self.edit_block(i, bbox, txt.replace(term, repl), checkpoint=False)
+                        self.edit_block(i, bbox, swap(txt), checkpoint=False)
                     except RuntimeError:
                         continue                    # this block could not be changed: the next ones still are
-                    count += txt.count(term)
+                    count += len(look.findall(txt))
                     touched.append(i)
-                n = self._replace_in_comments(self.doc[i], term, repl)
+                n = self._replace_in_comments(self.doc[i], look, swap)
                 if n:
                     count += n
                     touched.append(i)
@@ -1458,23 +1549,23 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 self.undo_stack.pop()
             return {"count": count, "info": self.info()}
 
-    def _replace_in_comments(self, page, term, repl):
+    def _replace_in_comments(self, page, look, swap):
         """The same in the filled fields, the text boxes and the notes. How many."""
         from .pdftools import update_field
         n = 0
         for w in list(page.widgets() or []):
             v = w.field_value
-            if w.field_type != fitz.PDF_WIDGET_TYPE_TEXT or not isinstance(v, str) or term not in v or (w.field_flags or 0) & 1:       # (1: read only)
+            if w.field_type != fitz.PDF_WIDGET_TYPE_TEXT or not isinstance(v, str) or not look.search(v) or (w.field_flags or 0) & 1:       # (1: read only)
                 continue
-            w.field_value = v.replace(term, repl)
+            w.field_value = swap(v)
             update_field(w)
-            n += v.count(term)
+            n += len(look.findall(v))
         for a in list(page.annots()):
             v = a.info.get("content") or ""
-            if a.type[1] in ("Stamp", "Popup", "Link", "Widget", "Redact") or term not in v:
+            if a.type[1] in ("Stamp", "Popup", "Link", "Widget", "Redact") or not look.search(v):
                 continue
-            PG.rewrite(a, v.replace(term, repl))
-            n += v.count(term)
+            PG.rewrite(a, swap(v))
+            n += len(look.findall(v))
         return n
 
     # ------------------------------------------------------------------ ink / handwriting

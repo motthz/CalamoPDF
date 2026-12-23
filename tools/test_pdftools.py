@@ -1645,6 +1645,60 @@ def t_row_of_a_table():
     ok("riga di tabella: un solo passo da annullare", line("Prezzo unitario") == was["Prezzo unitario"] and line("Quantità") == was["Quantità"])
 
 
+def t_found_as_typed():
+    """What is typed on the keyboard is found as a program writes it: apostrophes, joined letters, capitals, the next line."""
+    d = fitz.open()
+    d.new_page().insert_htmlbox((60, 60, 400, 400), "<p>L&rsquo;anno di D&rsquo;Angelo: un fiume, l&rsquo;ufficio e il FIUME. Fiume grande.</p>")
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    text = lambda: s.blocks(0)["blocks"][0]["text"].replace("\ufb01", "fi").replace("\ufb03", "ffi")       # noqa: E731
+    ok("cerca: l'apostrofo della tastiera", len(s.search("d'angelo")) == 1 and len(s.search("l\u2019ufficio")) == 1)
+    n = len(s.search("fiume"))
+    ok("sostituisci: quante ne trova la ricerca", n == 3 and s.replace_all("fiume", "lago")["count"] == 3, n)
+    ok("sostituisci: maiuscole e minuscole come prima", "un lago" in text() and "il LAGO. Lago grande" in text(), text())
+    s.replace_all("l'ufficio", "l'archivio")
+    ok("sostituisci: con l'apostrofo del testo", "L\u2019anno" in text() and "l\u2019archivio" in text(), text())
+    d = fitz.open()
+    d.new_page().insert_htmlbox((60, 60, 275, 400), '<p style="font-size:11px">Il signor che abita qui vicino, Raffi Offidani, ha il conto IT60 X054 2811 1010 0000 0123 456 e telefono 347 123 4567</p>'
+                                '<p>0212<br>345678</p>')
+    s.open_bytes(d.tobytes(), "x.pdf")
+    got = s.find_sensitive(("iban", "phone"), "Raffi Offidani")
+    whole = lambda kind: "".join(h["text"].replace(" ", "") for h in got if h["kind"] == kind)     # noqa: E731
+    ok("dati sensibili: anche a cavallo di due righe", whole("term") == "RaffiOffidani" and whole("iban") == "IT60X0542811101000000123456" and whole("phone") == "3471234567", got)
+    ok("dati sensibili: la prova va davvero a capo", len(got) > 3, got)
+
+
+def t_black_leaves_the_rest():
+    """Under a black box, or the eraser, only what is there goes: not the lines above and below."""
+    words = "casa albero mare monte fiume strada ponte luce ombra vento sole luna".split()
+    text = " ".join(words[(k * 7 + k // 5) % 12] for k in range(60)) + " Mario Bianchi " + " ".join(words[(k * 5 + k // 3) % 12] for k in range(60))
+    for how in ("nero", "gomma"):
+        d = fitz.open()
+        d.new_page().insert_htmlbox((60, 60, 400, 500), f'<p style="font-size:11px;font-family:serif">{text}</p>')
+        s = Session()
+        s.open_bytes(d.tobytes(), "x.pdf")
+        was = s.doc[0].get_text().split()
+        hits = s.find_sensitive((), "Mario Bianchi")
+        if how == "nero":
+            s.redact(hits)
+        else:
+            for h in hits:
+                s.erase_area(0, h["bbox"])
+        now = s.doc[0].get_text().split()
+        ok(f"{how}: solo le parole coperte", now == [w for w in was if w not in ("Mario", "Bianchi")], (len(was), len(now)))
+
+
+def t_letters_as_one_sign():
+    """A joined ffi of the page in a line written with a font that has none: its letters, and the space after it."""
+    d = fitz.open()
+    d.new_page().insert_htmlbox((60, 60, 500, 300), '<p style="font-family:serif">prima mare Raffi D&rsquo;Ascanio e poi</p>')
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    b = s.blocks(0)["blocks"][0]
+    s.edit_block(0, b["bbox"], b["text"].replace("prima", "nuovissima"))
+    ok("ffi in un altro carattere", "Raffi D\u2019Ascanio e poi" in s.doc[0].get_text().replace("\ufb03", "ffi") and len(s.doc[0].get_fonts()) == 1, (s.doc[0].get_text(), s.doc[0].get_fonts()))
+
+
 def t_compare_columns():
     """Two versions of a page in columns: only the words that changed, in whatever order they are written."""
     def page(order, word="ultima"):
@@ -1891,7 +1945,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

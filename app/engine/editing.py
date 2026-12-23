@@ -37,7 +37,7 @@ SIG_TAG, IMG_TAG = "Calamo:firma", "Calamo:immagine"
 SENSITIVE = {
     "cf": ("Codice fiscale", r"\b[A-Z]{6}\s?\d{2}[A-Z]\d{2}\s?[A-Z]\d{3}[A-Z]\b"),
     "iban": ("IBAN", r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]){11,30}\b"),
-    "email": ("Email", r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),
+    "email": ("Email", r"\b[\w.+-]+@\n?(?:[\w-]|(?<=-)\n)+\.[\w.-]+\b"),
     "phone": ("Telefono", r"(?<![\w/])(?:\+39[\s.]?)?(?:3\d{2}|0\d{1,3})[\s./-]?\d{3,4}[\s.-]?\d{3,4}(?![\w/])"),
     "card": ("Carta di credito", r"\b(?:\d{4}[\s-]?){3}\d{4}\b"),
 }
@@ -839,7 +839,9 @@ class EditingMixin:
         with self.lock:
             pats = [(k, re.compile(SENSITIVE[k][1], re.I if k == "email" else 0)) for k in kinds if k in SENSITIVE]
             if term and term.strip():
-                pats.append(("term", re.compile(re.escape(term.strip()), re.I)))
+                # also where it goes on in the next line, with a hyphen or without
+                parts = ["(?:-\n)?".join(re.escape(c) for c in w) for w in _typed(term).split()]
+                pats.append(("term", re.compile(r"\s+".join(parts), re.I)))
             out = []
             for i, page in enumerate(self.doc):
                 # lines of text with the box of every character, to map matches to boxes; the
@@ -847,16 +849,17 @@ class EditingMixin:
                 rows = []
                 # the boxes of the characters only on a page where something matches: most
                 # pages of a long document have nothing, and their plain text is quick to read
-                plain = page.get_text("text")
-                blocks = page.get_text("rawdict")["blocks"] if any(rx.search(plain) for _, rx in pats) else []
-                for b in blocks:
-                    for line in b.get("lines", []):
-                        chars = [c for s in line["spans"] for c in s["chars"]]
-                        if chars:
-                            rows.append(("".join(c["c"] for c in chars), [c["bbox"] for c in chars]))
+                plain = re.sub(r"[ \t]+\n", "\n", _typed(page.get_text("text")))
+                blocks = page.get_text("rawdict")["blocks"] if self.page_versions.get(i) or any(rx.search(plain) for _, rx in pats) else []
+                for lines in _lines_in_order(blocks):
+                    text, boxes = "", []                # a name or a number may go on in the next line
+                    for chars in lines:
+                        text += ("\n" if text else "") + "".join(z for z, _ in chars)
+                        boxes += ([None] if boxes else []) + [q for _, q in chars]
+                    rows.append((text, boxes))
                 for l in self.ink.get(i, []):
                     if l.get("text"):
-                        t = l["text"]
+                        t = _typed(l["text"])
                         x0, y0, x1, y1 = l["bbox"]
                         step = (x1 - x0) / max(len(t), 1)
                         rows.append((t, [(x0 + k * step, y0, x0 + (k + 1) * step, y1) for k in range(len(t))], True))
@@ -871,26 +874,31 @@ class EditingMixin:
                         for m in rx.finditer(text):
                             if kind == "card" and not _luhn(m.group()):
                                 continue
-                            bs = boxes[m.start():m.end()]        # plain numbers: fitz.Rect is slow by the thousand
-                            r = (min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs))
-                            if r[2] <= r[0] or r[3] <= r[1]:
-                                continue
-                            if not shown:
-                                r = tuple(self._shown(page, fitz.Rect(r)))
-                            hits.append({"page": i, "bbox": list(r), "text": m.group(), "kind": kind,
-                                         "label": SENSITIVE[kind][0] if kind in SENSITIVE else "Testo"})
+                            a, e = m.span()
+                            if kind in ("phone", "card") and "\n" in m.group() and (a == 0 or text[a - 1] == "\n") and (e == len(text) or text[e] == "\n"):
+                                continue                        # a column of numbers
+                            for q in re.finditer(r"[^\n]+", m.group()):         # a box for each line it is on
+                                bs = boxes[a + q.start():a + q.end()]        # plain numbers: fitz.Rect is slow by the thousand
+                                r = (min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs))
+                                if r[2] <= r[0] or r[3] <= r[1]:
+                                    continue
+                                if not shown:
+                                    r = tuple(self._shown(page, fitz.Rect(r)))
+                                hits.append({"page": i, "bbox": list(r), "text": q.group(), "kind": kind,
+                                             "label": SENSITIVE[kind][0] if kind in SENSITIVE else "Testo"})
                 # a match inside a longer one (a "phone number" inside an IBAN) is the same data
                 # (compared only with the kept ones on the same height: a page can have hundreds)
                 kept, rows_kept = [], {}
                 for h in sorted(hits, key=lambda h: -len(h["text"])):
                     b = h["bbox"]
                     area = (b[2] - b[0]) * (b[3] - b[1])
-                    band = int(b[1] // 24)
-                    near = [o for k in (band - 1, band, band + 1) for o in rows_kept.get(k, ())]
+                    bands = range(int(b[1] // 24), int(b[3] // 24) + 1)          # (many for a text on its side)
+                    near = [o for k in bands for o in rows_kept.get(k, ())]
                     if not any(max(0, min(b[2], o[2]) - max(b[0], o[0])) * max(0, min(b[3], o[3]) - max(b[1], o[1])) > area * 0.6
                                for o in near):
                         kept.append(h)
-                        rows_kept.setdefault(band, []).append(b)
+                        for k in bands:
+                            rows_kept.setdefault(k, []).append(b)
                 out.extend(sorted(kept, key=lambda h: (h["bbox"][1], h["bbox"][0])))
             return out
 
@@ -922,7 +930,7 @@ class EditingMixin:
     def redact(self, areas, metadata=False):
         """Black out areas for good: the text under them is removed (not just covered),
         the pixels of scans are blacked out. areas: [{page, bbox}]."""
-        from .document import _redact
+        from .document import _redact, clear_text
         with self.lock:
             by_page = {}
             for a in areas:
@@ -935,12 +943,13 @@ class EditingMixin:
                 self._checkpoint()
             for i, rects in by_page.items():
                 page = self._black_comments(self.doc[i], rects)
+                clear_text(page, rects)
                 for r in rects:
                     page.add_redact_annot(self._text_rect(page, fitz.Rect(r.x0 - 1, r.y0 - 1, r.x1 + 1, r.y1 + 1)),
                                           fill=(0, 0, 0))
                 _redact(page, keep_links=False, images=fitz.PDF_REDACT_IMAGE_PIXELS,
                                       graphics=fitz.PDF_REDACT_LINE_ART_NONE,
-                                      text=fitz.PDF_REDACT_TEXT_REMOVE)
+                                      text=fitz.PDF_REDACT_TEXT_NONE)
                 # what was read on the page under the black boxes is gone too
                 lines = self.ink.get(i, [])
                 keep = []
@@ -1234,6 +1243,57 @@ _TWINS = str.maketrans({"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03"
 def _plain(text):
     """The letters as they are typed: a program may write "fi" as one sign, another as two."""
     return text.translate(_TWINS)
+
+
+def _typed(text):
+    """The same, with the apostrophe of the keyboard."""
+    return _plain(text).replace("\u2019", "'")
+
+
+def _lines_in_order(blocks):
+    """The lines of a page (get_text "rawdict") as lists of (letter, box), each paragraph with its
+    lines from the top down: a line written again is at the end of the page, not where it is seen."""
+    flat, out = [], []
+    for n, b in enumerate(blocks):
+        own = []
+        for l in b.get("lines", []):
+            high = lambda s, c: (c["bbox"][0], max(c["bbox"][1], c["origin"][1] - s["size"] * 0.85), c["bbox"][2], min(c["bbox"][3], c["origin"][1] + s["size"] * 0.27)) \
+                if l["dir"][0] > 0.99 else c["bbox"]                    # noqa: E731,B023  (as high as the letters, not as their font)
+            chars = [(z, high(s, c)) for s in l["spans"] for c in s["chars"] for z in _typed(c["c"])]
+            while chars and chars[-1][0].isspace():
+                chars.pop()
+            if chars:
+                (flat if l["dir"][0] > 0.99 else own).append(((min(q[0] for _, q in chars), min(q[1] for _, q in chars), max(q[2] for _, q in chars), max(q[3] for _, q in chars)), chars, n) if l["dir"][0] > 0.99 else chars)
+        if own:
+            out.append(own)
+    flat.sort(key=lambda l: (round(l[0][3] / 3), l[0][0]))
+    rows = []                                           # a line may come in pieces
+    for r, chars, n in flat:
+        last = next((q for q in rows[:-6:-1] if abs(q[0][3] - r[3]) < 2 and -1 <= r[0] - q[0][2] < (r[3] - r[1]) * (2.2 if n == q[2] else 0.8)), None)
+        if last:
+            last[1].extend([(" ", chars[0][1])] + chars)
+            last[0][2], last[0][1] = r[2], min(last[0][1], r[1])
+        else:
+            rows.append([list(r), list(chars), n])
+    under, taken = {}, set()
+    for k, (r, _, _) in enumerate(rows):
+        high = r[3] - r[1]
+        for j in range(k + 1, len(rows)):
+            q = rows[j][0]
+            if q[1] - r[3] > high * 0.8:
+                break
+            if q[3] - r[3] > high * 0.5 and min(q[2], r[2]) - max(q[0], r[0]) > 0 and abs(q[3] - q[1] - high) < high * 0.3:
+                under[k] = j
+                taken.add(j)
+                break
+    for k in range(len(rows)):
+        if k not in taken:
+            lines = [rows[k][1]]
+            while k in under:
+                k = under[k]
+                lines.append(rows[k][1])
+            out.append(lines)
+    return out
 
 
 def _by_rows(words):

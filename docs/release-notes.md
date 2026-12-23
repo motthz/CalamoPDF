@@ -48,6 +48,10 @@
 - **Correzioni con lettere che il carattere della pagina non ha**: la riga poteva uscire con le lettere distanziate e la sottolineatura spostata accanto alla parola. Ora no, e un paragrafo allineato a sinistra non viene più giustificato quando due sue righe finiscono per caso nello stesso punto.
 - **Trattini nel testo scritto da Calamo**: con i caratteri di Windows, copiando dal PDF salvato i trattini di «e-mail», date e codici sparivano e la ricerca non li trovava. Ora si copiano e si trovano.
 - **Confronta con un'altra versione**: nelle pagine a colonne segnava quasi tutto come cambiato, anche confrontando un file con se stesso, e vedeva differenze finte nelle parole con «fi» e «fl». Ora segna solo ciò che è cambiato davvero.
+- **Oscurare e Gomma**: cancellavano anche pezzi delle righe sopra e sotto quella scelta. Ora tolgono solo quello che è coperto, e il riquadro nero è alto quanto le lettere.
+- **Dati sensibili**: IBAN, telefoni, carte, email e nomi spezzati su due righe non erano trovati, o solo in parte, e restavano leggibili dopo l'oscuramento. Ora sono presi interi, anche con «fi» scritto come un segno solo e con l'apostrofo tipografico.
+- **Trova e sostituisci**: l'apostrofo e le virgolette della tastiera trovano anche quelli tipografici (l’anno, D’Angelo). «Sostituisci tutto» cambia tutte le parole che la ricerca trova, anche con le maiuscole, che restano maiuscole.
+- **Paragrafi già modificati**: se dopo una modifica la prima riga finiva in fondo al file, il paragrafo si riapriva con le righe in ordine sbagliato. Ora l'ordine è quello che si vede.
 - **Parole con le lettere distanziate** (T i t o l o): si leggono, cercano, sostituiscono ed esportano come parole intere.
 - Un menu aperto non viene più coperto dagli avvisi in basso nelle finestre piccole.
 - **File danneggiati**: un PDF tagliato a metà si apre con le pagine che si possono leggere, dice quali mancano, e si può modificare, salvare e unire (prima le modifiche fallivano).
