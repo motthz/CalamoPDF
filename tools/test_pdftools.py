@@ -1776,6 +1776,47 @@ def t_field_in_two_places():
            and [s.doc[i].get_pixmap().samples != blank[i] for i in (2, 3)] == [tick, tick])
 
 
+def t_radio_group():
+    """Buttons of one choice: none is chosen at first, one at a time after, each with its own
+    state in the file (other readers would tick them all), and one name for all."""
+    d = fitz.open()
+    d.new_page()
+    d.new_page()
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    for k in range(3):
+        s.add_field(k // 2, "radio", [40 + 30 * k, 40, 52 + 30 * k, 52], "Dati: sesso")
+    vals = lambda: [x["value"] for x in s.fields()]                # noqa: E731
+    ok("scelta singola: nasce vuota", vals() == [False] * 3, vals())
+    for k in (1, 2):
+        s.fill_fields([{"page": k // 2, "id": s.fields()[k]["id"], "value": True}])
+        ok(f"scelta singola: una alla volta {k}", vals() == [j == k for j in range(3)], vals())
+    looks = {s.doc.xref_get_key(x["id"], "AP/N")[1].split("/")[2].split()[0] for x in s.fields()}
+    ok("scelta singola: ognuna il suo valore", len(looks) == 3, looks)
+    s.edit_field(0, s.fields()[0]["id"], name="Genere")
+    ok("scelta singola: il nome cambia a tutte", {x["name"] for x in s.fields()} == {"Genere"} and vals() == [False, False, True])
+    s.delete_field(0, s.fields()[0]["id"])
+    again = Session()
+    again.open_bytes(s.doc.tobytes(garbage=3), "y.pdf")
+    ok("scelta singola: dopo il salvataggio", [(x["name"], x["value"]) for x in again.fields()] == [("Genere", False), ("Genere", True)])
+
+
+def t_empty_comment():
+    """A note can be emptied; nothing of a highlight's own words is left under a black box."""
+    d = fitz.open()
+    p = d.new_page()
+    p.insert_text((60, 100), "Codice segreto 12345 da coprire", fontsize=12)
+    p.add_highlight_annot(p.search_for("Codice segreto 12345 da coprire")[0]).set_info(content="segreto 12345")
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    s.add_note(0, 300, 300, "una nota")
+    note = next(o for o in s.objects(0) if o["type"] == "Text")
+    s.edit_object(0, note["id"], "")
+    ok("nota svuotata", next(c["text"] for c in s.comments() if c["id"] == note["id"]) == "")
+    s.redact([{"page": 0, "bbox": list(s.doc[0].search_for("12345")[0])}])
+    ok("oscurare: niente resta nel commento", not any("12345" in (a.info["content"] or "") for a in s.doc[0].annots()))
+
+
 def t_long_header():
     """A header longer than the page is wide stays on the page, all of it."""
     d = fitz.open()
@@ -2034,7 +2075,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo di carta", t_paper_form), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo di carta", t_paper_form), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

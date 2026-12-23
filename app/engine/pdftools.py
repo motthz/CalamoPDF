@@ -68,6 +68,14 @@ def _refs(doc, x, key):
     return [int(v) for v in re.findall(r"/[^\s/<>\[\]()]+\s+(\d+) 0 R", val)]
 
 
+def _state(doc, x):
+    """The name a button of a form has when it is on, as written in the file ("/Yes")."""
+    kind, val = doc.xref_get_key(x, "AP/N")
+    if kind == "xref":
+        val = doc.xref_object(int(val.split()[0]), compressed=True)
+    return next((k for k in re.findall(r"(/[^\s/<>\[\]()]+)\s*\d+ 0 R", val) if k != "/Off"), "")
+
+
 def update_field(w):
     """Draw a form field again. Where MuPDF's drawing goes wrong it is put right: letters
     outside Western Europe (Ł, ș, ż) came out invisible in a field with automatic size, a list
@@ -205,6 +213,8 @@ class PdfToolsMixin:
         value = w.field_value
         if kind in ("checkbox", "radio"):
             on = w.on_state()
+            if kind == "radio" and self.doc.xref_get_key(w.xref, "AS")[0] == "name":
+                value = self.doc.xref_get_key(w.xref, "AS")[1] != "/Off"
             value = value is True or (value not in (False, None, "", "Off") and (value == on or value == "Yes" or on is True))
         signed = False
         if kind == "signature":
@@ -242,18 +252,16 @@ class PdfToolsMixin:
                 if kind == "checkbox":
                     w.field_value = bool(val)
                 elif kind == "radio":
-                    if val:
-                        # the other buttons of the group go off
-                        for i2, p2 in enumerate(self.doc):
-                            for o in p2.widgets(types=[fitz.PDF_WIDGET_TYPE_RADIOBUTTON]) or []:
-                                if o.field_name == w.field_name and o.xref != w.xref:
-                                    o.field_value = False
-                                    update_field(o)
-                                    touched.add(i2)
-                        w = self._widget(page, v["id"])
-                        w.field_value = True
-                    else:
-                        w.field_value = False
+                    if not _state(self.doc, w.xref):
+                        update_field(w)              # never drawn
+                    if val:                          # the other buttons of the group go off
+                        for i2, x in self._group(w.field_name):
+                            if x != w.xref:
+                                self._tick(x, False)
+                                touched.add(i2)
+                    self._tick(w.xref, bool(val))
+                    touched.add(int(v["page"]))
+                    continue
                 elif kind == "list" and isinstance(val, list):
                     w.field_value = val
                 elif kind == "signature":
@@ -274,6 +282,73 @@ class PdfToolsMixin:
                             touched.add(i2)
             self._touch(*touched)
             return {**self.info(), "fields": self.fields()}
+
+    def _group(self, name):
+        """The buttons that go together, one chosen at a time: [(page, xref)]."""
+        return [(i, w.xref) for i, p in enumerate(self.doc) for w in (p.widgets(types=[fitz.PDF_WIDGET_TYPE_RADIOBUTTON]) or [])
+                if w.field_name == name]
+
+    def _holder(self, xref):
+        """The object with the name and the value of a field shown here."""
+        up = self.doc.xref_get_key(xref, "Parent")
+        return int(up[1].split()[0]) if up[0] == "xref" and self.doc.xref_get_key(xref, "T")[0] == "null" else xref
+
+    def _tick(self, xref, on):
+        """A button of a group chosen or not."""
+        doc = self.doc
+        state = _state(doc, xref) or "/Yes"
+        top = self._holder(xref)
+        doc.xref_set_key(xref, "AS", state if on else "/Off")
+        if on:
+            doc.xref_set_key(top, "V", state)
+        elif top == xref or doc.xref_get_key(top, "V")[1].lstrip("/") == state[1:]:
+            doc.xref_set_key(top, "V", "/Off")
+
+    def _join_group(self, xref, name):
+        """A new button in the group with this name, made if there is none yet: one field with
+        a button for each choice, each with a state of its own. With the same state in all,
+        other readers would choose them all together."""
+        doc = self.doc
+        others = [x for _, x in self._group(name) if x != xref]
+        ups = {doc.xref_get_key(x, "Parent") for x in others if doc.xref_get_key(x, "T")[0] == "null"}
+        if len(ups) == 1 and all(doc.xref_get_key(x, "T")[0] == "null" for x in others):
+            top = int(ups.pop()[1].split()[0])
+            kids, new = [int(k) for k in re.findall(r"(\d+) 0 R", doc.xref_get_key(top, "Kids")[1])], [xref]
+        elif ups:
+            return                                    # a group made otherwise: as it is
+        else:
+            top, kids, new = doc.get_new_xref(), [], others + [xref]
+            doc.update_object(top, f"<</FT/Btn/Ff 49152/T{fitz.get_pdf_str(name)}/TU{fitz.get_pdf_str(name)}/V/Off/Kids[]>>")
+        form = doc.pdf_catalog()
+        ref = doc.xref_get_key(form, "AcroForm")
+        form, at = (int(ref[1].split()[0]), "Fields") if ref[0] == "xref" else (form, "AcroForm/Fields")
+        place = doc.xref_get_key(form, at)
+        if place[0] == "xref":
+            form, at = int(place[1].split()[0]), ""
+        fields = [int(k) for k in re.findall(r"(\d+) 0 R", doc.xref_object(form) if not at else place[1])]
+        fields = f"[{' '.join(f'{k} 0 R' for k in [f for f in fields if f not in new and f != top] + ([top] if doc.xref_get_key(top, 'Parent')[0] == 'null' else []))}]"
+        if at:
+            doc.xref_set_key(form, at, fields)
+        else:
+            doc.update_object(form, fields)
+        used = {_state(doc, k) for k in kids}
+        for x in new:
+            on, mine = doc.xref_get_key(x, "AS")[1] not in ("/Off", "null") and x != xref, _state(doc, x) or "/Yes"
+            state, k = mine, len(kids) + 1
+            while state in used or state == "/Yes":
+                state, k = f"/Scelta{k}", k + 1
+            used.add(state)
+            for look in ("AP/N", "AP/D"):
+                kind, val = doc.xref_get_key(x, look)
+                val = doc.xref_object(int(val.split()[0]), compressed=True) if kind == "xref" else val
+                if val.startswith("<<"):
+                    doc.xref_set_key(x, look, re.sub(re.escape(mine) + r"(?=\s*\d+ 0 R)", lambda m: state, val))
+            for k in ("T", "TU", "FT", "Ff", "V", "DV"):
+                doc.xref_set_key(x, k, "null")
+            doc.xref_set_key(x, "Parent", f"{top} 0 R")
+            kids.append(x)
+            self._tick(x, on)
+        doc.xref_set_key(top, "Kids", f"[{' '.join(f'{k} 0 R' for k in kids)}]")
 
     def _copies(self, xref):
         """The other places where the same field is shown: [(page, xref)]."""
@@ -343,11 +418,15 @@ class PdfToolsMixin:
                 raise RuntimeError("Trascina un riquadro un po' più grande per il campo.")
             self._checkpoint()
             taken = self._field_names()
-            if kind == "radio" and name and name in taken:
-                pass                              # one more button of an existing group
+            clean = re.sub(r"[\s.:]+", " ", name or "").strip()[:40]
+            groups = {w.field_name for p in self.doc for w in (p.widgets(types=[fitz.PDF_WIDGET_TYPE_RADIOBUTTON]) or [])}
+            if kind == "radio" and (name in groups or clean in groups):
+                name = name if name in groups else clean       # one more button of an existing group
             else:
                 name = self._unique_name(name or FIELD_LABEL[kind], taken)
             w = self._make_widget(page, kind, self._text_rect(page, r), name, options, multiline)
+            if kind == "radio":
+                self._join_group(w.xref, name)
             self._touch(int(index))
             return {**self.info(), "fields": self.fields(), "id": w.xref}
 
@@ -356,6 +435,18 @@ class PdfToolsMixin:
             page = self.doc[int(index)]
             w = self._widget(page, xref)
             self._checkpoint()
+            if FIELD_KIND.get(w.field_type) == "radio":
+                if name and name.strip() and name.strip() != w.field_name:
+                    name, group = self._unique_name(name, self._field_names()), self._group(w.field_name)
+                    for x in {self._holder(x) for _, x in group}:
+                        self.doc.xref_set_key(x, "T", fitz.get_pdf_str(name))
+                        self.doc.xref_set_key(x, "TU", fitz.get_pdf_str(name))
+                    self._touch(*{i for i, _ in group})
+                if required is not None:
+                    x = self._holder(w.xref)
+                    flags = int(self.doc.xref_get_key(x, "Ff")[1]) if self.doc.xref_get_key(x, "Ff")[0] == "int" else 0
+                    self.doc.xref_set_key(x, "Ff", str(flags | 2 if required else flags & ~2))
+                return {**self.info(), "fields": self.fields()}
             if name and name.strip() and name.strip() != w.field_name:
                 w.field_name = self._unique_name(name, self._field_names())
                 w.field_label = w.field_name

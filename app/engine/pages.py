@@ -257,6 +257,8 @@ def rewrite(annot, text):
     """Other words in a comment: also in its formatted copy, that some readers show instead."""
     doc = annot.parent.parent
     annot.set_info(content=text)
+    if not text:                                       # (set_info leaves what was there)
+        doc.xref_set_key(annot.xref, "Contents", "()")
     if doc.xref_get_key(annot.xref, "RC")[0] != "null":
         doc.xref_set_key(annot.xref, "RC", "null")
     annot.update()

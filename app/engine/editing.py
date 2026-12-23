@@ -917,7 +917,7 @@ class EditingMixin:
             elif covered > abs(r) * 0.3:
                 gone.append(a.xref)
             elif kind in ("Highlight", "Underline", "StrikeOut", "Squiggly") and a.info.get("content"):
-                a.set_info(content="")              # often the words it marks
+                PG.rewrite(a, "")                   # often the words it marks
         if gone:
             PG.drop(page, gone)
         if shown:
