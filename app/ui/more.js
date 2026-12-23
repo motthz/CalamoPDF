@@ -72,6 +72,7 @@ async function closeTab(i) {
 function showWelcome() {
   if (!$("#findbar").hidden) cmd("findClose");
   closeEditor(false); closePop();
+  if (S.modalDone) S.modalDone(null);
   S.doc = null; S.pages = []; S.docGen = (S.docGen || 0) + 1;
   $("#pages").innerHTML = ""; $("#thumbs").innerHTML = "";
   closeSide();

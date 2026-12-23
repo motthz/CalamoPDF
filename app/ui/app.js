@@ -315,6 +315,7 @@ async function confirmDiscard() {
 
 function loadDoc(info) {
   closeEditor(false); closePop();
+  if (S.modalDone) S.modalDone(null);       // a question about the document that was open (the text of a note…)
   S.docGen = (S.docGen || 0) + 1;
   if (reading) { reading.cancelled = true; call("cancel_analysis").catch(() => {}); }
   S.doc = info;

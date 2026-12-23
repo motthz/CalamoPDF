@@ -89,6 +89,8 @@
 - **Indici con i puntini staccati**: in Word ogni voce resta una riga con il numero di pagina al margine, anche dopo una traduzione.
 - **Moduli scritti a mano libera**: riconosciute anche le caselle «[ ]» e le date «..../..../....».
 - **Inventari di più pagine**: la fascia colorata con i nomi delle colonne resta una fascia in Word.
+- **Note ai commenti**: se si apre un altro documento mentre si scrive una nota, la nota non finisce più nel documento nuovo.
+- **Canzoni, copioni e fatture elettroniche**: accordi, didascalie e riquadri affiancati restano al loro posto in Word.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.
