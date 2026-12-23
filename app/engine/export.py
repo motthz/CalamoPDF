@@ -560,7 +560,8 @@ def _write_table(word, cells, box, left, line=None):
                         para.add_run(" ")
                     _picture(para.add_run(), png, min(r.width, max(q.width - 2 * side_, 6)))
                 mid, over = sum(r.x0 + r.x1 for r, _ in seen) / 2 / len(seen), max(r.y1 for r, _ in seen)
-                para.alignment = WD_ALIGN_PARAGRAPH.CENTER if abs(2 * mid - q.x0 - q.x1) < 4 else None
+                first, last = min(r.x0 for r, _ in seen) - q.x0, q.x1 - max(r.x1 for r, _ in seen)       # (the room on its two sides)
+                para.alignment = WD_ALIGN_PARAGRAPH.CENTER if abs(2 * mid - q.x0 - q.x1) < 4 or min(first, last) > 10 and abs(first - last) < 14 else None
                 beside = c["lines"] and all(r.x1 < c["lines"][0][0][1].x0 + 2 and abs(r.y0 + r.y1 - c["lines"][0][0][1].y0 - c["lines"][0][0][1].y1) < max(r.height, 12) for r, _ in seen)
                 if not c["lines"] or not beside and all(over < l[0][1].y1 for l in c["lines"]):
                     cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER

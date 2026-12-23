@@ -633,7 +633,7 @@ def ctm(page):
 
 
 _TICKS = {"☐", "☑", "☒", "□", "■", "❏", "❑", "❒", "◻", "○", "●", "◯"}
-_WIDE = re.compile(r"(?:[^\W\d_] ){4}")
+_WIDE = re.compile(r"(?:[^\W\d_] ){4}|(?:[^\W_] ){9}")
 
 
 def together(d, page=None, flags=None):
@@ -671,7 +671,11 @@ def together(d, page=None, flags=None):
                 continue
             put = [k for k in range(1, len(chars) - 1) if chars[k][1].get("synthetic") and chars[k][1]["c"] == " "]
             letters = sum(1 for _, c in chars if c["c"].isalpha())
-            if len(put) < 4 or letters < 5:
+            size = chars[0][0]["size"]
+            near = [chars[k + 1][1]["bbox"][0] - chars[k - 1][1]["bbox"][2] for k in put]
+            # (a code under a barcode: figures, all as near to each other, and nearer than those of a table)
+            code = len(put) > 8 and abs(l["dir"][0]) > 0.99 and max(near) < size * 0.4 and sorted(near)[len(near) // 2] - min(near) < size * 0.05
+            if len(put) < 4 or letters < 5 and not code:
                 _closer(l, chars)
                 continue
             gap = lambda k: max(abs(fitz.Rect(chars[k][1]["bbox"]).width), 0) if abs(l["dir"][0]) > 0.5 else fitz.Rect(chars[k][1]["bbox"]).height      # noqa: E731,B023

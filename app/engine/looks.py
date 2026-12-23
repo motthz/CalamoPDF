@@ -391,6 +391,8 @@ def _cell_joins(lines, box):
             continue
         said = "".join(c[0] for c in k).strip()
         closed = len(lines) < 4 and re.search(r"(\)|\d\s?(k?g|m?l|cl|hg|%|\u20ac|pz|cm|mm))$", said) and said.count("(") == said.count(")") and said[:1].isupper() and word[:1].isupper() and max(len(said.split()), len(text.split())) < 7     # ("Frittata (2 uova)", "Bieta 200 g")
+        # (the town of an address, the hours of another day)
+        closed = closed or len(lines) < 5 and NEW_LINE.match(text)
         out.append(" " if same or cut_word("".join(c[0] for c in k), text) or not (fits or closed or MARK.match(text)) else "\n")
     return out
 
@@ -1029,6 +1031,11 @@ def verse(rows):
         return False
     stops = sum(bool(re.search(r"[.,;:!?\u2026\u00bb\u201d]$", t.strip())) for _, t in rows[:-1])
     return stops > 1 and stops >= (len(rows) - 1) * 0.6 and max(b[2] - b[0] for b, _ in rows) > 9 * (rows[0][0][3] - rows[0][0][1])
+
+
+# what begins a line of its own: the postcode and the town of an address, the days of some opening hours
+NEW_LINE = re.compile(r"\s*(?:\d{5}\s+[A-Z\u00c0-\u00dd][\w'\u2019]+(?:\s+[\w'\u2019]+){0,3}(?:\s+\(?[A-Z]{2}\)?)?\s*$"
+                      r"|(?i:lun|mar|mer|gio|ven|sab|dom)(?:edi|edì|coledi|coledì|ato|enica|erdi|erdì|tedi|tedì|vedi|vedì|\.)?(?:\s*(?:[-\u2013,/ae]|e)\s*(?i:lun|mar|mer|gio|ven|sab|dom)\w*\.?)*:?\s+(?:\d{1,2}[:.]\d\d|chius))")
 
 
 def by_hand(rows):

@@ -287,6 +287,26 @@ def _bands(page):
     return out
 
 
+def _barcodes(drawn):
+    """The bars of a barcode (which of the drawings they are): not the sides of the cells around it."""
+    bars, out = {}, set()
+    for k, d in enumerate(drawn):
+        r, items = d["rect"], d["items"]
+        if d.get("fill") and 8 < r.height < 150 and (r.width < 9 or len(items) > 19 and all(
+                i[0] == "re" and i[1].width < 9 and abs(i[1].y0 - r.y0) < 0.5 and abs(i[1].y1 - r.y1) < 0.5 for i in items)):
+            bars.setdefault((round(r.y0), round(r.y1)), []).append((r.x0, r.x1, k, len(items) if r.width >= 9 else 1))
+    for row in bars.values():
+        row.sort()
+        run = []
+        for b in [*row, None]:
+            if run and (b is None or b[0] - run[-1][1] > 9):
+                if sum(q[3] for q in run) > 19:
+                    out |= {q[2] for q in run}
+                run = []
+            run.append(b)
+    return out
+
+
 def tables(page):
     """The tables of a page (pages.table_page) as find_tables() gives them. The colour behind
     single words is no cell, and cells with a border each, close to each other (as browsers draw
@@ -308,6 +328,7 @@ def tables(page):
                 less.add(k)
             elif hug and not any(not h and q[2] == fill and abs(q[1].y0 - r.y0) < 1 and abs(q[1].y1 - r.y1) < 1 for q, h in zip(fills, hugs)):
                 less.add(k)
+    less |= _barcodes(drawn)
     # nor the boxes to tick in the cells: their sides are not the ones of the cells
     small = [(k, d["rect"]) for k, d in enumerate(drawn) if 4 < d["rect"].width < 15 and abs(d["rect"].width - d["rect"].height) < 1]
     if len(small) < 400:
@@ -334,7 +355,7 @@ def tables(page):
                 found = again
                 break
     drawn += feet
-    known = [_entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _rows_under(page, t, drawn))))))
+    known = [_notes_across(page, _entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _rows_under(page, t, drawn)))))))
              for t in map(_without_tab, found) if _closed(t, drawn + more) and not _plotted(page, t, drawn) and not _stuck_on(page, t, drawn)]
     more_ = _ruled(page, drawn, known)
     return sorted(known + more_, key=lambda t: (t.bbox[1], t.bbox[0])) if more_ else known
@@ -627,7 +648,7 @@ def _ruled(page, drawn, found):
         cols, x0, x1 = list(zip(cuts, cuts[1:])), cuts[0], cuts[-1]
         inside = lambda top, low: [w for w in words if top < (w[1] + w[3]) / 2 < low and x0 - 1 < (w[0] + w[2]) / 2 < x1 + 1]       # noqa: E731
         each = lambda own: [[w for w in own if a - 1 < w[0] and w[2] < b + 1] for a, b in cols]           # noqa: E731
-        rows = []
+        rows, alone = [], []                        # (alone: the notes under the last row, that count if a whole row follows)
         for top, low in zip(levels, levels[1:]):
             own = inside(top, low)
             if not own and rows and low - top > 9:  # (a row still to be written)
@@ -635,7 +656,11 @@ def _ruled(page, drawn, found):
                 continue
             cells = _with_wide(cols, own, top, low) if own else []
             if sum(any(c and c[0] - 1 < (w[0] + w[2]) / 2 < c[2] + 1 for w in own) for c in cells) < (2 if len(cols) > 1 else 1):
+                if rows and not alone and len({w[5:7] for w in own}) == 1 and low - top < 3 * (own[0][3] - own[0][1]):
+                    alone.append(SimpleNamespace(cells=cells))
+                    continue
                 break
+            rows, alone = rows + alone, []
             steps = _lines_apart(own, each)
             rows += [SimpleNamespace(cells=_with_wide(cols, [w for w in own if a < (w[1] + w[3]) / 2 < b], a, b)) for a, b in zip([top, *steps], [*steps, low])]
         if not rows:
@@ -781,6 +806,35 @@ def _rows_whole(page, t):
         return t
     keep = [j for j in range(n) if any(j < len(r) and r[j] for r in rows)]
     return SimpleNamespace(bbox=t.bbox, rows=[SimpleNamespace(cells=[r[j] for j in keep]) for r in rows], row_count=len(rows), col_count=len(keep))
+
+
+def _notes_across(page, t):
+    """The table with the note alone in its row, that goes on across the columns of the others (a detail under an
+    article), in one cell: no line is drawn between them there."""
+    if len(t.rows) < 3:
+        return t
+    words, changed, rows, turned = None, False, [], page.rotation
+    for row in t.rows:
+        cells = list(row.cells)
+        own = [k for k, c in enumerate(cells) if c]
+        rows.append(row)
+        if turned or len(own) < 3 or any(abs(cells[k][1] - cells[own[0]][1]) > 1 or abs(cells[k][3] - cells[own[0]][3]) > 1 for k in own):
+            continue
+        words = words if words is not None else [w for w in page.get_text("words") if w[4].strip()]
+        top, low = cells[own[0]][1], cells[own[0]][3]
+        inside = sorted((w for w in words if top < (w[1] + w[3]) / 2 < low and t.bbox[0] - 1 < (w[0] + w[2]) / 2 < t.bbox[2] + 1), key=lambda w: w[0])
+        if len(inside) < 4 or len({w[5:7] for w in inside}) > 1 or low - top > 3 * (inside[0][3] - inside[0][1]) \
+                or max(b[0] - a[2] for a, b in zip(inside, inside[1:])) > (inside[0][3] - inside[0][1]) * 0.6:
+            continue                                # (one sentence, on a line, and nothing else)
+        on = [k for k in own if cells[k][0] < inside[-1][2] - 1 and cells[k][2] > inside[0][0] + 1]
+        mid = (top + low) / 2
+        if len(on) < 2 or any(cells[on[0]][2] - 1 < x < cells[on[-1]][0] + 1 and a < mid < b for x, a, b in PG.bars(page)):
+            continue
+        cells[on[0]] = (*cells[on[0]][:2], cells[on[-1]][2], low)
+        for k in on[1:]:
+            cells[k] = None
+        rows[-1], changed = SimpleNamespace(cells=cells), True
+    return SimpleNamespace(bbox=t.bbox, rows=rows, row_count=len(rows), col_count=t.col_count) if changed else t
 
 
 def _columns_again(page, t):

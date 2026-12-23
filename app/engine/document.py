@@ -1333,7 +1333,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _paragraph(lines, block_rect):
         """Join visual lines into paragraph text. Returns (text, styles, starts)
         where styles[i] is the span of char i and starts[j] the char offset of line j."""
-        from .looks import BLANK, LED, by_hand, ended_by_hand, raised_number, set_right, voices, aside
+        from .looks import BLANK, LED, NEW_LINE, by_hand, ended_by_hand, raised_number, set_right, voices, aside
         chars, styles, starts, named = [], [], [], voices(lines)
         # an address: its lines are near to the same length, but they do not go on
         own = len(lines) > 2 and not any(l["flows"] for l in lines) and by_hand([(l["bbox"], l["text"]) for l in lines])
@@ -1373,6 +1373,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if not l["flows"] and len(lines) < 5 and (_OF_ADDRESS.match(lines[j + 1]["text"]) or txt.endswith((".", "!", "?", "\u00bb", "\u201d", '"'))
                                                       and re.match(r"\s*[\u2013\u2014]\s?[^\W\d_]", lines[j + 1]["text"])):      # (who said it)
                 full = False
+            if not l["flows"] and len(lines) < 7 and NEW_LINE.match(lines[j + 1]["text"]) and max(q["bbox"].width for q in lines) < high * 26:
+                full = False                        # (the town of an address, the hours of another day)
             bold = [{bool(s["flags"] & 16 or "bold" in s["font"].lower()) for s in q["spans"] if s["text"].strip()} for q in (l, lines[j + 1])]
             if not l["flows"] and len(lines) < 5 and len(bold[0]) == 2 and bold[1] == {False} and heavy(dict(l, spans=[s for s in l["spans"] if s["text"].strip()][:1])) \
                     and re.match(r"\s*\d+ [^\W\d_]", lines[j + 1]["text"]) and txt[-1:].isalpha() and not next(s["text"] for s in l["spans"] if s["text"].strip()).rstrip().endswith(":"):
