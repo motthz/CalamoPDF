@@ -485,6 +485,16 @@ async function pageImage(P, ratio, fmt) {
   return call("render", P.i, ratio, fmt);
 }
 function release(url) { if (url && url.startsWith("blob:")) URL.revokeObjectURL(url); }
+// the page may be gone meanwhile (undo of a new page) and the window not know yet: then it is no error
+function pageFailed(P, e) {
+  const v = P.v;
+  const say = () => {
+    if (stale(P) || P.v !== v) return;
+    if ($("#busy").hidden) toast(e.message, "err");
+    else setTimeout(say, 500);
+  };
+  setTimeout(say, 1200);
+}
 async function loadPage(P, force) {
   if (stale(P)) return;
   const k = `${P.v}@${S.zoom}`;
@@ -500,7 +510,7 @@ async function loadPage(P, force) {
         P.img.src = url;
         P.canvas = null;
       }
-    } catch (e) { if (!stale(P)) toast(e.message, "err"); }
+    } catch (e) { pageFailed(P, e); }
   }
   if (stale(P)) return;
   if (P.dataV !== P.v) {
@@ -512,7 +522,7 @@ async function loadPage(P, force) {
       S.inkCache[P.i] = d.ink;
       drawOverlay(P);
       if (P.i === S.current) renderInkList();
-    } catch (e) { if (!stale(P)) toast(e.message, "err"); }
+    } catch (e) { pageFailed(P, e); }
   } else drawOverlay(P);
 }
 async function loadThumb(P) {
