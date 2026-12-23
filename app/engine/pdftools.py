@@ -527,13 +527,17 @@ class PdfToolsMixin:
             self._touch(int(index))
             return {**self.info(), "fields": self.fields()}
 
-    def detect_fields(self, spec=""):
+    def detect_fields(self, spec="", progress=None):
         """Recognise the places to fill in a form made for paper: dotted and underscored
         blanks, lines to write on, empty boxes and checkboxes. They become real fields,
         named after the label written beside them."""
         with self.lock:
             pages = parse_pages(spec, len(self.doc))
-            found = {i: self._detect_on(i) for i in pages}
+            found = {}
+            for k, i in enumerate(pages):
+                if progress:
+                    progress(k, len(pages))
+                found[i] = self._detect_on(i)
             total = sum(len(v) for v in found.values())
             if not total:
                 return {**self.info(), "fields": self.fields(), "added": 0}
@@ -1634,11 +1638,13 @@ class PdfToolsMixin:
         back = f";background-image:url(data:image/png;base64,{base64.b64encode(bg).decode()})" if bg else ""
         return f'<div class="page" style="width:{R.width:.1f}pt;height:{R.height:.1f}pt{back}">' + "\n".join(body) + "</div>"
 
-    def export_html(self, path):
+    def export_html(self, path, progress=None):
         with self.lock:
             title = (self.doc.metadata or {}).get("title") or os.path.splitext(os.path.basename(path))[0]
             body = []
             for i, page in enumerate(self.doc):
+                if progress:
+                    progress(i, len(self.doc))
                 inner = self._scan_page_html(i) if self._is_scan(page) and self.ink.get(i) else self._page_html(i)
                 body.append(f'<section class="pdf-page" aria-label="Pagina {i + 1}">{inner}</section>')
             html = f"""<!doctype html>

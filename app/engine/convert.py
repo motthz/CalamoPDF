@@ -1120,11 +1120,18 @@ def files_to_pdf(paths, out_path):
 
 
 # ---------------------------------------------------------------- PDF to images
-def pdf_to_images(doc, pages, folder, base, fmt="png", dpi=150):
+def pdf_to_images(doc, pages, folder, base, fmt="png", dpi=150, progress=None):
     fmt = "jpeg" if fmt in ("jpg", "jpeg") else "png"
     paths = []
     width = len(str(max(pages) + 1)) if pages else 1
-    for p in pages:
+    for i, p in enumerate(pages):
+        if progress:
+            try:
+                progress(i, len(pages))
+            except Exception:                       # stopped by the user: nothing is left half done
+                for path in paths:
+                    os.remove(path)
+                raise
         pix = doc[p].get_pixmap(dpi=int(dpi), alpha=False)
         name, ext, k = f"{base} - pagina {str(p + 1).zfill(width)}", "jpg" if fmt == "jpeg" else "png", 2
         path = os.path.join(folder, f"{name}.{ext}")

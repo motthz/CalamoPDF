@@ -1117,7 +1117,7 @@ class EditingMixin:
             return {**self.info(), "stamped": len(pages)}
 
     # ================================================================== comparing
-    def compare_with(self, path):
+    def compare_with(self, path, progress=None):
         """What changed between this document and another version of it: per page, the
         boxes (on this document) of what differs, and the text added / removed."""
         with self.lock:
@@ -1125,7 +1125,10 @@ class EditingMixin:
             if other.needs_pass:
                 raise RuntimeError("Il PDF da confrontare è protetto da password.")
             pages, last = [], 0
-            for i, j in self._pair_pages(other):
+            pairs = self._pair_pages(other)
+            for k, (i, j) in enumerate(pairs):
+                if progress:
+                    progress(k, len(pairs))
                 if i is None:                       # shown where it would be
                     pages.append({"page": last, "otherPage": j, "status": "added", "boxes": [], "added": [_page_text(other[j])[:200]], "removed": []})
                 elif j is None:

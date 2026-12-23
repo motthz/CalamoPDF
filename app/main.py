@@ -69,7 +69,7 @@ UNLOCKED = {"tabs", "dirty_tabs", "boot", "check_update", "download_update", "pr
             "open_release_page", "install_pending_update", "set_settings", "minimize", "toggle_maximize", "close",
             "analyze", "mark_ink", "cancel_analysis", "model_status", "model_download", "open_url", "reveal",
             "languages_translate", "translate_doc", "log_error", "writing", "clipboard_text", "stop_job", "print_now", "printer",
-            "export_docx", "export_xlsx", "export_other", "image_base", "learn_page"}
+            "export_docx", "export_xlsx", "export_other", "export_images", "image_base", "learn_page"}
 
 
 STOPPED = "Operazione interrotta."          # (app.js knows it: not an error)
@@ -601,8 +601,9 @@ class Api:
         if not res:
             return None
         folder = res[0] if isinstance(res, (list, tuple)) else res
+        self._stop = False
         with self._s.lock:
-            return CONVERT.pdf_to_images(self._s.doc, pages, folder, self._base(), fmt, dpi)
+            return CONVERT.pdf_to_images(self._s.doc, pages, folder, self._base(), fmt, dpi, self._progress("Esportazione delle immagini"))
 
     # ---------------------------------------------------------------- searchable, tables, arrange, reading, translation
     @safe
@@ -790,7 +791,8 @@ class Api:
     @safe
     def compare_with(self):
         path = self._pick("Documenti PDF", ["pdf"])
-        return self._s.compare_with(path) if path else None
+        self._stop = False
+        return self._s.compare_with(path, self._progress("Confronto delle versioni")) if path else None
 
     @safe
     def save_optimized(self, quality="media"):
@@ -877,7 +879,8 @@ class Api:
 
     @safe
     def detect_fields(self, spec=""):
-        return self._s.detect_fields(spec)
+        self._stop = False
+        return self._s.detect_fields(spec, self._progress("Cerco i campi da compilare"))
 
     @safe
     def flatten(self, forms=True, annots=True):
@@ -984,7 +987,7 @@ class Api:
             if kind == "pptx":
                 return self._s.export_pptx(path, self._progress("Esportazione in PowerPoint"))
             if kind == "html":
-                return self._s.export_html(path)
+                return self._s.export_html(path, self._progress("Esportazione in pagina web"))
             return self._s.export_text(path)
 
     # ---------------------------------------------------------------- digital signatures
@@ -1134,7 +1137,8 @@ class Api:
 
     @safe
     def replace_all(self, term, repl):
-        return self._s.replace_all(term, repl)
+        self._stop = False
+        return self._s.replace_all(term, repl, self._progress("Sostituzione"))
 
     # ---------------------------------------------------------------- handwriting
     def _reader(self):

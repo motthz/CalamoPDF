@@ -1594,7 +1594,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                         hits.append({"page": i, "bbox": bbox, "kind": "ink", "id": j, "fuzzy": fuzzy})
             return hits
 
-    def replace_all(self, term, repl):
+    def replace_all(self, term, repl, progress=None):
         with self.lock:
             term = (term or "").translate(_PASTED)
             if not term:
@@ -1603,6 +1603,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             swap = lambda t: look.sub(lambda m: in_its_place(m.group(), term, repl), t)       # noqa: E731
             self._checkpoint()
             for i, page in enumerate(self.doc):
+                if progress:                        # (stopped by the user, the caller puts everything back)
+                    progress(i, len(self.doc))
                 targets = []
                 for b in self._text_blocks(page, fitz.TEXT_PRESERVE_WHITESPACE | fitz.TEXT_PRESERVE_LIGATURES):
                     if b.get("type") != 0:
