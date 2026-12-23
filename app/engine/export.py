@@ -264,7 +264,10 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         if mode in ALIGN:
             para.alignment = ALIGN[mode]
         off = (x0 + x1) / 2 - left - usable / 2      # its middle is not the one of the text of the page
-        if mode == "center" and 2 < abs(off) < (usable - (x1 - x0) * 1.08) / 2:
+        most = (usable - (x1 - x0) * 1.08) / 2
+        if most < abs(off) < most + 8 and len(parts) > 1:
+            off = most if off > 0 else -most        # (as far as the shorter lines over it, or nearly)
+        if mode == "center" and 2 < abs(off) <= most:
             if off > 0:
                 pf.left_indent = Pt(off * 2)
             else:
@@ -316,6 +319,13 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             size = max(sp["size"] for sp in lines[0][1]["spans"])
             if size * (1.02 if size < 20 else 0.9) < step < size * (3 if any(LK.BLANK.search(_line_text(l)) for q in parts for _, l in q) else 2):
                 pf.line_spacing = Pt(step)
+        if upright and len(lines) > 1 and all(j == " " for j, _ in lines[1:]) and lines is not parts[0]:          # (with some room over it)
+            over = boxes[0][3] - _ends([l for _, l in parts[next(k for k, q in enumerate(parts) if q is lines) - 1]])[-1][3]
+            size = max(sp["size"] for sp in lines[0][1]["spans"])
+            over -= pf.line_spacing.pt if hasattr(pf.line_spacing, "pt") else size * 1.15
+            if 1.5 < over < size * 2:
+                pf.space_before = Pt(over)
+                tall_ += over
         rows = sum(1 for k, (j, l) in enumerate(lines) if not k or j != "\t" and not (upright and abs(l["bbox"][3] - lines[k - 1][1]["bbox"][3]) < 3))
         tall_ += rows * (pf.line_spacing.pt if isinstance(pf.line_spacing, Pt) or hasattr(pf.line_spacing, "pt") else 1.2 * max(sp["size"] for _, l in lines for sp in l["spans"]))
         for li, (join, l) in enumerate(lines):
@@ -770,12 +780,14 @@ def _write_zone(word, zone, W, left, usable):
                     e.set(qn("w:" + n), v)
                 bdr.append(e)
             part.append(bdr)
-        elif c.get("bar") or c.get("after"):        # (its bar, or the line between it and the next)
-            thick, color = c["bar"][:2] if c.get("bar") else c["after"][1:]
-            bdr, e = OxmlElement("w:tcBorders"), OxmlElement("w:left" if c.get("bar") else "w:right")
-            for n, v in (("val", "single"), ("sz", str(min(max(round(thick * 8), 2), 72))), ("space", "0"), ("color", _hex(color))):
-                e.set(qn("w:" + n), v)
-            bdr.append(e)
+        elif c.get("cap") or c.get("bar") or c.get("after"):        # (its bar, at the top or down its side, or the line between it and the next)
+            bdr = OxmlElement("w:tcBorders")
+            for side, look in (("top", c.get("cap")), ("left", c.get("bar")), ("right", c["after"][1:] if c.get("after") else None)):
+                if look:
+                    e = OxmlElement("w:" + side)
+                    for n, v in (("val", "single"), ("sz", str(min(max(round(look[0] * 8), 2), 72))), ("space", "0"), ("color", _hex(look[1]))):
+                        e.set(qn("w:" + n), v)
+                    bdr.append(e)
             part.append(bdr)
         if c["fill"]:
             _shade(part, c["fill"])

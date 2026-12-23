@@ -47,6 +47,9 @@ def panels(page, tables):
             r = _shown(page, d["rect"])
             if d.get("fill") and 1.5 <= r.width <= 9 and abs(r.x0 - p["bbox"].x0) < 1.5 and abs(r.y0 - p["bbox"].y0) < 1.5 and abs(r.y1 - p["bbox"].y1) < 1.5 and d["fill"] != p["fill"]:
                 p["bar"] = (r.width, d["fill"])
+            # (or along its top)
+            elif d.get("fill") and 1.5 <= r.height <= 9 and abs(r.y0 - p["bbox"].y0) < 1.5 and abs(r.x0 - p["bbox"].x0) < 1.5 and abs(r.x1 - p["bbox"].x1) < 1.5 and d["fill"] != p["fill"]:
+                p["cap"] = p.get("cap") or (r.height, d["fill"])
     return sorted((p for p in out if p["line"] or p["fill"] and min(p["fill"]) < 0.985), key=lambda p: -abs(p["bbox"]))
 
 
@@ -354,6 +357,31 @@ def _filled_in(items):
     return items
 
 
+def _parted(items):
+    """The rows of words with something between two of them, or over the last ones: the bars of a chart, each between its
+    name and its value; the line to sign on, over the name of who signs, beside a date. Each becomes a row of cells."""
+    for it in list(items):
+        lines = sorted(it["block"]["lines"], key=lambda l: l["bbox"][0]) if it["kind"] == "text" else []
+        if len(lines) != 2 or any(l["dir"][0] < 0.99 for l in lines) or len(_rows(lines)) > 1:
+            continue
+        p, q = (l["bbox"] for l in lines)
+        high = p[3] - p[1]
+        o = next((o for o in items if o["kind"] == "image" and p[2] - 1 < o["bbox"][0] and o["bbox"][2] < q[0] + 1 and o["bbox"][3] - o["bbox"][1] < high * 2.2
+                  and min(p[3], o["bbox"][3]) - max(p[1], o["bbox"][1]) > high * 0.6), None)
+        rule = next((o for o in items if o["kind"] == "rule" and -3 < q[1] - o["bbox"][3] < 8 and p[2] + 8 < o["bbox"][0] < q[0] + 2 and q[2] - 2 < o["bbox"][2]
+                     and abs(q[0] + q[2] - o["bbox"][0] - o["bbox"][2]) < 8 and 60 < o["bbox"][2] - o["bbox"][0] < 260), None)
+        if rule and any(x is not rule and x["kind"] == "rule" and abs(x["bbox"][1] - rule["bbox"][1]) < 2 for x in items):
+            rule = None                             # (two who sign: _with_names)
+        if not o and not rule:
+            continue
+        one = [dict(it, bbox=list(l["bbox"]), block=dict(it["block"], lines=[l], bbox=tuple(l["bbox"]))) for l in lines]
+        parts = [[one[0]], [o], [one[1]]] if o else [[one[0]], [rule, one[1]]]
+        cells = [{"bbox": _whole(c), "items": c, "fill": None, "line": None} for c in parts]
+        zone = {"kind": "zone", "bbox": list(_whole(sum(parts, []))), "cells": cells}
+        items = [zone if x is it else x for x in items if x is not (o or rule)]
+    return items
+
+
 def _two_sides(items, lines):
     """What is on the left and on the right of a tall line drawn down the page (the columns of a telephone book), as
     the two parts of a zone. lines: uprights()."""
@@ -403,7 +431,7 @@ def arrange(items, boxes, lines=()):
         made = True
     items = _two_sides(items, lines)
     rows = len(items)
-    items = _filled_in(items)
+    items = _parted(_filled_in(items))
     if len(items) != rows:
         items, made = _order(items), True
     bands, k = _with_names(_bands(items)), 0

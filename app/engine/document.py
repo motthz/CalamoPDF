@@ -2027,6 +2027,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 # the boxes to tick drawn between one word and the next
                 from .looks import drawn_bullets
                 ticks = [r for r, sign in drawn_bullets(page) if sign in "☐☑○●■"] if cells else []
+                # (or the bar of a chart)
+                held = [l["ink"] for l in lines]
+                ticks += [r for d in PG.seen(page) if cells and d.get("fill") and min(d["fill"]) < 0.9 for r in [_shown(page, d["rect"])]
+                          if r.height > 4 and r.width > 8 and r.x0 > brect.x0 and r.x1 < brect.x1 and r.height < brect.height * 2 and r.y1 > brect.y0 and not any(r.intersects(q) for q in held)]
                 last = [x + self._measure(page, [(t.rstrip(), *more) if q == len(runs) - 1 else (t, *more) for q, (t, *more) in enumerate(runs)], style) for x, _, runs, _, _ in writers] if ticks else []
                 if any(x < r.x0 < e + 1.5 and y - first["size"] < (r.y0 + r.y1) / 2 < y for (x, y, _), e in zip(ends, last) for r in ticks):
                     raise NoRoom("Il testo non entra nel suo spazio.")

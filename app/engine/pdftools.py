@@ -723,7 +723,8 @@ class PdfToolsMixin:
             if not row or abs(row[0][0] + row[-1][2] - r.x0 - r.x1) > 12 and not left or any(b[0] - a[2] > 12 for a, b in zip(row, row[1:])):
                 return ""
             over = sorted((w for w in words if -3 < r.y1 - w[3] < 30 and w[0] > r.x0 - 12 and w[2] < r.x1 + 12), key=lambda w: w[0])
-            if over and abs(over[0][0] + over[-1][2] - r.x0 - r.x1) < 12:
+            taken = over and any(abs(c.x0 - r.x0) < 3 and abs(c.x1 - r.x1) < 3 and 0 <= over[0][3] - c.y1 < 16 and c.y1 < r.y0 + 2 for c in abreast)      # (the name of the line above)
+            if over and not taken and abs(over[0][0] + over[-1][2] - r.x0 - r.x1) < 12:
                 return ""                           # (it is over the line)
             t = " ".join(w[4] for w in row).strip(" :")[:40]
             return t.strip("()") if t[0] == "(" else t

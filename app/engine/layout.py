@@ -336,7 +336,7 @@ def page_items(session, index, with_background=False):
             fades += LK.fractions(page, written, trects) + (schemes := _schemes(s, page, index, [fitz.Rect(l["bbox"]) for _, b in blocks for l in b["lines"]], trects))
         pictures += [(r, _shot(page, r)) for r in fades]
         if not scan:
-            pictures += [(r, _shot(page, r)) for r in LK.gauges(page, [b for b, _ in blocks] + trects)]
+            pictures += [(r, _shot(page, r)) for r in LK.gauges(page, [b for b, _ in blocks] + trects) + LK.bars(page, [fitz.Rect(l["bbox"]) for _, b in blocks for l in b["lines"]] + trects)]
         said = [_shown(page, sp["bbox"]) for _, b in blocks for l in b["lines"] for sp in l["spans"] if sp["text"].strip()]
         codes = [] if scan else _codes(page, trects, said)
         if not scan:

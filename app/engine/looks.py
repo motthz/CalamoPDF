@@ -69,6 +69,16 @@ def gauges(page, taken):
     return out
 
 
+def bars(page, taken):
+    """The low bars of a chart, one under the other from the same side, of one colour (the high ones are drawings)."""
+    some = {}
+    for d in PG.seen(page, True):
+        r = _shown(page, d["rect"])
+        if d.get("fill") and 5 < r.height < 13 and r.width > 5 and min(d["fill"]) < 0.9 and _solid(d) and not any(r.intersects(t) for t in taken):
+            some.setdefault((round(r.x0), round(r.height), tuple(d["fill"])), []).append(r)
+    return [r for rs in some.values() if len(rs) > 2 and len({round(r.width) for r in rs}) > 2 and all(a.y1 + 1 < b.y0 < a.y1 + 30 for a, b in zip(rs, rs[1:])) for r in rs]
+
+
 def _behind(seen, r, colors):
     """Which of these colours is behind a character (box r)? None for the white of the paper."""
     x0, y0 = max(int(r.x0 * 1.5), 0), max(int(r.y0 * 1.5), 0)
