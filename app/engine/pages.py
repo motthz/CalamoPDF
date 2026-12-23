@@ -1,6 +1,7 @@
 """The geometry of a page: the part of it that is seen, and pages put straight for the functions
 of PyMuPDF that go wrong on pages turned or with their edges cut."""
 import gc
+import os
 import re
 
 import pymupdf as fitz
@@ -788,14 +789,26 @@ def add_toc(doc, src, pages, at):
         pass
 
 
+def carry_files(src, out):
+    """The attachments of src into out; two with the same name both stay."""
+    there = set(out.embfile_names())
+    for name in src.embfile_names():
+        i, new, k = src.embfile_info(name), name, 2
+        stem, ext = os.path.splitext(name)
+        while new in there:
+            new, k = f"{stem} ({k}){ext}", k + 1
+        there.add(new)
+        same = new == name
+        out.embfile_add(new, src.embfile_get(name), filename=i.get("filename") if same else new,
+                        ufilename=i.get("ufilename") if same else new, desc=i.get("description"))
+
+
 def carry_document(src, out, pages=None):
     """What belongs to the whole document, from src to out, rebuilt with the same pages (or with
     `pages` of them): links, attachments, language, page numbers."""
     pages = list(range(len(src))) if pages is None else pages
     _relink(src, out, pages, 0)
-    for name in src.embfile_names():
-        i = src.embfile_info(name)
-        out.embfile_add(name, src.embfile_get(name), filename=i.get("filename"), ufilename=i.get("ufilename"), desc=i.get("description"))
+    carry_files(src, out)
     kind, val = src.xref_get_key(src.pdf_catalog(), "Lang")
     if kind == "string":
         out.xref_set_key(out.pdf_catalog(), "Lang", _raw(kind, val))

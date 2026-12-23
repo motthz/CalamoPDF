@@ -575,13 +575,20 @@ def t_whole():
     ok("estrai: segnalibri e collegamenti", got[4] == ["a 1.1", "a 2", "a 2.1"] and got[5] == [[2], [], [1]] and got[1], got)
     s.merge_pdf(b, 1)
     got = state(s.doc)
-    ok("aggiungi PDF: i suoi segnalibri", got[4] == ["a 1", "a 1.1", "b 1", "b 1.1", "b 2", "b 2.1", "a 2", "a 2.1"] and got[5][2:6] == [[3], [4], [5], [2]], got)
+    ok("aggiungi PDF: i suoi segnalibri", got[4] == ["a 1", "a 1.1", "b 1", "b 1.1", "b 2", "b 2.1", "a 2", "a 2.1"] and got[0] == ["nota.txt", "nota (2).txt"] and got[5][2:6] == [[3], [4], [5], [2]], got)
     res = files.split(a, "libro", WORK, "bookmarks")
     got = [state(p) for p in res["files"]]
     ok("dividi per capitoli: ogni file con i suoi paragrafi", [g[4] for g in got] == [["a 1", "a 1.1"], ["a 2", "a 2.1"]] and got[0][5] == [[1], []], got)
     files.merge([{"src": a, "name": "a.pdf", "pages": "4, 1"}, {"src": b, "name": "b.pdf"}], os.path.join(WORK, "uniti.pdf"))
     got = state(os.path.join(WORK, "uniti.pdf"))
     ok("unisci: segnalibri e collegamenti", got[4] == ["a", "a 1", "a 2.1", "b", "b 1", "b 1.1", "b 2", "b 2.1"] and got[5][0] == [1], got)
+    for x in (a, b):
+        with fitz.open(x) as d:
+            d.embfile_add("dati.xml", os.path.basename(x).encode())
+            d.save(x + ".all.pdf")
+    files.merge([{"src": x + ".all.pdf", "name": x} for x in (a, b)], os.path.join(WORK, "uniti2.pdf"))
+    d = fitz.open(os.path.join(WORK, "uniti2.pdf"))
+    ok("unisci: allegati", {n: d.embfile_get(n) for n in d.embfile_names()} .items() >= {"dati.xml": os.path.basename(a).encode(), "dati (2).xml": os.path.basename(b).encode()}.items(), d.embfile_names())
     files.repair(a, os.path.join(WORK, "riparato.pdf"))
     ok("ripara: niente si perde", state(os.path.join(WORK, "riparato.pdf")) == state(a), state(os.path.join(WORK, "riparato.pdf")))
 

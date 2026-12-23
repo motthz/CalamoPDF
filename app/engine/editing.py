@@ -167,6 +167,7 @@ class EditingMixin:
             self._checkpoint()
             PG.copy_pages(PG.settle(other), list(range(m)), self.doc, at)
             PG.add_toc(self.doc, other, list(range(m)), at)
+            PG.carry_files(other, self.doc)
             self._name_copies(range(at, at + m))
             order = list(range(at)) + [None] * m + list(range(at, n))
             self._reorder(order)
