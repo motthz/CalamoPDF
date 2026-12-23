@@ -1587,6 +1587,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         mid = lambda r, a=0.0, b=W: abs(r.x0 + r.x1 - a - b)                    # noqa: E731
         if q.x0 > W * 0.12 and mid(q) < 4 and any(mid(r) < 6 and r.x0 > W * 0.12 and abs(r.x0 - q.x0) > 2 for r in near):
             return "center"
+        # some lines almost as long as each other that end with the page, far from where the text begins
+        far = [r.x1 for r in texts] + [r.x1 for r in (_shown(page, d["rect"]) for d in PG.drawings(page)) if W * 0.5 < r.width < W * 0.96]
+        if q.x0 > W * 0.6 and any(by(r.x1, q.x1) for r in near) and q.x1 > max(far, default=0) - 1.2:
+            return "right"
         if q.x0 < min((r.x0 for r in texts), default=0) + 1 or any(by(r.x0, q.x0) for r in texts if max(r.y0 - q.y1, q.y0 - r.y1) < q.height * 5 and (r.y0 > q.y0 + 1 or r.y0 < q.y0 - 1)):
             return "left"
         if any(by(r.x0 + r.x1, q.x0 + q.x1) and abs(r.x0 - q.x0) > 2 for r in near):

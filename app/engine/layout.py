@@ -342,6 +342,17 @@ def page_items(session, index, with_background=False):
             seen = drawings + [r for r, _ in pictures]           # (the grid of a chart is in its picture)
             items = [it for it in items if it["kind"] != "rule" or not any(
                 r.contains(fitz.Point((it["bbox"][0] + it["bbox"][2]) / 2, (it["bbox"][1] + it["bbox"][3]) / 2)) for r in seen)]
+        # the photograph of an article, the drawing of a tool: in their cell of the table
+        cells = [c for it in items if it["kind"] == "table" for row in it["cells"] for c in row if c]
+        for r, png in list(pictures):
+            c = next((c for c in cells if (fitz.Rect(c["bbox"]) + (-1.5, -1.5, 1.5, 1.5)).contains(r)), None)
+            if c:
+                c.setdefault("pictures", []).append((r, png))
+                pictures = [p for p in pictures if p[0] is not r]
+        for r in [] if scan else [fitz.Rect(g["bbox"]) for g in s.graphics(index) if g["kind"] == "vector"]:
+            c = next((c for c in cells if not c["text"] and (fitz.Rect(c["bbox"]) + (0.4, 0.4, -0.4, -0.4)).contains(r)), None) if min(r.width, r.height) > 8 else None
+            if c and abs(r) < abs(fitz.Rect(c["bbox"])) * 0.85 and not any(r.intersects(q) for q, _ in c.get("pictures", [])):
+                c.setdefault("pictures", []).append((r, _shot(page, r)))
         pix = None
         if scan or with_background or drawings:
             pix = page.get_pixmap(matrix=fitz.Matrix(ZOOM, ZOOM), alpha=False, annots=False)

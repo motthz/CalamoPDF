@@ -577,8 +577,9 @@ def _entries(page, t):
     tall row are a row each. A column of quantities or prices tells where each begins."""
     n, out, words = t.col_count, [], None
     for row in t.rows:
-        cells = list(row.cells)
-        if n < 3 or not all(cells) or cells[0][3] - cells[0][1] < 24:
+        cells = [c for c in row.cells if c]         # (all from one side to the other: none from the row above, nor down to the next)
+        if len(cells) < 3 or cells[0][3] - cells[0][1] < 24 or any(abs(c[1] - cells[0][1]) > 1.5 or abs(c[3] - cells[0][3]) > 1.5 for c in cells) \
+                or sum(c[2] - c[0] for c in cells) < (t.bbox[2] - t.bbox[0]) * 0.98:
             out.append(row)
             continue
         words = words or [w for w in page.get_text("words") if w[4].strip()]
@@ -601,7 +602,7 @@ def _entries(page, t):
             continue
         tops = [cells[0][1]] + [q[0] - 1 for q in key[1:]] + [cells[0][3]]
         for a, b in zip(tops, tops[1:]):
-            out.append(SimpleNamespace(cells=[(c[0], a, c[2], b) for c in cells]))
+            out.append(SimpleNamespace(cells=[c and (c[0], a, c[2], b) for c in row.cells]))
     return t if len(out) == len(t.rows) else SimpleNamespace(bbox=t.bbox, rows=out, row_count=len(out), col_count=n)
 
 

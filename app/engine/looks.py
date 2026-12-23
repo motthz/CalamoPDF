@@ -298,6 +298,8 @@ def join(before, after):
     before = before.rstrip()
     if re.search(r"[^\W\d_][-\u00ad\u2010]$", before) and after[:1].isalpha():
         return (before[:-1] if after[0].islower() or before[-1] in "\u00ad\u2010" else before), ""      # (\u2010: put there by a browser)
+    if re.search(r"\w[-\u2010]$", before) and after[:1].isdigit():
+        return before, ""                           # a code, some years
     return before, " "
 
 
@@ -1056,7 +1058,7 @@ def _grids(page):
         if len(cells) > 2 and len(cells[0]) > 2 and None in cells[0]:       # a form: its rows of three cells or more, with one of some lines
             for r in cells:
                 own = [c for c in r if c]
-                if sum(bool(c["text"]) for c in own) > 2 and not any("\n" in c["joins"] for c in own) and 1 < max(len(c["lines"]) for c in own) < 5 and max(c["bbox"].y1 for c in own) - min(c["bbox"].y1 for c in own) < 2:
+                if sum(bool(c["text"]) for c in own) > 2 and not any("\n" in c["joins"] and len({round(l[0][1].x0) for l in c["lines"]}) < 2 for c in own) and 1 < max(len(c["lines"]) for c in own) < 5 and max(c["bbox"].y1 for c in own) - min(c["bbox"].y1 for c in own) < 2:
                     box = fitz.Rect(own[0]["bbox"])
                     for c in own:
                         box |= c["bbox"]
@@ -1093,6 +1095,12 @@ def page_text(page):
             for r, _, _ in part:
                 box |= r
             blocks.append((box, part))
+    for box, part in list(blocks):                  # a big title and, far from it on its row, one of some small lines: that goes with the others
+        a, b = part[0], part[-1]
+        if len(part) == 2 and a[2] and b[2] and b[0].x0 - a[0].x1 > box.width * 0.3 and a[0].height > b[0].height * 1.4 and any(
+                q is not part and q[0][0].intersects(box) and abs(q[0][0].x1 - b[0].x1) < 2 and q[-1][0].y1 < b[0].y0 + 2 for _, q in blocks):
+            blocks[next(k for k, q in enumerate(blocks) if q[1] is part)] = (a[0], [a])
+            blocks.append((b[0], [b]))
     for box, rows in _grids(page):                  # cells of some lines each: a row of the table on a line all the same
         inside = lambda r: fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2) in box      # noqa: E731,B023
         blocks = [(b, [l for l in part if not inside(l[0])]) for b, part in blocks]

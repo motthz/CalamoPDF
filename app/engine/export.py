@@ -32,11 +32,12 @@ HAND_FONT = "Segoe Print"
 
 def _tables(page):
     """The tables of a page, in displayed coordinates. (One row alone too, if there is something in
-    its cells: the head of a table that goes on in the next page.)"""
+    its cells: the head of a table that goes on in the next page, or the photographs of some goods.)"""
+    seen = lambda t: sum(any((fitz.Rect(c) + (-1, -1, 1, 1)).contains(i["bbox"]) for i in page.get_image_info()) for c in t.rows[0].cells if c)      # noqa: E731
     try:
         page, _tables.keep = table_page(page)       # the tables read their text from this page
         return [t for t in MK.tables(page) if t.col_count >= 2 and (
-            t.row_count >= 2 or t.bbox[3] - t.bbox[1] < 60 and hasattr(t, "extract") and sum(bool((c or "").strip()) for c in t.extract()[0]) >= 2)]
+            t.row_count >= 2 or (t.bbox[3] - t.bbox[1] < 60 or seen(t) >= 2) and hasattr(t, "extract") and sum(bool((c or "").strip()) for c in t.extract()[0]) >= 2)]
     except Exception:
         return []
 
@@ -486,6 +487,21 @@ def _write_table(word, cells, box, left, line=None):
             if ci == 0 or not any(row[:ci]):
                 tbl.rows[ri].height = Pt(max(min(d["bbox"].height for d in row if d) - 1, 4))      # at least
             para = cell.paragraphs[0]
+            seen = sorted(c.get("pictures", []), key=lambda p: (round(p[0].y0 / 8), p[0].x0))
+            if seen:                                # its picture: over the words, or before them
+                for k, (r, png) in enumerate(seen):
+                    if k:
+                        para.add_run(" ")
+                    _picture(para.add_run(), png, min(r.width, max(q.width - 2 * side_, 6)))
+                mid, over = sum(r.x0 + r.x1 for r, _ in seen) / 2 / len(seen), max(r.y1 for r, _ in seen)
+                para.alignment = WD_ALIGN_PARAGRAPH.CENTER if abs(2 * mid - q.x0 - q.x1) < 4 else None
+                if not c["lines"] or all(over < l[0][1].y1 for l in c["lines"]):
+                    cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+                    if c["lines"]:
+                        para.paragraph_format.space_after = Pt(2)
+                        para = cell.add_paragraph()
+                else:
+                    para.add_run(" ")
             if not c["lines"]:
                 if c["text"]:
                     para.add_run(c["text"])
@@ -512,6 +528,8 @@ def _write_table(word, cells, box, left, line=None):
                 a, z = min(l[0][1].x0 for l in lines) - q.x0, q.x1 - max(l[-1][1].x1 for l in lines)
                 return "center" if a > 6 and abs(a - z) < 3 or a > 2.5 and abs(a - z) < 0.8 else "right" if z <= 12 and a > z + 6 else None
             mode = side(c["lines"])
+            if mode == "center" and "\n" in c["joins"] and side(c["lines"][:1]) is None and side(c["lines"][-1:]) == "right":
+                mode = None
             if mode != "right" and regular and _ends_with(c, [o[ci] for o in cells if len(o) > ci and o[ci] and o[ci]["lines"] and o[ci] is not c]):
                 mode = "right"
             if mode == "center":                    # (as long as its column is wide, but the others begin where it does)
@@ -522,7 +540,7 @@ def _write_table(word, cells, box, left, line=None):
             para.alignment = ALIGN.get(mode)
             if mode is None and regular:            # one set in under the others of its column
                 x = lambda o: min(l[0][1].x0 for l in o["lines"]) - o["bbox"].x0                       # noqa: E731
-                far = x(c) - min(x(o[ci]) for o in cells if len(o) > ci and o[ci] and o[ci]["lines"] and side(o[ci]["lines"], o[ci]["bbox"]) is None)
+                far = x(c) - min((x(o[ci]) for o in cells if len(o) > ci and o[ci] and o[ci]["lines"] and side(o[ci]["lines"], o[ci]["bbox"]) is None), default=x(c))
                 if 3 < far < q.width * 0.4 and "".join(ch[0] for ch in c["lines"][0]).strip()[:1].isalpha():
                     para.paragraph_format.left_indent = Pt(far)
             # a small name on the left and its amount on the right, under it: a paragraph each
