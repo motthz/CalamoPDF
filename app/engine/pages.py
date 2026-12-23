@@ -304,6 +304,29 @@ def drawings(page):
     return out[:len(one[0].get_drawings())]
 
 
+def text(page, kind, flags):
+    """page.get_text() of what is written on the page itself: the words of fields, stamps and
+    text boxes come with those of the page, even in the same line as the label beside them."""
+    if page.first_annot is None and page.first_widget is None:
+        return page.get_text(kind, flags=flags)
+    from pymupdf import mupdf
+    rot = page.rotation
+    if rot:
+        page.set_rotation(0)
+    try:
+        p = page.this.super() if isinstance(page.this, mupdf.PdfPage) else page.this
+        tp = mupdf.FzStextPage(mupdf.fz_bound_page(p))
+        dev = mupdf.fz_new_stext_device(tp, mupdf.FzStextOptions(flags))
+        mupdf.fz_run_page_contents(p, dev, mupdf.FzMatrix(), mupdf.FzCookie())
+        mupdf.fz_close_device(dev)
+    finally:
+        if rot:
+            page.set_rotation(rot)
+    tp = fitz.TextPage(tp)
+    tp.parent = page
+    return page.get_text(kind, textpage=tp)
+
+
 def table_page(page):
     """The page where to look for tables: find_tables() takes comments for lines of a table, and
     on a turned page it changes the page itself. A copy, so, without comments and straight: the

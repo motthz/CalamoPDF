@@ -209,7 +209,7 @@ def page_items(session, index, with_background=False):
                 items.append({"kind": "rule", "bbox": list(r), "width": t, "color": color})
         looks = {tuple(round(v, 1) for v in l["bbox"]): l["chars"] for l in written}
         blocks, turn = [], fitz.Matrix(page.rotation)            # (which way a line goes on the page as it is seen)
-        for b in s._text_blocks(page, LK.FLAGS):
+        for b in s._text_blocks(page, LK.FLAGS, comments=True):
             if b.get("type") != 0:
                 continue
             lines = []

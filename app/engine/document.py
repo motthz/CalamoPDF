@@ -755,11 +755,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                         "parts": [l["bbox"] for l in row], "flows": row[-1]["flows"]})
         return out
 
-    def _text_blocks(self, page, flags=None):
+    def _text_blocks(self, page, flags=None, comments=False):
         """The blocks of the page (get_text "dict"). MuPDF now and then cuts a paragraph in two
         in the middle of a sentence, and takes every line of a centred one for a paragraph:
-        the parts are put together again."""
-        out = [q for b in page.get_text("dict", flags=self.TEXT_FLAGS if flags is None else flags)["blocks"] for q in _apart(b)]
+        the parts are put together again. comments: also what fields and text boxes say."""
+        out = [q for b in (page.get_text("dict", flags=flags) if comments else PG.text(page, "dict", self.TEXT_FLAGS if flags is None else flags))["blocks"] for q in _apart(b)]
         for box, text in self.__dict__.get("_wholes", {}).get(page.xref, []):
             inside = [b for b in out if b.get("type") == 0 and fitz.Point(_middle(_shown(page, b["bbox"]))) in box]
             if len(inside) < 2:
@@ -1301,9 +1301,34 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                         continue                    # this block could not be changed: the next ones still are
                     count += txt.count(term)
                     touched.append(i)
+                n = self._replace_in_comments(self.doc[i], term, repl)
+                if n:
+                    count += n
+                    touched.append(i)
+                    self._touch(i)
             if not touched:
                 self.undo_stack.pop()
             return {"count": count, "info": self.info()}
+
+    def _replace_in_comments(self, page, term, repl):
+        """The same in the filled fields, the text boxes and the notes. How many."""
+        from .pdftools import update_field
+        n = 0
+        for w in list(page.widgets() or []):
+            v = w.field_value
+            if w.field_type != fitz.PDF_WIDGET_TYPE_TEXT or not isinstance(v, str) or term not in v or (w.field_flags or 0) & 1:       # (1: read only)
+                continue
+            w.field_value = v.replace(term, repl)
+            update_field(w)
+            n += v.count(term)
+        for a in list(page.annots()):
+            v = a.info.get("content") or ""
+            if a.type[1] in ("Stamp", "Popup", "Link", "Widget", "Redact") or term not in v:
+                continue
+            a.set_info(content=v.replace(term, repl))
+            a.update()
+            n += v.count(term)
+        return n
 
     # ------------------------------------------------------------------ ink / handwriting
     def _ink_public(self, index):
