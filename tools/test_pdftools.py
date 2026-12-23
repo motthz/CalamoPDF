@@ -1334,6 +1334,23 @@ def t_cell_looks():
     ok("parola aggiunta: come quella prima, non come il link dopo", ink["bene"] == ink["Vedi"] != ink["sito"], ink)
 
 
+def t_text_boxes():
+    """The words of a text box: translated with the page, and never cut when they are more."""
+    d = fitz.open()
+    p = d.new_page(width=600, height=800)
+    p.insert_text((100, 100), "Testo della pagina")
+    a = p.add_freetext_annot((100, 200, 300, 230), "Casella", fontsize=14)
+    d.xref_set_key(a.xref, "RC", "(<p>Casella</p>)")
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    s.translate_into("en", lambda texts, _: ["EN " + t for t in texts])
+    a = s.objects(0)[0]
+    ok("traduzione: anche le caselle di testo", a["content"] == "EN Casella" and s.doc[0].get_text().count("EN ") == 2 and s.doc.xref_get_key(a["id"], "RC")[0] == "null", s.doc[0].get_text())
+    long = "Un testo molto più lungo di prima, che va a capo diverse volte e che nel riquadro di prima non ci sta tutto quanto"
+    s.edit_object(0, a["id"], content=long)
+    ok("casella di testo: si allunga con le parole", "".join(long.split()) in "".join(s.doc[0].get_text().split()) and s.objects(0)[0]["rect"][3] > 260, s.objects(0))
+
+
 def t_as_drawn():
     """Text that cannot be written again the same is moved as it is drawn, and not changed."""
     d = fitz.open()
@@ -1471,7 +1488,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

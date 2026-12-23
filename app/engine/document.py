@@ -1318,8 +1318,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             v = a.info.get("content") or ""
             if a.type[1] in ("Stamp", "Popup", "Link", "Widget", "Redact") or term not in v:
                 continue
-            a.set_info(content=v.replace(term, repl))
-            a.update()
+            PG.rewrite(a, v.replace(term, repl))
             n += v.count(term)
         return n
 

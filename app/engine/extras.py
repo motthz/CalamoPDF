@@ -736,8 +736,16 @@ class ExtrasMixin:
                 data = self.blocks(i)
             blocks = [b for b in data["blocks"] if re.search(r"[^\W\d_]{2}", b["text"])]
             ink = [l for l in data["ink"] if l.get("source") != "unread" and re.search(r"[^\W\d_]{2}", l.get("text") or "")]
-            texts = [b["text"] for b in blocks] + [l["text"] for l in ink]
+            boxes = [(o["id"], o["content"]) for o in self.objects(i) if o["type"] == "FreeText" and re.search(r"[^\W\d_]{2}", o["content"] or "")]
+            texts = [b["text"] for b in blocks] + [l["text"] for l in ink] + [t for _, t in boxes]
             out = translator(texts, target) if texts else []
+            for (oid, old), new in zip(boxes, out[len(blocks) + len(ink):]):
+                if new and new.strip() != old.strip():
+                    with self.lock:
+                        page = self.doc[i]              # (kept: a comment does not keep its page)
+                        PG.rewrite(self._annot_by_id(page, oid), new)
+                        self._touch(i)
+                    done += 1
             for b, new in zip(blocks, out[:len(blocks)]):
                 if not new or new.strip() == b["text"].strip():
                     continue
@@ -748,7 +756,7 @@ class ExtrasMixin:
                     done += 1
                 except Exception:
                     pass
-            for l, new in zip(ink, out[len(blocks):]):
+            for l, new in zip(ink, out[len(blocks):len(blocks) + len(ink)]):
                 if not new or new.strip() == l["text"].strip():
                     continue
                 try:

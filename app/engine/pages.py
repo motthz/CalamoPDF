@@ -253,6 +253,34 @@ def drop(page, xrefs):
     _prune_fields(page.parent)
 
 
+def rewrite(annot, text):
+    """Other words in a comment: also in its formatted copy, that some readers show instead."""
+    doc = annot.parent.parent
+    annot.set_info(content=text)
+    if doc.xref_get_key(annot.xref, "RC")[0] != "null":
+        doc.xref_set_key(annot.xref, "RC", "null")
+    annot.update()
+    if annot.type[1] != "FreeText":
+        return
+    page, first = annot.parent, fitz.Rect(annot.rect)
+    solid = lambda t: len("".join(t.split()))          # noqa: E731
+    fits = lambda: (solid(annot.get_text()) >= solid(text) and all(            # noqa: E731
+        l["bbox"][3] <= annot.rect.y1 + 1 for b in annot.get_text("dict")["blocks"] for l in b.get("lines", [])))
+    if fits() or page.rotation:
+        return
+    for _ in range(40):                                 # a box too low for it: it goes further down
+        r = annot.rect
+        if r.y1 + 8 > page.rect.y1:
+            break
+        annot.set_rect(fitz.Rect(first.x0, first.y0, first.x1, r.y1 + 8))
+        annot.update()
+        if fits():
+            return
+    if solid(annot.get_text()) < solid(text) and annot.rect.y1 + 8 <= page.rect.y1:      # it was not the height
+        annot.set_rect(first)
+        annot.update()
+
+
 def shift(page, xrefs, dx, dy):
     """Move comments and fields as they are, look included, by so much on the screen."""
     doc, m = page.parent, ~ctm(page)

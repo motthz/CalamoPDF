@@ -375,7 +375,7 @@ class EditingMixin:
             a = self._annot_by_id(page, oid)
             self._checkpoint(index)
             if content is not None:
-                a.set_info(content=content)
+                PG.rewrite(a, content)
             if color:
                 c = _hex(color)
                 t = a.type[1]
