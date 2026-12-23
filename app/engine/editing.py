@@ -1228,6 +1228,7 @@ class EditingMixin:
                 if twin is not None:
                     lone[wa[k][0]].remove(twin)
                     still.update((("a", k), ("b", twin)))
+            marks = []
             for _, a0, a1, b0, b1 in ops:
                 was = [w for k, w in enumerate(wa[a0:a1], a0) if ("a", k) not in still]
                 now = [w for k, w in enumerate(wb[b0:b1], b0) if ("b", k) not in still]
@@ -1247,9 +1248,11 @@ class EditingMixin:
                 elif wa and now:
                     # inserted text: mark where it goes on this page
                     near = wa[min(a0, len(wa) - 1)][1]
-                    boxes.append([near.x0 - 2, near.y0, near.x0 + 2, near.y1])
+                    marks.append((now[0][1], [near.x0 - 2, near.y0, near.x0 + 2, near.y1]))
                 if now:
                     added.append(" ".join(w for w, _ in now))
+            # (a word put in the place of another, but written at the end of the file, is already marked)
+            boxes += [q for w, q in marks if not any(w.intersects(b) and min(w.y1, b[3]) - max(w.y0, b[1]) > w.height / 2 for b in boxes)]
             if boxes or added or removed:
                 return {"page": i, "status": "changed", "boxes": boxes, "added": added[:30], "removed": removed[:30]}
         # the same words, or pages without text (scans): compare the pictures
