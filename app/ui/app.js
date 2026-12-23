@@ -41,7 +41,7 @@ async function guarded(fn, busyText) {
     if (busyText) busy(busyText);
     return await fn();
   } catch (e) {
-    toast(e.message || String(e), "err");
+    toast(e.message || String(e), e.message === "Operazione interrotta." ? "" : "err");
   } finally {
     if (busyText) busy(false);
   }
@@ -103,15 +103,20 @@ window.addEventListener("error", e => uiError((e.error && e.error.stack) || e.me
 window.addEventListener("unhandledrejection", e => uiError((e.reason && (e.reason.stack || e.reason.message)) || e.reason));
 // the busy layer stays while any of the operations that asked for it is still running
 let busyCount = 0;
-function busy(text, frac) {
+// stop: how to interrupt it, for what takes long
+let busyStop = null;
+function busy(text, frac, stop) {
   const b = $("#busy");
-  if (text === false) { busyCount = Math.max(0, busyCount - 1); if (!busyCount) b.hidden = true; return; }
+  if (text === false) { busyCount = Math.max(0, busyCount - 1); if (!busyCount) { b.hidden = true; busyStop = null; $("#busyStop").disabled = false; } return; }
+  busyStop = stop || null;
+  $("#busyStop").hidden = !stop;
   if (frac == null) busyCount++;            // a progress update is not a new operation
   b.hidden = false;
   $("#busyText").textContent = text;
   $("#busyBar").style.width = frac == null ? "0" : Math.round(frac * 100) + "%";
   $("#busyBar").parentElement.style.display = frac == null ? "none" : "";
 }
+$("#busyStop").onclick = () => { $("#busyStop").disabled = true; if (busyStop) busyStop(); };
 // Esc is the first button (Annulla), Enter the main one; the keys stay in the window
 function modal(title, text, buttons, input, type) {
   return new Promise(resolve => {
@@ -166,7 +171,7 @@ const MENUS = ["exportMenu", "printMenu", "toolMenu", "styleMenu"];
 // stays inside the window
 document.addEventListener("keydown", e => {
   // Calamo is working: what is typed now would end up in the wrong place
-  if (!$("#busy").hidden && $("#modal").hidden) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+  if (!$("#busy").hidden && $("#modal").hidden) { if (e.key === "Escape" && busyStop) $("#busyStop").click(); e.preventDefault(); e.stopImmediatePropagation(); return; }
   const m = S.pres ? null : topModal();
   if (e.key === "Escape") {
     if (m) { e.preventDefault(); e.stopImmediatePropagation(); return closeModal(m); }
@@ -2052,7 +2057,7 @@ $("#tourSkip").onclick = endTour;
 
 // API used by Python
 window.app = {
-  progress(label, i, n) { busy(`${label}… ${i + 1}/${n}`, (i + 1) / n); },
+  progress(label, i, n) { busy(`${label}… ${i + 1}/${n}`, (i + 1) / n, () => call("stop_job").catch(() => {})); },
   // more.js replaces these with the versions that know about the tabs: look them up when called
   requestClose: () => requestClose(),
   openPath: path => openPath(path),

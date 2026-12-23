@@ -215,9 +215,10 @@ function presentGo(d) {
   const n = Math.min(Math.max(S.pres.i + d, 0), S.pages.length - 1);
   if (n !== S.pres.i) { S.pres.i = n; presentRender(); }
 }
-function presentStart() {
+async function presentStart() {
   if (!S.doc) return;
-  closeEditor(true); closePop();
+  await closeEditor(true); closePop();            // (the slides show what was being written)
+  if (!S.doc) return;
   if (S.sel) selectObj(null);           // the keys of the slides must not reach it
   S.pres = { i: Math.max(S.current, 0) };
   $("#present").hidden = false;
@@ -444,21 +445,23 @@ $("#tableCancel").onclick = $("#tableClose").onclick = closeTable;
 // ---------------------------------------------------------------- OCR, translation, conversions
 async function ocrAll() {
   const n = S.pages.length;
-  let words = 0, read = 0, failed = false;
+  let words = 0, done = 0, failed = false, stopped = false;
+  const stop = () => { stopped = true; call("cancel_analysis").catch(() => {}); };
   try {
-    for (let i = 0; i < n; i++) {
-      busy(`Rendo cercabile il documento… pagina ${i + 1} di ${n}`, i / n);
+    for (let i = 0; i < n && !stopped; i++) {
+      busy(`Rendo cercabile il documento… pagina ${i + 1} di ${n}`, i / n, stop);
       const info = await call("info");
-      if (!(info.analyzed || []).includes(i)) { await call("analyze", i); read++; }
+      if (!(info.analyzed || []).includes(i)) await call("analyze", i);
       const r = await call("make_searchable", i);
-      words += r.written;
+      words += r.written; done++;
     }
-  } catch (e) { failed = true; toast(e.message, "err"); }
+  } catch (e) { failed = true; if (!stopped) toast(e.message, "err"); }
   finally { busy(false); }
   S.inkCache = {};
   await afterChange();
   renderInkList();
-  if (!failed) toast(words ? `Documento cercabile: ${plural(words, "parola aggiunta", "parole aggiunte")} (Ctrl+F per cercare).` : "Il documento era già cercabile.", "ok");
+  if (stopped && done < n) toast(`Interrotto: ${done} ${done === 1 ? "pagina controllata" : "pagine controllate"} su ${n}, ${plural(words, "parola aggiunta", "parole aggiunte")}.`);
+  else if (!failed) toast(words ? `Documento cercabile: ${plural(words, "parola aggiunta", "parole aggiunte")} (Ctrl+F per cercare).` : "Il documento era già cercabile.", "ok");
 }
 async function translateDoc() {
   const lang = $("#trLang").value;

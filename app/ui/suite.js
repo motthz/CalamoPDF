@@ -877,9 +877,11 @@ async function printDoc() {
   }
   const area = $("#printArea");
   area.innerHTML = "";
+  let stopped = false;
   try {
     for (let k = 0; k < pages.length; k++) {
-      busy(`Preparo la stampa… ${k + 1}/${pages.length}`, (k + 1) / pages.length);
+      if (stopped) throw new Error("Operazione interrotta.");
+      busy(`Preparo la stampa… ${k + 1}/${pages.length}`, (k + 1) / pages.length, () => { stopped = true; });
       const P = S.pages[pages[k]];
       const img = new Image();
       img.src = await call("render", P.i, 2.4, "jpeg");
@@ -887,7 +889,7 @@ async function printDoc() {
       await img.decode().catch(() => {});
       area.appendChild(img);
     }
-  } catch (e) { busy(false); area.innerHTML = ""; return toast(e.message, "err"); }
+  } catch (e) { busy(false); area.innerHTML = ""; return toast(e.message, stopped ? "" : "err"); }
   busy(false);
   document.body.classList.add("printing");
   let done = false;
@@ -943,7 +945,7 @@ $("#batchGo").onclick = () => guarded(async () => {
   const r = await call("batch_run", BT.items.map(it => it.path), a, opts);
   busy(false);
   if (!r) return;
-  $("#batchResults").innerHTML = `<p class="small"><b>${r.ok} di ${r.total}</b> file elaborati.</p>` + r.results.map(x =>
+  $("#batchResults").innerHTML = `<p class="small"><b>${r.ok} di ${r.total}</b> file elaborati${r.results.length < r.total ? ": interrotto prima della fine" : ""}.</p>` + r.results.map(x =>
     `<div class="bres ${x.ok ? "ok" : "bad"}"><i>${x.ok ? "✓" : "!"}</i><span>${esc(x.name)}</span><small>${esc(x.ok ? x.note || "fatto" : x.error)}</small></div>`).join("")
     + `<button class="btn ghost sm" id="batchFolder"><svg><use href="#i-open"/></svg>Apri la cartella</button>`;
   $("#batchFolder").onclick = () => call("reveal", r.folder);

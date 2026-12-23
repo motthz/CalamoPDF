@@ -68,8 +68,11 @@ def _dialog_kind(name):
 UNLOCKED = {"tabs", "dirty_tabs", "boot", "check_update", "download_update", "progress", "restart_to_update",
             "open_release_page", "install_pending_update", "set_settings", "minimize", "toggle_maximize", "close",
             "analyze", "mark_ink", "cancel_analysis", "model_status", "model_download", "open_url", "reveal",
-            "languages_translate", "translate_doc", "log_error", "print_now", "printer",
+            "languages_translate", "translate_doc", "log_error", "stop_job", "print_now", "printer",
             "export_docx", "export_xlsx", "export_other", "image_base", "learn_page"}
+
+
+STOPPED = "Operazione interrotta."          # (app.js knows it: not an error)
 
 
 def safe(fn):
@@ -113,6 +116,7 @@ class Api:
         self._closing_ok = False
         self._max = False
         self._restore_rect = None
+        self._stop = False              # the user stopped the long work in progress (stop_job)
         self._cancel_gen = 0             # bumped to stop the page readings in progress
         self._model = {"downloading": False, "progress": 0.0, "error": None}
         # the dictionary takes a moment to load: do it now, not on the first page read
@@ -206,8 +210,17 @@ class Api:
 
     def _progress(self, label):
         def cb(i, n):
+            if self._stop:
+                raise RuntimeError(STOPPED)
             self._js(f"app.progress({json.dumps(label)}, {i}, {n})")
         return cb
+
+    @safe
+    def stop_job(self):
+        """Stop the long work in progress (export, translation, print, reading) at its next page."""
+        self._stop = True
+        self._cancel_gen += 1
+        return True
 
     def _remember(self, path):
         rec = [p for p in self._settings.get("recent", []) if p != path and os.path.exists(p)]
@@ -621,6 +634,7 @@ class Api:
     def translate_doc(self, target):
         """A translated copy of the document, in a new tab (the original is not touched)."""
         import copy
+        self._stop = False
         src = self._s
         with src.lock:
             data = src.doc.tobytes()
@@ -795,14 +809,16 @@ class Api:
         handwriting reader too), so their text is exported as text and not as a picture.
         Pages with a text layer of their own (a scanner's OCR) are left as they are."""
         s = self._s
+        self._stop = False
         with PDF_LOCK:
             todo = [i for i in range(len(s.doc)) if i not in s.ink and s._is_scan(s.doc[i])
                     and len(s.doc[i].get_text("text").strip()) < 20]
         reader, lang = self._reader(), self._settings.get("ocrLang") or None
+        progress = self._progress("Lettura delle pagine scansionate")
         for k, i in enumerate(todo):
-            self._js(f"app.progress({json.dumps('Lettura delle pagine scansionate')}, {k}, {len(todo)})")
+            progress(k, len(todo))
             try:
-                s.analyze(i, lang, reader=reader)
+                s.analyze(i, lang, reader=reader, cancelled=lambda: self._stop)
             except Exception:
                 traceback.print_exc()          # a page that cannot be read is exported as it is
         return len(todo)
@@ -941,6 +957,7 @@ class Api:
     @safe
     def save_pdfa(self):
         path = self._pick_save(f"{self._base()} - PDF-A.pdf")
+        self._stop = False
         return self._s.save_pdfa(path, self._progress("Creazione del PDF/A")) if path else None
 
     @safe
@@ -1031,7 +1048,8 @@ class Api:
         if not res:
             return None
         folder = res[0] if isinstance(res, (list, tuple)) else res
-        return BATCH.run(paths, action, opts or {}, folder, self._progress("Elaborazione dei file"))
+        self._stop = False
+        return BATCH.run(paths, action, opts or {}, folder, self._progress("Elaborazione dei file"), lambda: self._stop)
 
     @safe
     def reveal(self, path):
@@ -1186,6 +1204,7 @@ class Api:
         s = self._s
         if not s.doc:
             return None
+        self._stop = False
         todo = list(range(len(s.doc))) if pages in (None, "all") else [int(p) for p in pages]
         name = printing.print_pages(s.doc, todo, s.info()["name"], progress=self._progress("Stampa"))
         return {"printer": name, "pages": len(todo)}
