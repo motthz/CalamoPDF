@@ -118,14 +118,16 @@ function busy(text, frac, stop) {
 }
 $("#busyStop").onclick = () => { $("#busyStop").disabled = true; if (busyStop) busyStop(); };
 // Esc is the first button (Annulla), Enter the main one; the keys stay in the window
+// (type "lines": what is asked may have more lines, Maiusc+Invio starts one)
 function modal(title, text, buttons, input, type) {
   return new Promise(resolve => {
     if (S.modalDone) S.modalDone(buttons[0] && buttons[0][1]);     // never two questions at once
     $("#modalTitle").textContent = title;
     $("#modalText").textContent = text;
-    const inp = $("#modalInput");
+    const inp = $(type === "lines" ? "#modalText2" : "#modalInput");
+    $("#modalInput").hidden = $("#modalText2").hidden = true;
     inp.hidden = input == null;
-    inp.type = type || "text";
+    if (type !== "lines") inp.type = type || "text";
     inp.setAttribute("aria-label", title);
     inp.value = input || "";
     const box = $("#modalActions");
@@ -148,8 +150,8 @@ function modal(title, text, buttons, input, type) {
     });
     $("#modal").hidden = false;
     if (input != null) {
-      inp.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") done(true); };
-      setTimeout(() => { inp.focus(); inp.select(); }, 30);
+      inp.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); done(true); } };
+      setTimeout(() => { inp.focus(); if (type === "lines" && input) inp.setSelectionRange(input.length, input.length); else inp.select(); }, 30);
     } else ($(".primary", box) || box.lastElementChild).focus();
   });
 }

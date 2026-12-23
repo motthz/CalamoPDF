@@ -242,7 +242,7 @@ function toolClick(P, e, pt) {
   return S.tool === "redact" || S.tool === "select";
 }
 async function addNote(P, pt) {
-  const text = await modal("Nuova nota", "Scrivi il commento: comparirà come un'icona sulla pagina.", [["Annulla", false, "ghost"], ["Aggiungi", true, "primary"]], "");
+  const text = await modal("Nuova nota", "Scrivi il commento: comparirà come un'icona sulla pagina. Maiusc+Invio va a capo.", [["Annulla", false, "ghost"], ["Aggiungi", true, "primary"]], "", "lines");
   if (!text) return;
   await guarded(async () => objectsChanged(P, await call("add_note", P.i, pt.x, pt.y, text, annColor())));
 }
@@ -253,7 +253,7 @@ $("#pages").addEventListener("dblclick", async e => {
   if (o && o.src === "annot" && !PICTURE_TYPES.includes(o.type)) editNote(P.i, o);
 });
 async function editNote(page, o) {
-  const text = await modal(`Modifica: ${o.label}`, "Il testo del commento.", [["Annulla", false, "ghost"], ["Salva", true, "primary"]], o.content || "");
+  const text = await modal(`Modifica: ${o.label}`, "Il testo del commento. Maiusc+Invio va a capo.", [["Annulla", false, "ghost"], ["Salva", true, "primary"]], (o.content || "").replace(/\r\n?/g, "\n"), "lines");
   if (text == null) return;
   await guarded(async () => objectsChanged(pageOf(page), await call("edit_object", page, o.id, text)));
 }
@@ -317,15 +317,15 @@ $("#sigCancel").onclick = () => { $("#sigModal").hidden = true; };
   const c = $("#sigCanvas"), g = c.getContext("2d");
   let last = null;
   const at = e => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) * c.width / r.width, (e.clientY - r.top) * c.height / r.height]; };
-  c.addEventListener("pointerdown", e => { c.setPointerCapture(e.pointerId); last = at(e); });
-  c.addEventListener("pointermove", e => {
-    if (!last) return;
-    const p = at(e);
+  // (a tap leaves a dot: the one of an "i")
+  c.addEventListener("pointerdown", e => { c.setPointerCapture(e.pointerId); last = at(e); draw(e, last); });
+  c.addEventListener("pointermove", e => { if (last) draw(e, at(e)); });
+  const draw = (e, p) => {
     g.strokeStyle = "#14213d"; g.lineCap = g.lineJoin = "round";
     g.lineWidth = 2.2 + 1.6 * (e.pressure && e.pointerType === "pen" ? e.pressure : 0.5);
-    g.beginPath(); g.moveTo(last[0], last[1]); g.lineTo(p[0], p[1]); g.stroke();
+    g.beginPath(); g.moveTo(last[0], last[1]); g.lineTo(p[0] + 0.01, p[1]); g.stroke();       // (a line of no length is not drawn)
     last = p; sigInk = true;
-  });
+  };
   const end = () => { last = null; };
   c.addEventListener("pointerup", end); c.addEventListener("pointercancel", end);
 })();

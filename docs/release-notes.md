@@ -58,6 +58,8 @@
 - **Confronta con un'altra versione**: nelle pagine a colonne segnava quasi tutto come cambiato, anche confrontando un file con se stesso, e vedeva differenze finte nelle parole con «fi» e «fl». Ora segna solo ciò che è cambiato davvero.
 - **Tasto destro dove si scrive**: *Taglia, Copia, Incolla, Seleziona tutto* nei campi e nel testo della pagina che si sta modificando (prima nei campi non succedeva nulla, e nel testo si apriva il menu della pagina).
 - **Ctrl + rotellina** sulle miniature e sui pannelli non ingrandisce più tutta la finestra.
+- **Note su più righe**: scrivendo o correggendo un commento gli a capo restano (*Maiusc+Invio*); prima correggere una nota di più righe le incollava in una sola.
+- **Firma disegnata**: un tocco lascia un punto, quello della “i”.
 - **Interrompi**: i lavori lunghi (rendere cercabile, esportare, tradurre, stampare, elaborare più file) si possono fermare con un pulsante o con Esc; prima la finestra restava bloccata fino alla fine.
 - **Lettura ad alta voce**: legge anche le risposte scritte nei campi di un modulo e le caselle di testo; cambiando velocità o voce ripete il paragrafo invece di saltarne uno; dopo una pausa seguita da stop non resta muta.
 - **Lettura ad alta voce ed esportazione del testo**: con tre colonne la lettura saltava da una all'altra a ogni riga, e una colonna di paragrafi corti si mescolava a quella accanto. Ora le colonne si leggono una dopo l'altra.
