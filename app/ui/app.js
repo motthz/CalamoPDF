@@ -507,6 +507,7 @@ async function loadPage(P, force) {
     P.dataV = P.v;
     try {
       const d = await call("blocks", P.i);
+      if (stale(P)) return;                       // another document is open by now
       P.data = d;
       S.inkCache[P.i] = d.ink;
       drawOverlay(P);
