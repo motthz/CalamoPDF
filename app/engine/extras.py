@@ -460,7 +460,7 @@ class ExtrasMixin:
     def _things(self, page):
         """[(displayed box, xref, kind)] of what lies on the page besides text and drawings:
         "image", "solid" (fields, text boxes, stamps), "mark" (the other comments)."""
-        out = [(fitz.Rect(o["rect"]), o["id"], "image" if o["src"] == "image" else "solid" if o["type"] in ("FreeText", "Stamp", "signature") else "mark")
+        out = [(fitz.Rect(o["rect"]) if o["src"] == "image" else PG.place(page, o["id"]), o["id"], "image" if o["src"] == "image" else "solid" if o["type"] in ("FreeText", "Stamp", "signature") else "mark")
                for o in self.objects(page.number)]
         return out + [(_shown(page, w.rect), w.xref, "solid") for w in page.widgets() or []]
 

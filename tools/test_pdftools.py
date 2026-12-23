@@ -1409,6 +1409,34 @@ def t_highlight_follows():
         ok("evidenziazione tolta con le parole", under() == [], under())
 
 
+def t_box_with_notes():
+    """A box dragged or stretched takes with it what lies inside: highlights, notes, stamps, text boxes."""
+    from engine import pages as PG
+    for rot in (0, 90):
+        d = fitz.open()
+        p = d.new_page(width=600, height=800)
+        p.draw_rect((60, 100, 300, 220), fill=(0.9, 0.95, 1))
+        p.insert_text((70, 130), "Testo nel riquadro", fontsize=12)
+        p.add_highlight_annot(p.search_for("riquadro"))
+        p.add_freetext_annot((70, 150, 200, 170), "casella")
+        p.add_text_annot((250, 110), "nota")
+        p.add_stamp_annot((200, 170, 290, 210))
+        p.add_rect_annot((350, 100, 400, 150))
+        p.set_rotation(rot)
+        s = Session()
+        s.open_bytes(d.tobytes(), "x.pdf")
+        box = lambda: fitz.Rect(next(g for g in s.graphics(0) if g["kind"] == "vector")["bbox"])      # noqa: E731,B023
+        where = lambda: {a.type[1]: PG.place(s.doc[0], a.xref) for a in s.doc[0].annots()}            # noqa: E731,B023
+        w0, b0 = where(), box()
+        s.move_graphic(0, next(g for g in s.graphics(0) if g["kind"] == "vector"), -20 if rot else 40, 200)
+        w1, b1 = where(), box()
+        dx, dy = b1.x0 - b0.x0, b1.y0 - b0.y0
+        gone = [k for k in w0 if k != "Square" and max(abs(u - v) for u, v in zip(w1[k], w0[k] + (dx, dy, dx, dy))) > 0.5]
+        ok(f"riquadro trascinato con quello che ha dentro ({rot}°)", not gone and dy > 100 and max(abs(u - v) for u, v in zip(w0["Square"], w1["Square"])) < 0.1, (gone, dx, dy))
+        s.resize_graphic(0, next(g for g in s.graphics(0) if g["kind"] == "vector"), [b1.x0 - 100, b1.y0, b1.x1, b1.y1 + 60])
+        ok(f"riquadro allargato con quello che ha dentro ({rot}°)", all(r in box() + (-2, -2, 2, 2) for k, r in where().items() if k != "Square"), (box(), where()))
+
+
 def t_as_drawn():
     """Text that cannot be written again the same is moved as it is drawn, and not changed."""
     d = fitz.open()
@@ -1546,7 +1574,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

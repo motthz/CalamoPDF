@@ -281,6 +281,13 @@ def rewrite(annot, text):
         annot.update()
 
 
+def place(page, xref):
+    """The box of a comment on the screen, as the file says it (the icon of a note is drawn
+    upright, so a little beside it, on a turned page)."""
+    v = [float(n) for n in re.findall(r"-?\d*\.?\d+", page.parent.xref_get_key(xref, "Rect")[1])]
+    return (fitz.Rect(v[:4]) * ctm(page)).normalize()
+
+
 def shift(page, xrefs, dx, dy):
     """Move comments and fields as they are, look included, by so much on the screen."""
     carry(page, xrefs, fitz.Matrix(1, 0, 0, 1, dx, dy))

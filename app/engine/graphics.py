@@ -696,6 +696,17 @@ class GraphicsMixin:
         for r, xref, png, turn in pngs:
             nx = page.insert_image(_map_drawn(page, f, fitz.Rect(r)), stream=_fresh(png), keep_proportion=False, rotate=turn)
             tag_image(self.doc, nx, image_role(self.doc, xref) or "Graphic")
+        still = abs(f.sx - 1) < 1e-3 and abs(f.sy - 1) < 1e-3
+        for o in self.objects(index):                   # notes, text boxes and stamps inside it
+            if o["src"] != "annot":
+                continue
+            r = PG.place(page, o["id"])
+            if _inside(r, box + (-1.5, -1.5, 1.5, 1.5)):
+                to = f.rect(r)
+                if still or o["type"] in ("Text", "FileAttachment"):
+                    PG.shift(page, [o["id"]], to.x0 - r.x0, to.y0 - r.y0)
+                else:
+                    PG.carry(page, [o["id"]], f.matrix)
         for w in fields:
             _place_field(page, w, f)
         tws = []
