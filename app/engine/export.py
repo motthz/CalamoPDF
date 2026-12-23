@@ -302,8 +302,6 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
                 else:
                     pf.tab_stops.add_tab_stop(Pt(l["bbox"][0] - left))
             pieces = LK.runs(l["chars"]) if l.get("chars") else [(LK.plain(sp["text"]), sp, (False, False, None)) for sp in l["spans"]]
-            if l.get("chars") and l["chars"][-1][0] == "\t" and pieces:           # (a blank up to the end of the line)
-                pieces[-1] = (pieces[-1][0].rstrip() + (" \t" if l["chars"][-2:][0][0].isspace() else "\t"), *pieces[-1][1:])
             if li:
                 if join == " ":
                     _join(para, pieces)
@@ -324,12 +322,16 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
 
 
 def _blanks(chars, pf, left, usable):
-    """The blanks to fill in of a line ("nome ________ nato a ______"): each one a tab with a line, that ends where it did."""
+    """The blanks to fill in of a line ("nome ________ nato a ______"): each one before other words is a
+    tab with a line, that ends where it did."""
+    chars = chars[:next(n for n in range(len(chars), 0, -1) if not chars[n - 1][0].isspace())]
     text, out, last = "".join(c[0] for c in chars), [], 0
     if len(text) != len(chars) or "\t" in text:
         return chars
     for m in re.finditer(r"_{6,}", text):
         c, end = chars[m.start()], chars[m.end() - 1][1].x1
+        if m.end() == len(text):                        # the last one is as it was, a little shorter if it may not fit
+            return out + chars[last:m.end() - (2 if end - left > usable - 12 else 0)]
         out += [*chars[last:m.start()], ("\t", fitz.Rect(c[1].x0, c[1].y0, end, c[1].y1), *c[2:])]
         pf.tab_stops.add_tab_stop(Pt(min(end - left, usable - 1)), WD_TAB_ALIGNMENT.LEFT, WD_TAB_LEADER.LINES)
         last = m.end()

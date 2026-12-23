@@ -3836,7 +3836,7 @@ def t_form_in_word():
     d = fitz.open()
     p = d.new_page()
     p.insert_text((60, 60), "Il sottoscritto" + "_" * 50, fontsize=12)
-    p.insert_text((60, 86), "nato a" + "_" * 25 + "il" + "_" * 28, fontsize=12)
+    p.insert_text((60, 86), "nato a" + "_" * 25 + "il" + "_" * 28 + " ", fontsize=12)
     p.insert_text((60, 140), "Matricola", fontsize=12)
     p.draw_line((130, 143), (300, 143), width=0.7)
     w = fitz.TextWriter(p.rect)
@@ -3859,9 +3859,9 @@ def t_form_in_word():
     export.to_docx(s, P("modulo.docx"))
     word = Document(P("modulo.docx"))
     said = [q.text for q in word.paragraphs if q.text.strip()]
-    assert "Il sottoscritto\t" in said and "nato a\til\t" in said, said
+    assert any(re.fullmatch("Il sottoscritto_+", t) for t in said) and any(re.fullmatch("nato a\til_+", t) for t in said), said
     leaders = [len(q.paragraph_format.tab_stops) for q in word.paragraphs if q.text.startswith("nato")]
-    assert leaders == [2], leaders
+    assert leaders == [1], leaders
     assert any(re.match(r"Matricola\s+_+", t) for t in said), said
 
 
