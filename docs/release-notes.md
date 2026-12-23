@@ -66,7 +66,7 @@
 - **Importi dopo i puntini**: ogni riga resta una riga in Word, in Excel l'importo ha la sua cella, e quando si corregge una voce i puntini si accorciano da soli perché gli importi restino in colonna.
 - **Segnalibri dai titoli**: non sono più proposti come titoli "Totale" col suo importo, il nome di una voce con la descrizione accanto e gli indirizzi web.
 - **Dati sensibili**: la partita IVA o il codice fiscale di un'azienda non sono più segnalati come telefono.
-- **Riconoscimento dei campi**: non diventano più campi i puntini prima di un importo, la riga sopra le note, le linee di un grafico, i bordi delle righe di una tabella e i disegni in una cornice; le righe di firma prendono il nome scritto sotto e le caselle solo la loro scelta.
+- **Riconoscimento dei campi**: non diventano più campi i puntini prima di un importo, la riga sopra le note, le linee di un grafico, i bordi delle righe di una tabella e i disegni in una cornice; le righe di firma prendono il nome scritto sotto e le caselle solo la loro scelta. Trovati anche le date in tre parti (giorno, mese, anno), le caselle colorate con gli angoli tondi e le righe dentro un riquadro.
 - **Confronto**: una parola sostituita è segnata una volta sola, al suo posto, e non anche in fondo alla pagina.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.

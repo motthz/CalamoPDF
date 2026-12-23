@@ -593,7 +593,7 @@ class PdfToolsMixin:
             for k in range(1, wide):
                 rows = [(r, f) for r, f in zip(t["rows"], full) if len(r) > k and r[k]]
                 if rows and all(f[k - 1] and not f[k] for r, f in rows):
-                    out += [(r[k] + (1.5, 1.5, -1.5, -1.5), None) for r, f in rows if r[k].width >= 30 and r[k].height >= 10]
+                    out += [(r[k] + (1.5, 1.5, -1.5, -1.5), " ".join(w[4] for w in said if (fitz.Point(w[0] + w[2], w[1] + w[3]) / 2) * page.rotation_matrix in r[k - 1]).strip(" :.*")[:40] or None) for r, f in rows if r[k].width >= 30 and r[k].height >= 10]
         return out
 
     def _detect_on(self, index):
@@ -635,6 +635,12 @@ class PdfToolsMixin:
                 x = w[0]
             if out and out[-1].endswith("(") and r.width < 50 and any(w[4].startswith(")") and 0 <= w[0] - r.x1 + 2 < 8 and min(w[3], r.y1) > max(w[1], r.y0) for w in words):
                 return "Provincia"                      # nato a ______ (__)
+            if len(out) > 1 and re.fullmatch(r"\d{1,2}[.)]", out[0]):
+                del out[0]                          # the number of the question
+            if out in (["/"], ["."], ["-"]):        # ___/___/____
+                before = max(((c, name) for k, c, name in cands if k == "text" and abs(c.y1 - r.y1) < 3 and 0 <= r.x0 - c.x1 < 14), key=lambda q: q[0].x1, default=None)
+                if before and before[1]:
+                    return before[1][:-6].strip() + " (anno)" if before[1].endswith(" (mese)") else f"{before[1][:33]} (mese)"
             return " ".join(out).strip(" :;,-.").lstrip(") ").rstrip("( ")[:40]
 
         def label_right(r):
@@ -648,7 +654,7 @@ class PdfToolsMixin:
                 row = [w for w in row if abs((w[1] + w[3]) - (near[1] + near[3])) < near[3] - near[1]]
             out, x = [], r.x1
             for w in row:
-                if w[0] - x > (20 if not out else 8) or len(out) >= 5 or w[4][0] in CHECK_CHARS:
+                if w[0] - x > (20 if not out else 8) or len(" ".join(out)) > 40 or w[4][0] in CHECK_CHARS:
                     break
                 out.append(w[4])
                 x = w[2]
@@ -666,18 +672,23 @@ class PdfToolsMixin:
             if not above:
                 return ""
             y = above[0][3]
+            ticks = [c.x1 for k, c, _ in cands if k == "checkbox" and c.y0 < y < c.y1 + 6]
+            if ticks and any(w[0] > max(ticks) for w in above):         # after the last box to tick
+                above = [w for w in above if w[0] > max(ticks)]
             return " ".join(w[4] for w in sorted([w for w in above if abs(w[3] - y) < 3], key=lambda w: w[0])).strip(" :")[:40]
 
         def label_below(r):
             """The name in the middle under the line of a signature."""
             row = sorted((w for w in words if -2 < w[1] - r.y1 < 9 and w[0] > r.x0 - 12 and w[2] < r.x1 + 12), key=lambda w: (round(w[3] / 3), w[0]))
             row = [w for w in row if abs(w[3] - row[0][3]) < 3]
-            if not row or abs(row[0][0] + row[-1][2] - r.x0 - r.x1) > 12 or any(b[0] - a[2] > 12 for a, b in zip(row, row[1:])):
+            left = row and abs(row[0][0] - r.x0) < 3 and len(row) < 6 and row[-1][2] < r.x1 and row[0][4][0].isalpha()
+            if not row or abs(row[0][0] + row[-1][2] - r.x0 - r.x1) > 12 and not left or any(b[0] - a[2] > 12 for a, b in zip(row, row[1:])):
                 return ""
             over = sorted((w for w in words if -3 < r.y1 - w[3] < 30 and w[0] > r.x0 - 12 and w[2] < r.x1 + 12), key=lambda w: w[0])
             if over and abs(over[0][0] + over[-1][2] - r.x0 - r.x1) < 12:
                 return ""                           # (it is over the line)
-            return " ".join(w[4] for w in row).strip(" :()")[:40]
+            t = " ".join(w[4] for w in row).strip(" :")[:40]
+            return t.strip("()") if t[0] == "(" else t
 
         def label(r):
             """Beside it, above it where it begins, or on its row further to the left."""
@@ -725,7 +736,7 @@ class PdfToolsMixin:
                                 r = fitz.Rect(chars[k]["bbox"])
                                 for ch in chars[k:j]:
                                     r |= fitz.Rect(ch["bbox"])
-                                if r.width >= (10 if within else 15 if c == "_" else 24):
+                                if r.width >= (10 if within else 15):
                                     box = fitz.Rect(r.x0, base - size * 1.05, r.x1, base + size * 0.3)
                                     cands.append(("text", box, label_left(box) or (label_above(box) if c == "_" or not "".join(q["c"] for q in chars).strip(" ._\u2026") else "")))
                             k = j
@@ -754,6 +765,9 @@ class PdfToolsMixin:
                 straight = sum(max(abs(i[1].x - i[2].x), abs(i[1].y - i[2].y)) for i in d["items"] if i[0] == "l")
                 if "s" in d["type"] and straight > (r.width + r.height) * 1.5 and any(i[0] == "c" for i in d["items"]) and not (d.get("fill") and sum(d["fill"][:3]) < 2.4):
                     boxes.append(r)
+                elif d["type"] == "f" and straight > (r.width + r.height) * 1.5 and 12 <= r.height <= 34 and r.width >= 40 and min(d["fill"][:3]) > 0.8 \
+                        and any(abs(w[0] - r.x0) < 6 and -1 < r.y0 - w[3] < 8 for w in words):
+                    boxes.append(r)                             # a coloured box, with its name over it
                 continue
             for it in _sides_as_box(d["items"]):
                 if it[0] == "l":
@@ -846,12 +860,15 @@ class PdfToolsMixin:
             # a line under some text is an underline: the place is taken
             if any(_overlaps(t, box, 0.25) for t in text_boxes):
                 continue
-            if x1 - x0 > page.rect.width * 0.7 and not label_left(box) \
+            if x1 - x0 > page.rect.width * 0.7 and not label_left(box) and not any(f.x0 < x0 - 3 and x1 + 3 < f.x1 and f.y0 < y - 12 and y + 3 < f.y1 for f in boxes) \
                     and not any(abs(h[0] - x0) < 3 and abs(h[1] - x1) < 3 and 8 < abs(h[2] - y) < 45 for h in whole) \
                     and not any(w[4].endswith(":") and 0 <= y - w[3] < 30 for w in words):
                 continue                                # from side to side, alone: it divides the page
             cands.append(("text", box, label(box)))
 
+        for k, (kind, c, name) in enumerate(cands):
+            if not name:                            # the box of a cell far from its name
+                cands[k] = kind, c, next((n for r, n in cells if n and fitz.Point((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2) in r), "")
         cands += [("text", r, name or label_left(r, 160)) for r, name in cells if not any(fitz.Point((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2) in r for _, c, _ in cands)]
 
         out = []
