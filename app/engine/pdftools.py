@@ -1734,37 +1734,35 @@ class PdfToolsMixin:
             return self.info()
 
     # ================================================================== digital signatures
-    def _signed_bytes(self):
+    def _signed_bytes(self, to_sign=False):
         """The bytes the signatures refer to: the file on disk when nothing changed (it must
         not be rewritten, or the signatures already in it would break)."""
-        if self.path and not self.dirty and os.path.exists(self.path) and not getattr(self, "_password", None):
+        if self.path and not self.dirty and os.path.exists(self.path) and not (to_sign and self.repaired):
             with open(self.path, "rb") as f:
                 return f.read()
-        return self.doc.tobytes(garbage=1, deflate=True, encryption=fitz.PDF_ENCRYPT_NONE)
+        return self.doc.tobytes(garbage=1, deflate=True, **self._crypt())
 
     def sign_digital(self, out_path, cert_path, password, index=0, rect=None, field=None, reason="",
                      location="", tsa_url=""):
         """Sign with a certificate into a new file (rect in displayed coordinates)."""
         from . import signing
         with self.lock:
-            box = None
+            box, data = None, self._signed_bytes(to_sign=True)
             if not field:
                 if not rect:
                     raise RuntimeError("Trascina sulla pagina il riquadro della firma.")
-                page = self.doc[int(index)]
                 r = fitz.Rect(rect)
                 if r.width < 40 or r.height < 18:
                     raise RuntimeError("Il riquadro della firma è troppo piccolo.")
-                # displayed -> PDF user space (origin bottom left)
-                from .pages import ctm
-                u = r * ~ctm(page)
-                u.normalize()
-                box = (u.x0, u.y0, u.x1, u.y1)
+                # displayed -> the coordinates of the file, that may count in units of its own (see PG.settle)
+                with fitz.open(stream=data, filetype="pdf") as d:
+                    if d.needs_pass:
+                        d.authenticate(getattr(self, "_password", None) or "")
+                    box = tuple((r * ~PG.ctm(d[int(index)])).normalize())
             turn = self.doc[int(index)].rotation
-            data = self._signed_bytes()
         return signing.sign(data, out_path, cert_path, password, page=int(index), box=box, field=field,
                             reason=reason, location=location, tsa_url=tsa_url,
-                            page_turn=turn)
+                            page_turn=turn, opened=getattr(self, "_password", None) or "")
 
     def verify_signatures(self):
         from . import signing
@@ -1772,4 +1770,4 @@ class PdfToolsMixin:
             data = self._signed_bytes()
             if b"/ByteRange" not in data:
                 return {"signatures": [], "dirty": self.dirty}
-        return {"signatures": signing.verify(data), "dirty": bool(self.dirty and self.path)}
+        return {"signatures": signing.verify(data, getattr(self, "_password", None) or ""), "dirty": bool(self.dirty and self.path)}

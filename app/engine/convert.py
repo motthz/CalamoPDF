@@ -1124,7 +1124,10 @@ def pdf_to_images(doc, pages, folder, base, fmt="png", dpi=150):
     width = len(str(max(pages) + 1)) if pages else 1
     for p in pages:
         pix = doc[p].get_pixmap(dpi=int(dpi), alpha=False)
-        path = os.path.join(folder, f"{base} - pagina {str(p + 1).zfill(width)}.{'jpg' if fmt == 'jpeg' else 'png'}")
+        name, ext, k = f"{base} - pagina {str(p + 1).zfill(width)}", "jpg" if fmt == "jpeg" else "png", 2
+        path = os.path.join(folder, f"{name}.{ext}")
+        while os.path.exists(path):                 # never over a file that is there already
+            path, k = os.path.join(folder, f"{name} ({k}).{ext}"), k + 1
         if fmt == "jpeg":
             pix.save(path, jpg_quality=90)
         else:

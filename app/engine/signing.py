@@ -128,10 +128,12 @@ def _text_page(lines, width, height):
     return path
 
 
-def _field_turn(data, name):
+def _field_turn(data, name, opened=""):
     """How the page of an empty signature field is turned."""
     import pymupdf as fitz
     with fitz.open(stream=data, filetype="pdf") as d:
+        if d.needs_pass:
+            d.authenticate(opened)
         for p in d:
             if any(x.field_name == name for x in p.widgets() or []):
                 return p.rotation
@@ -139,12 +141,14 @@ def _field_turn(data, name):
 
 
 def sign(data, out_path, cert_path, password, page=0, box=None, field=None, reason="", location="",
-         tsa_url="", show_date=True, page_turn=0):
+         tsa_url="", show_date=True, page_turn=0, opened=""):
     """Sign the PDF bytes `data` into out_path. box: (x0, y0, x1, y1) in PDF coordinates of
-    a new visible signature on `page`; field: the name of an empty signature field to use."""
+    a new visible signature on `page`; field: the name of an empty signature field to use.
+    opened: the password of the PDF, that stays protected by it."""
     from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
     from pyhanko.sign import fields, signers
     from pyhanko.pdf_utils import generic
+    from pyhanko.pdf_utils.crypt import AuthStatus
     from pyhanko.pdf_utils.layout import BoxConstraints
     from pyhanko.stamp import StaticStampStyle, TextStampStyle
 
@@ -153,6 +157,11 @@ def sign(data, out_path, cert_path, password, page=0, box=None, field=None, reas
     if signer is None:
         raise RuntimeError("Non riesco a usare questo certificato.")
     w = IncrementalPdfFileWriter(io.BytesIO(data), strict=False)
+    if w.prev.encrypted:
+        if w.encrypt(opened).status == AuthStatus.FAILED:
+            raise RuntimeError("Non riesco ad aprire la protezione di questo PDF: togli la password (Sicurezza) e firmalo di nuovo.")
+        if not hasattr(w._encrypt, "idnum"):
+            w._encrypt.idnum = None     # written inside the trailer, as MuPDF does: pyHanko expects a number
     turn = None
     if not field:
         existing = {f[0] for f in fields.enumerate_sig_fields(w.prev, filled_status=None)}
@@ -168,7 +177,7 @@ def sign(data, out_path, cert_path, password, page=0, box=None, field=None, reas
                                         name=_cn(cert.subject))
     text = "Firmato digitalmente da\n%(signer)s" + ("\nData: %(ts)s" if show_date else "")
     if turn is None:
-        turn = _field_turn(data, field)
+        turn = _field_turn(data, field, opened)
 
     class Upright(TextStampStyle):
         """The writing reads straight on a page turned as well."""
@@ -208,7 +217,7 @@ def sign(data, out_path, cert_path, password, page=0, box=None, field=None, reas
     return {"path": out_path, "field": field, "signer": _cn(cert.subject)}
 
 
-def verify(data):
+def verify(data, opened=""):
     """Every signature of the PDF bytes: who signed, when, and whether the file is intact."""
     from pyhanko.pdf_utils.reader import PdfFileReader
     from pyhanko.sign.validation import validate_pdf_signature
@@ -218,6 +227,8 @@ def verify(data):
     logging.getLogger("pyhanko").setLevel(logging.CRITICAL)     # a personal certificate is not an error
     logging.getLogger("pyhanko_certvalidator").setLevel(logging.CRITICAL)
     r = PdfFileReader(io.BytesIO(data), strict=False)
+    if r.encrypted:
+        r.decrypt(opened)
     out = []
     for es in r.embedded_signatures:
         item = {"field": es.field_name, "signer": "", "time": "", "intact": False, "valid": False,

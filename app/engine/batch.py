@@ -23,6 +23,14 @@ def _target(folder, path, suffix):
     return out
 
 
+def _lost(pages, first=False):
+    """What to say of the pages of a damaged file that could not be read."""
+    if not pages:
+        return ""
+    said = "pagina illeggibile: " if len(pages) == 1 else "pagine illeggibili: "
+    return ("" if first else ", ") + said + ", ".join(map(str, pages[:12])) + ("…" if len(pages) > 12 else "")
+
+
 def run(paths, action, opts, folder, progress=None, cancelled=None):
     from .document import Session
     if action not in ACTIONS:
@@ -40,13 +48,13 @@ def run(paths, action, opts, folder, progress=None, cancelled=None):
         out = _target(folder, path, ACTIONS[action])
         try:
             if action == "repair":
-                r = FILES.repair(path, out)
+                r = FILES.repair(path, out, opts.get("password") or None)
                 results.append({"name": name, "ok": True, "out": out,
-                                "note": "riparato" if r["repaired"] else "era già integro"})
+                                "note": ("riparato" if r["repaired"] else "era già integro") + _lost(r["bad"])})
                 continue
             s = Session()
             try:
-                s.open(path, opts.get("password") or None)
+                info = s.open(path, opts.get("password") or None)
             except RuntimeError as e:
                 if str(e) == "PASSWORD_REQUIRED":
                     raise RuntimeError("protetto da password")
@@ -79,7 +87,7 @@ def run(paths, action, opts, folder, progress=None, cancelled=None):
                 elif action == "grayscale":
                     s.to_grayscale()
                 s.save(out)
-            results.append({"name": name, "ok": True, "out": out, "note": note})
+            results.append({"name": name, "ok": True, "out": out, "note": note + _lost(info.get("lost"), not note)})
         except Exception as e:
             results.append({"name": name, "ok": False, "error": friendly(e)})
     return {"results": results, "folder": folder, "ok": sum(1 for r in results if r["ok"]), "total": len(paths)}

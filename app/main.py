@@ -998,12 +998,13 @@ class Api:
         path = self._pick_save(f"{self._base()} - firmato.pdf", but_this=True)
         if not path:
             return None
+        pw = getattr(self._s, "_password", None)       # the signed file stays protected by it
         res = self._s.sign_digital(path, cert_path, password, index, rect, field, reason, location, tsa)
         if self._s.path and os.path.normcase(os.path.abspath(self._s.path)) == os.path.normcase(os.path.abspath(path)):
-            self._s.open(path)                   # the file under the open document was replaced
+            self._s.open(path, pw)               # the file under the open document was replaced
             res["info"] = self._s.info()
         else:
-            res["info"] = self._open(path)
+            res["info"] = self._open(path, pw)
         return res
 
     @safe

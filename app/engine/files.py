@@ -131,7 +131,7 @@ def split(src, base, folder, mode, value=None):
     return {"files": paths, "folder": folder, "pages": n}
 
 
-def repair(src, out_path):
+def repair(src, out_path, password=None):
     """A damaged PDF read as far as possible and written again clean. Pages that cannot be
     read are left out and listed."""
     import pymupdf as fz
@@ -144,8 +144,8 @@ def repair(src, out_path):
         doc = fz.open(stream=data, filetype="pdf")
     except Exception:
         raise RuntimeError("Il file è troppo danneggiato: non riesco a leggerlo.")
-    if doc.needs_pass:
-        raise RuntimeError("Il PDF è protetto da password: aprilo con la password e salvane una copia.")
+    if doc.needs_pass and not doc.authenticate(password or ""):
+        raise RuntimeError("Password errata." if password else "Il PDF è protetto da password: aprilo con la password e salvane una copia.")
     damaged = doc.is_repaired
     out, bad = mend(settle(doc))
     warnings = fz.TOOLS.mupdf_warnings()

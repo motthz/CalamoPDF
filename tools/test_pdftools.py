@@ -292,6 +292,11 @@ def t_repair_batch():
         ok(f"lotto {action}", r["ok"] == 2 and not r["results"][2]["ok"], [(x["name"], x.get("error", x.get("note"))) for x in r["results"]])
     r = batch.run(srcs[2:], "unlock", {"password": "x"}, out)
     ok("lotto rimuovi password", r["ok"] == 1 and not fitz.open(r["results"][0]["out"]).needs_pass)
+    r = batch.run(srcs[2:], "repair", {"password": "x"}, out)
+    ok("lotto ripara con la password", r["ok"] == 1, r["results"])
+    from engine import convert as C
+    a, b = (C.pdf_to_images(s.doc, [0], out, "foglio", "png", dpi)["files"][0] for dpi in (20, 30))
+    ok("esporta immagini: non sopra quelle di prima", a != b and os.path.getsize(a) != os.path.getsize(b), (a, b))
 
 
 def t_rotated():
@@ -2020,6 +2025,35 @@ def t_bookmark_places():
         s.delete_signature("prova")
 
 
+def t_sign_protected():
+    """A PDF with a password is signed and stays protected; its signatures are checked on the
+    file as it is; a sheet with units of its own gets the signature where it was drawn."""
+    cert = signing.create_certificate("Anna Bianchi", "", "", "abcd1")
+    cert = cert["path"] if isinstance(cert, dict) else cert
+    for pw, unit in (("segreta", 1), (None, 2), ("segreta", 2)):
+        d = fitz.open()
+        p = d.new_page()
+        p.set_cropbox(fitz.Rect(20, 40, 560, 800))
+        p.set_rotation(90)
+        if unit != 1:
+            d.xref_set_key(p.xref, "UserUnit", str(unit))
+        d.save(P("dafirmare.pdf"), **(dict(encryption=fitz.PDF_ENCRYPT_AES_256, user_pw=pw, owner_pw="p") if pw else {}))
+        for change in (False, True):
+            s = Session()
+            s.open(P("dafirmare.pdf"), pw)
+            if change:
+                s.add_note(0, 30, 30, "nota")
+            s.sign_digital(P("firmato-pw.pdf"), cert, "abcd1", 0, [100, 200, 300, 260])
+            t = Session()
+            t.open(P("firmato-pw.pdf"), pw)
+            v = t.verify_signatures()["signatures"]
+            w = next(t.doc[0].widgets())
+            r = fitz.Rect(w.rect) * t.doc[0].rotation_matrix
+            ok(f"firma valida {pw} {unit} {change}", len(v) == 1 and v[0]["intact"] and v[0]["whole"], v)
+            ok(f"resta protetto {pw} {unit} {change}", bool(fitz.open(P("firmato-pw.pdf")).needs_pass) == bool(pw))
+            ok(f"firma al suo posto {pw} {unit} {change}", max(abs(a - b) for a, b in zip(r, (100, 200, 300, 260))) < 2.5, r)
+
+
 def t_text_and_links():
     """Markdown as it is meant to look; tabs and page ends of a text; links and pictures of a web page."""
     from PIL import Image
@@ -2403,7 +2437,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo di carta", t_paper_form), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("Word senza Office", t_word_without_office), ("testo, Markdown e collegamenti", t_text_and_links), ("pagina web intera", t_web_page_whole), ("immagine quadrata", t_square_picture), ("ritaglio di un'immagine", t_crop_picture), ("dove arrivano i segnalibri", t_bookmark_places), ("scritte sulla pagina", t_stamps_on_the_page), ("tabella girata", t_table_on_its_side), ("gruppo dopo eliminazione", t_group_after_delete), ("PDF/A uguale", t_pdfa_same_look), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo di carta", t_paper_form), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("Word senza Office", t_word_without_office), ("testo, Markdown e collegamenti", t_text_and_links), ("pagina web intera", t_web_page_whole), ("immagine quadrata", t_square_picture), ("ritaglio di un'immagine", t_crop_picture), ("firma di un PDF protetto", t_sign_protected), ("dove arrivano i segnalibri", t_bookmark_places), ("scritte sulla pagina", t_stamps_on_the_page), ("tabella girata", t_table_on_its_side), ("gruppo dopo eliminazione", t_group_after_delete), ("PDF/A uguale", t_pdfa_same_look), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

@@ -436,6 +436,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 if not self._auth:
                     raise RuntimeError("PASSWORD_WRONG")
                 self._perm = doc.permissions
+            else:
+                password = None                 # not needed: the file is not protected
             self.repaired = bool(doc.is_repaired)
             doc, self.lost = PG.settle(doc), []
             if self.repaired:
@@ -492,6 +494,15 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 "protected": bool(getattr(self, "_password", None)), "forms": bool(self.doc.is_form_pdf),
                 "repaired": self.repaired, "lost": [i + 1 for i in self.lost]}
 
+    def _crypt(self):
+        """How to save the document so that it stays protected as it was opened."""
+        if not getattr(self, "_password", None):
+            return {}
+        import secrets
+        owner = self._password if getattr(self, "_auth", 0) & 4 else secrets.token_hex(16)
+        return dict(encryption=fitz.PDF_ENCRYPT_AES_256, user_pw=self._password, owner_pw=owner,
+                    permissions=getattr(self, "_perm", -1))
+
     def save(self, path=None):
         with self.lock:
             target = path or self.path
@@ -503,14 +514,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             tmp = target + ".calamo-tmp"
             # a document opened with its password stays protected by it, with the same limits
             # (the document in memory is no longer encrypted after an undo: protect it again)
-            crypt = {}
-            if getattr(self, "_password", None):
-                import secrets
-                owner = self._password if getattr(self, "_auth", 0) & 4 else secrets.token_hex(16)
-                crypt = dict(encryption=fitz.PDF_ENCRYPT_AES_256, user_pw=self._password, owner_pw=owner,
-                             permissions=getattr(self, "_perm", -1))
             try:
-                self.doc.save(tmp, garbage=gc(self.doc, 3), deflate=True, clean=False, **crypt)
+                self.doc.save(tmp, garbage=gc(self.doc, 3), deflate=True, clean=False, **self._crypt())
                 os.replace(tmp, target)
             except Exception:
                 try:                                # no half-written file left next to it
