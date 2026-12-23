@@ -1521,11 +1521,12 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             return "left"
         if any(by(r.x0 + r.x1, q.x0 + q.x1) and abs(r.x0 - q.x0) > 2 for r in near):
             return "center"
-        if any(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in near):
-            return "right"
         W = page.rect.width
+        if any(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 or q.x0 > W * 0.6 and abs(r.x1 - q.x1) < 1.6 and abs(r.x0 - q.x0) > 10 for r in near):
+            return "right"
         # at the end of a row, against the margin where other lines of the page end: the date of a letter
         ends = [r for r in texts if r.x1 > q.x1 - 1.2 and r != q]
+        ends = ends or [r for r in (_shown(page, d["rect"]) for d in PG.drawings(page)) if W * 0.5 < r.width < W * 0.95 and abs(r.x1 - q.x1) < 1.2]
         if q.x0 > W * 0.5 and ends and max(r.x1 for r in ends) < q.x1 + 1.2 and any(r.x1 < q.x0 - q.height * 3 and min(r.y1, q.y1) - max(r.y0, q.y0) > q.height * 0.6 for r in texts):
             return "right"
         return "center" if abs(q.x0 + q.x1 - W) < 2 and q.x0 > W * 0.12 and not any(by(r.x0, q.x0) and r != q for r in texts) else None

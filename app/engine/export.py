@@ -89,6 +89,8 @@ def _set(lines, W=None, left=0.0, right=None):
         return "justify"                            # the first line set in
     if len(lines) == 2 and same(x1) and 4 < x0[0] - x0[1] < 60 and x0[1] - left < 3 and x1[0] - x0[1] > 12 * (lines[0][3] - lines[0][1]):
         return "justify"
+    if len(lines) == 2 and 4 < x0[0] - x0[1] < 60 and x1[0] - x0[1] > 22 * (lines[0][3] - lines[0][1]):
+        return "left"                               # (two long lines that end together by chance)
     if same([a + b for a, b in zip(x0, x1)], 5):
         return "center"
     return "right" if same(x1) else "left"
