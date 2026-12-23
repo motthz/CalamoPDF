@@ -197,6 +197,10 @@ def _cell_joins(lines, box):
         word = (text.split() or [""])[0]
         same = min(p[3], q[3]) - max(p[2], q[2]) >= high * 0.5
         fits = (q[1] - q[0]) * (len(word) + 1) / max(len(text), 1) < box.width - 2 * edge - (p[1] - p[0]) - high * 0.5
+        big, other = (max((c[2]["size"] for c in t if c[0].strip()), default=1) for t in (k, l))
+        if not same and max(big, other) > min(big, other) * 1.15:
+            out.append("\n")                        # a name and what is written small under it
+            continue
         out.append(" " if same or cut_word("".join(c[0] for c in k), text) or not (fits or MARK.match(text)) else "\n")
     return out
 
@@ -276,6 +280,16 @@ def table_line(page, box):
             continue
         found[key] = found.get(key, 0) + much
     return max(found, key=found.get) if found else None
+
+
+def odd(a, b):
+    """Are two lines written in another way: one in italics and smaller, a note under a name?"""
+    p, q = ([sp for sp in l["spans"] if sp["text"].strip()] for l in (a, b))
+    if not p or not q:
+        return False
+    big, other = max(sp["size"] for sp in p), max(sp["size"] for sp in q)
+    italic = [{bool(sp["flags"] & 2) for sp in x} for x in (p, q)]
+    return max(big, other) > min(big, other) * (1.08 if italic in ([{True}, {False}], [{False}, {True}]) else 1.25)
 
 
 def with_initials(blocks):
@@ -573,7 +587,7 @@ def reading_order(items, box, tall):
     def order(group):
         two = split(group)
         if two:
-            return order(two[0]) + order(two[1])
+            return order(PG.by_rows(two[0], box)) + order(PG.by_rows(two[1], box))        # (without the rows of the other side)
         # bands: what a white line across the page divides
         bands, low = [], None
         for it in group:

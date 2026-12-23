@@ -282,6 +282,14 @@ def page_items(session, index, with_background=False):
                         and not any((r & tr).is_valid and not (r & tr).is_empty for tr in trects)
                         and not any((r & b).is_valid and abs(r & b) > abs(b) * 0.4 for b in said)):      # (a caption may touch it)
                     drawings.append(r)
+            k = 0
+            while k < len(drawings):                 # the line of a chart and its axes, one over the other
+                j = next((j for j in range(k + 1, len(drawings)) if (drawings[j] & drawings[k]).is_valid and not (drawings[j] & drawings[k]).is_empty), None)
+                if j is None:
+                    k += 1
+                else:
+                    drawings[k] |= drawings.pop(j)
+                    k = 0
         if not scan:
             pictures, drawings, blocks = _as_seen(page, pictures, drawings, blocks, [it["bbox"] for it in items if it["kind"] == "table"])
             seen = drawings + [r for r, _ in pictures]           # (the grid of a chart is in its picture)
@@ -361,7 +369,7 @@ def _as_seen(page, pictures, drawings, blocks, tables):
         for q, text in lines:
             mid = fitz.Point((q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2)
             high = q.height
-            side = r.y0 - high < mid.y < r.y1 + high and (0 <= r.x0 - q.x1 + 2 < high * 1.5 or 0 <= q.x0 - r.x1 + 2 < high * 1.5)
+            side = r.y0 - high < mid.y < r.y1 + high and (0 <= r.x0 - q.x1 + 2 < high * 2.2 or 0 <= q.x0 - r.x1 + 2 < high * 2.2)
             foot = r.x0 - high < mid.x < r.x1 + high and 0 <= q.y0 - r.y1 + high * 0.4 < high * 1.5
             if len(text) < 16 and (side or foot):
                 found.append(text)

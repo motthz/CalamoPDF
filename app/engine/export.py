@@ -115,7 +115,7 @@ def _paragraphs(b, upright):
             room = wide - (p[2] - p[0]) if middle else right - p[2]
             if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= p[2] - 2:       # the same row of the page
                 out[-1].append(("\t" if alone or q[0] - p[2] > h * 0.9 else " ", l))
-            elif own or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
+            elif own or LK.odd(prev, l) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
                 out[-1].append((" ", l))
@@ -399,19 +399,29 @@ def _write_table(word, cells, box, left, line=None):
                 if c["text"]:
                     para.add_run(c["text"])
                 continue
-            x0 = min(l[0][1].x0 for l in c["lines"])
-            x1 = max(l[-1][1].x1 for l in c["lines"])
-            a, z = x0 - q.x0, q.x1 - x1
-            if a > 6 and abs(a - z) < 3:
-                para.alignment = ALIGN["center"]
-            elif z <= 12 and a > z + 6:
-                para.alignment = ALIGN["right"]
+
+            def side(lines):
+                a, z = min(l[0][1].x0 for l in lines) - q.x0, q.x1 - max(l[-1][1].x1 for l in lines)
+                return "center" if a > 6 and abs(a - z) < 3 else "right" if z <= 12 and a > z + 6 else None
+            mode = side(c["lines"])
+            para.alignment = ALIGN.get(mode)
+            # a small name on the left and its amount on the right, under it: a paragraph each
+            apart = mode != "center" and "\n" in c["joins"] and " " not in c["joins"] and [side([l]) for l in c["lines"]]
+            if apart and len(set(apart)) > 1:
+                para.alignment = ALIGN.get(apart[0])
+            else:
+                apart = None
             above, below = min(ch[1].y0 for l in c["lines"] for ch in l) - q.y0, q.y1 - max(ch[1].y1 for l in c["lines"] for ch in l)
             if above > 3 and abs(above - below) < 4:
                 cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-            for l, j in zip(c["lines"], c["joins"]):
+            for li, (l, j) in enumerate(zip(c["lines"], c["joins"])):
                 pieces = LK.runs(l)
-                if j == "\n":
+                if j == "\n" and apart:
+                    para.paragraph_format.space_after = Pt(0)
+                    para = cell.add_paragraph()
+                    para.paragraph_format.space_before = Pt(0)
+                    para.alignment = ALIGN.get(apart[li])
+                elif j == "\n":
                     para.add_run().add_break()
                 elif j:
                     _join(para, pieces)

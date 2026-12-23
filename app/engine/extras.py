@@ -379,6 +379,7 @@ class ExtrasMixin:
     def _cell_words(self, spans, cell):
         """(text of a cell, the span each character is of, its lines as marks.find wants them,
         where each begins in the text)."""
+        from .document import risen
         text, looks, lines, starts = "", [], [], []
         for l in sorted(self._cell_lines(spans, cell), key=lambda l: (round(l["bbox"].y0), l["bbox"].x0)):
             chars = list(l["chars"])
@@ -388,7 +389,8 @@ class ExtrasMixin:
                 chars.pop()
             if not chars:
                 continue
-            own = [next((s for s in l["spans"] if s["of"] is c[2]), l["spans"][0]) for c in chars]
+            pieces = risen(l["spans"])[0]
+            own = [next((s for s in pieces if s["of"] is c[2]), pieces[0]) for c in chars]
             if text:
                 text += "\n"
                 looks.append(own[0])
@@ -502,7 +504,7 @@ class ExtrasMixin:
 
             def runs(i, e, sz):
                 """The characters from i to e, at sz where the biggest was top."""
-                own = [scaled.setdefault((id(x), sz), dict(x, size=x["size"] * sz / top)) for x in looks[i:e]]
+                own = [scaled.setdefault((id(x), sz), dict(x, size=x["size"] * sz / top, rise=x.get("rise", 0) * sz / top)) for x in looks[i:e]]
                 return self._runs(text[i:e], own)
             measure = lambda i, e, sz: self._measure(page, runs(i, e, sz), {})
         else:
@@ -1013,10 +1015,10 @@ class ExtrasMixin:
                 right = min(right, r.x0 - b["size"])          # (closer than this they would become one text)
         for scale in (None, 0.94, 0.88, 0.82, 0.76, 0.7, 0.65, 0.6):
             try:
-                return self.edit_block(index, b["bbox"], new, {"scale": scale}, checkpoint=False, room=(right, low))
+                return self.edit_block(index, b["bbox"], new, {"scale": scale}, checkpoint=False, room=(right, low), was=b["text"])
             except NoRoom:
                 pass
-        return self.edit_block(index, b["bbox"], new, {"scale": scale}, checkpoint=False)
+        return self.edit_block(index, b["bbox"], new, {"scale": scale}, checkpoint=False, was=b["text"])
 
 
 # ---------------------------------------------------------------- translation service

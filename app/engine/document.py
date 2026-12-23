@@ -125,6 +125,24 @@ def _rows(font, line, size, wide):
 LIST_MARK = re.compile(r"\s*(\d{1,3}[.)]|[A-Za-z][.)]|[•·▪◦‣●○■\uf0a7\uf0b7–-])\s")
 
 
+def risen(spans):
+    """The pieces of a line, the small ones above or below it (m\u00b2, the number of a note) with how far
+    ("rise") and how large they are beside the others ("share"), and the height of the line itself."""
+    said = [s for s in spans if s["text"].strip()] or spans
+    main = max(said, key=lambda s: (round(s["size"], 1), len(s["text"])))
+    base, size = main["origin"][1], main["size"]
+    out = []
+    for s in spans:
+        off = base - s["origin"][1]
+        out.append(dict(s, rise=off, share=s["size"] / size) if s["size"] < size * 0.85 and size * 0.08 < abs(off) < size * 0.7 else s)
+    return out, base
+
+
+def _sized(s, override):
+    """How large a piece of text is written: a small raised one stays smaller than the rest."""
+    return override["size"] * s.get("share", 1) if override.get("size") else s["size"] * override.get("scale", 1)
+
+
 def _middle(r):
     return (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
 
@@ -334,11 +352,20 @@ def _apart(b):
 def _other_side(page, b):
     """The parts of a text block that are in different places of the page (the number of an invoice
     and the address on the other side: MuPDF puts together what follows in the file)."""
-    from .looks import apart, one_line, stretched
+    from .looks import apart, odd, one_line, stretched
     if b.get("type") != 0 or len(b["lines"]) < 2 or any(l["dir"][0] < 0.99 for l in b["lines"]) or page.rotation:
         return [b]
     rows = stretched(b["lines"], lambda l: l["bbox"], lambda row: dict(one_line(row), row=row))
-    parts = [[q for l in g for q in l.get("row", [l])] for g in apart(rows)]
+    parts = []
+    for g in apart(rows):
+        now = []
+        for l in g:                                  # a name, and a note in small italics under it
+            if now and odd(now[-1], l) and l["bbox"][1] > (now[-1]["bbox"][1] + now[-1]["bbox"][3]) / 2:
+                parts.append(now)
+                now = []
+            now.append(l)
+        parts.append(now)
+    parts = [[q for l in g for q in l.get("row", [l])] for g in parts]
     out = []
     if len(parts) == 1 and all(len("".join(s["text"] for s in l["spans"]).strip()) == 1 and l["spans"][0]["size"] > 20 for l in b["lines"]):
         parts = [[l] for l in b["lines"]]           # the big first letters of two articles side by side
@@ -1183,7 +1210,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _measure(self, page, runs, override):
         w = 0.0
         for t, s, font in self._pieces(page, runs, override):
-            size = override.get("size") or s["size"] * override.get("scale", 1)
+            size = _sized(s, override)
             w += font.text_length(t, fontsize=size) + s.get("track", 0) * size / s["size"] * len(t)
         return w
 
@@ -1200,7 +1227,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             runs = glued
         before = None
         for text, s, font in self._pieces(page, runs, override):
-            size = override.get("size") or s["size"] * override.get("scale", 1)
+            size = _sized(s, override)
+            up = s.get("rise", 0) * size / s["size"]
             color = _rgb(override["color"]) if override.get("color") else \
                 tuple(((s["color"] >> k) & 255) / 255 for k in (16, 8, 0))
             tw = fitz.TextWriter(page.rect, color=color)
@@ -1209,7 +1237,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             for t in re.findall(r"[^ ] ?| ", text) if track else re.findall(r"[^ ]+ ?| ", text) if wider else [text]:
                 if t != " ":
                     # (between two fonts a gap is not always read as a space)
-                    _append_words(tw, (x, y), t, font, size, spaces or track > size * 0.1 or t[0] == " " and before not in (None, font) and bool(font.has_glyph(32)))
+                    _append_words(tw, (x, y - up), t, font, size, spaces or track > size * 0.1 or t[0] == " " and before not in (None, font) and bool(font.has_glyph(32)))
                 x += font.text_length(t, fontsize=size) + track * len(t) + (wider if t[-1:] == " " else 0)
             writers.append(tw)
             before = font
@@ -1334,12 +1362,13 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             return False
         return self._edit_table(index, tid, changes, checkpoint)
 
-    def edit_block(self, index, block_ref, new_text, style=None, checkpoint=True, room=None):
+    def edit_block(self, index, block_ref, new_text, style=None, checkpoint=True, room=None, was=None):
         """Replace the text of a block like a word processor: only the lines that
         change are rewritten, inline styles are preserved, paragraphs re-wrap.
         style: optional overrides {family, size, color, bold, italic, align} for the whole block, or
         scale, how large its letters become. room: (right, bottom) not to be crossed; when the text
-        would, NoRoom is raised and nothing changes."""
+        would, NoRoom is raised and nothing changes. was: the text it must have now (texts near each
+        other are divided in another way when one of them changes)."""
         style = {k: v for k, v in (style or {}).items() if v not in (None, "", "Originale")}
         new_text = new_text.replace("\r", "")
         with self.lock:
@@ -1349,12 +1378,16 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 raise RuntimeError("Questo testo non è modificabile (ruotato).")
             brect = _shown(page, b["bbox"])
             self._spans_of(page, lines)
+            for l in lines:
+                l["spans"], l["base"] = risen(l["spans"])
             # the edges of the words, without the spaces at the end of the lines
             for l in lines:
                 ends = [sp["xs"][k][1] for sp in l["spans"] for k, c in enumerate(sp["text"]) if c != " " and sp.get("xs")]
                 l["ink"] = fitz.Rect(l["bbox"].x0, l["bbox"].y0, max(ends) if ends else l["bbox"].x1, l["bbox"].y1)
             brect.x1 = max(l["ink"].x1 for l in lines)
             old, old_styles, starts = self._paragraph(lines, brect)
+            if was is not None and _letters(old) != _letters(was):
+                raise RuntimeError("Il testo è cambiato nel frattempo: riprova.")
             if new_text == old and not style:
                 return self.blocks(index)
             if F.why_not(new_text):
@@ -1373,15 +1406,18 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
 
             # geometry
             first = lines[0]["spans"][0]
+            if "rise" in first:                         # the number of a note comes first
+                main = max(lines[0]["spans"], key=lambda q: q["size"])
+                first = dict(first, size=main["size"], origin=(first["origin"][0], lines[0]["base"]))
             size_ratio = (style["size"] / first["size"]) if style.get("size") else style.get("scale", 1.0)
             if len(lines) > 1:
-                lh = (lines[-1]["spans"][0]["origin"][1] - first["origin"][1]) / (len(lines) - 1)
+                lh = (lines[-1]["base"] - first["origin"][1]) / (len(lines) - 1)
             else:
                 lh = first["size"] * 1.22
             lh *= size_ratio
             single = len(lines) == 1
             # a list or an address, no line of which goes on in the next: a longer one has the page
-            rows = [l["spans"][0]["origin"][1] for l in lines]
+            rows = [l["base"] for l in lines]
             loose = single or all(old[st - 1] == "\n" for st in starts[1:]) and all(
                 b - a > min(l["spans"][0]["size"], m["spans"][0]["size"]) * 0.8 for a, b, l, m in zip(rows, rows[1:], lines, lines[1:]))
             restyle = bool(style)
@@ -1493,9 +1529,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             while pos < len(new_text) or j == first_dirty:
                 if j < len(lines):
                     L = lines[j]
-                    y = first["origin"][1] + (L["spans"][0]["origin"][1] - first["origin"][1]) * size_ratio
+                    y = first["origin"][1] + (L["base"] - first["origin"][1]) * size_ratio
                 else:
-                    y = first["origin"][1] + (lines[-1]["spans"][0]["origin"][1] - first["origin"][1]) * size_ratio \
+                    y = first["origin"][1] + (lines[-1]["base"] - first["origin"][1]) * size_ratio \
                         + lh * (j - len(lines) + 1)
                 if pos == 0 or new_text[pos - 1] == "\n":
                     top, nth = pos, 0
@@ -1508,7 +1544,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     # an amount keeps its end in place, words their beginning
                     align = align if align == "right" and re.fullmatch(r"[\s\d.,%€$£+-]+", part[3]["text"]) else "left"
                     low = below[part[0]] = below.get(part[0], -1) + 1
-                    y = first["origin"][1] + (part[3]["spans"][0]["origin"][1] - first["origin"][1]) * size_ratio + lh * low
+                    y = first["origin"][1] + (part[3]["base"] - first["origin"][1]) * size_ratio + lh * low
                 align = style.get("align") or common or align
                 if align != "left":
                     x = brect.x0

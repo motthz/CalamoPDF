@@ -759,7 +759,15 @@ class PdfToolsMixin:
                 whole[-1] = (whole[-1][0], max(x1, whole[-1][1]), y)
             else:
                 whole.append((x0, x1, y))
-        for x0, x1, y in whole:
+        def heads(x0, x1, y):
+            """Does a row of names in columns stand under this line, and one more line under it?"""
+            low = min((h[2] for h in whole if abs(h[0] - x0) < 3 and abs(h[1] - x1) < 3 and 8 < h[2] - y < 45), default=None)
+            row = sorted((w for w in words if low and y < (w[1] + w[3]) / 2 < low and w[0] >= x0 - 2 and w[2] <= x1 + 2), key=lambda w: w[0])
+            return low if row and row[-1][2] - row[0][0] > (x1 - x0) * 0.6 and any(b[0] - a[2] > 8 for a, b in zip(row, row[1:])) else None
+        ends = [(h[0], heads(*h)) for h in whole]
+        for k, (x0, x1, y) in enumerate(whole):
+            if ends[k][1] or any(low == y and abs(x - x0) < 3 for x, low in ends):
+                continue
             # a line of a table (with vertical lines at its ends) is not a line to write on
             if any(abs(vx - x0) < 2.5 or abs(vx - x1) < 2.5 for vx, vy0, vy1 in vlines if vy0 - 2 <= y <= vy1 + 2):
                 continue
@@ -1030,7 +1038,7 @@ class PdfToolsMixin:
             cands = []
             last = None
             for at, (i, box, text, size, bold, nb) in enumerate(lines):
-                if len(text) < 3 or len(text) > 90 or re.fullmatch(r"[\d\s.,/-]+", text):
+                if len(text) < 3 or len(text) > 90 or not re.search(r"[^\W\d_]{2}", text):
                     continue
                 if npages > 2 and repeated[text] > max(2, npages * 0.3):
                     continue                          # running headers and footers
