@@ -23,6 +23,14 @@ def by_rows(items, box=lambda it: it, tol=4):
     return [it for row in rows for it in sorted(row, key=lambda it: box(it)[0])]
 
 
+def write_text(tw, page, **how):
+    """tw.write_text(page) on the page as it is seen: one printed by a browser begins with a scale of
+    its own that is never taken back, and what a TextWriter adds came out tiny and upside down."""
+    if not page.is_wrapped:
+        page.wrap_contents()
+    return tw.write_text(page, **how)
+
+
 def again(page):
     """The page read again from the document. PyMuPDF refuses if something not yet thrown away
     (a deleted field) still holds it."""

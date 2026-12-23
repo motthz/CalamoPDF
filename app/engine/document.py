@@ -247,12 +247,12 @@ def _lay(page, tw, opacity=-1, pre=None):
             shift = fitz.Matrix(1, 0, 0, 1, cb.x, cb.y + mb.y0 - delta)
         m = ~tw.ctm * ~PG.ctm(page) * ~shift
     except Exception:
-        return tw.write_text(page, opacity=opacity)
+        return PG.write_text(tw, page, opacity=opacity)
     if pre is not None:                       # e.g. a watermark turned around its centre
         m = pre * m
     if abs(m.a - 1) + abs(m.b) + abs(m.c) + abs(m.d - 1) + abs(m.e) + abs(m.f) < 1e-6:
-        return tw.write_text(page, opacity=opacity)
-    tw.write_text(page, matrix=m, opacity=opacity)
+        return PG.write_text(tw, page, opacity=opacity)
+    PG.write_text(tw, page, matrix=m, opacity=opacity)
 
 
 def _write_hidden(page, tw):
@@ -264,14 +264,14 @@ def _write_hidden(page, tw):
 def _lay_hidden(page, tw):
     """Invisible (searchable) text, placed in displayed coordinates like _write_upright."""
     if not page.rotation and not bool(page.cropbox_position) and page.mediabox.y0 == 0:
-        return tw.write_text(page, render_mode=3)
+        return PG.write_text(tw, page, render_mode=3)
     try:
         cb, mb = page.cropbox_position, page.mediabox
         delta = page.rect.height - page.rect.width if page.rotation in (90, 270) else 0
         shift = fitz.Identity
         if bool(cb) or mb.y0 != 0 or delta != 0:
             shift = fitz.Matrix(1, 0, 0, 1, cb.x, cb.y + mb.y0 - delta)
-        tw.write_text(page, matrix=~tw.ctm * ~PG.ctm(page) * ~shift, render_mode=3)
+        PG.write_text(tw, page, matrix=~tw.ctm * ~PG.ctm(page) * ~shift, render_mode=3)
     except Exception:
         pass
 
@@ -1009,7 +1009,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _paragraph(lines, block_rect):
         """Join visual lines into paragraph text. Returns (text, styles, starts)
         where styles[i] is the span of char i and starts[j] the char offset of line j."""
+        from .looks import by_hand
         chars, styles, starts = [], [], []
+        # an address: its lines are near to the same length, but they do not go on
+        own = len(lines) > 2 and not any(l["flows"] for l in lines) and by_hand([(l["bbox"], l["text"]) for l in lines])
         for j, l in enumerate(lines):
             starts.append(len(chars))
             for s in l["spans"]:
@@ -1019,7 +1022,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if j == len(lines) - 1:
                 break
             txt = l["text"].rstrip()
-            full = l["bbox"].width >= block_rect.width * 0.82 or l["flows"]
+            full = not own and (l["bbox"].width >= block_rect.width * 0.82 or l["flows"])
             if LIST_MARK.match(lines[0]["text"]):
                 if LIST_MARK.match(lines[j + 1]["text"]):
                     full = False                    # the next item of a list

@@ -1423,9 +1423,9 @@ class PdfToolsMixin:
                     if angle:
                         m = m * fitz.Matrix(angle)
                     if abs(sx - 1) < 0.01 and not angle:
-                        tw.write_text(page)
+                        PG.write_text(tw, page)
                     else:
-                        tw.write_text(page, morph=(o, m))
+                        PG.write_text(tw, page, morph=(o, m))
             plain_marks(page, before)
             page.clean_contents()                  # the fonts no longer used leave the resources
             self._page_back(page, aside, cut, rot)
