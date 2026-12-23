@@ -68,6 +68,41 @@ def _refs(doc, x, key):
     return [int(v) for v in re.findall(r"/[^\s/<>\[\]()]+\s+(\d+) 0 R", val)]
 
 
+STANDARD = re.compile(r"(helvetica|arial(mt)?|times(newroman)?(ps)?(mt)?|couriernew(ps)?(mt)?|courier|symbol|zapfdingbats)"
+                      r"(roman|regular|bold|italic|oblique|bolditalic|boldoblique)?(mt)?$")
+
+
+def _builtin(name):
+    """The font MuPDF has in place of a standard one that is not in the file."""
+    low = F.clean_name(name).lower()
+    if "dingbat" in low or low.startswith("symbol"):
+        return "zadb" if "dingbat" in low else "symb"
+    bold, italic, *_ = F.style_from(low, 0)
+    family = F.family_key(name)
+    return {"times": "tiro tibo tiit tibi", "courier": "cour cobo coit cobi"}.get(family, "helv hebo heit hebi").split()[bold + 2 * italic]
+
+
+def _advances(doc, x):
+    """How far each code of a simple font that is not in the file moves the pen, in thousandths,
+    whatever its encoding: measured on a page written with it."""
+    kind, enc = doc.xref_get_key(x, "Encoding")
+    enc = doc.xref_object(int(enc.split()[0]), compressed=True) if kind == "xref" else enc
+    one = fitz.open()
+    page = one.new_page(width=2000, height=3000)
+    f, c = one.get_new_xref(), one.get_new_xref()
+    one.update_object(f, f"<</Type/Font/Subtype{doc.xref_get_key(x, 'Subtype')[1]}/BaseFont{doc.xref_get_key(x, 'BaseFont')[1]}"
+                         f"{'/Encoding' + (enc if enc[:1] in '/<' else '/' + enc) if enc != 'null' else ''}>>")
+    one.update_object(c, "<<>>")
+    one.update_stream(c, b"BT /Z 10 Tf " + b" ".join(b"1 0 0 1 100 %d Tm <%02x%02x> Tj" % (10 + 11 * k, k, k) for k in range(32, 256)) + b" ET")
+    one.xref_set_key(page.xref, "Resources", f"<</Font<</Z {f} 0 R>>>>")
+    one.xref_set_key(page.xref, "Contents", f"{c} 0 R")
+    at = {}
+    for span in one[0].get_texttrace():
+        for ch in span["chars"]:
+            at.setdefault(round((3000 - ch[2][1] - 10) / 11), []).append(ch[2][0])
+    return {k: round((max(v) - 100) * 100) for k, v in at.items() if len(v) > 1}
+
+
 def _state(doc, x):
     """The name a button of a form has when it is on, as written in the file ("/Yes")."""
     kind, val = doc.xref_get_key(x, "AP/N")
@@ -1088,16 +1123,50 @@ class PdfToolsMixin:
                             look(a)
         return out
 
+    def _embed_standard_fonts(self, doc):
+        """The fonts every reader has (Helvetica, Times, Courier and the ones with their same
+        widths) put in the file for the pages too, without touching what is written with them:
+        it stays under or over what it was, in the same order. The others are left to
+        _embed_missing_fonts. Returns the pages changed."""
+        fonts, done = {}, {}
+        for page in doc:
+            for x, ext, kind, name, *_ in page.get_fonts(full=True):
+                if x and ext == "n/a" and kind in ("Type1", "TrueType", "MMType1"):
+                    fonts.setdefault(x, (name, []))[1].append(page.number)
+        for x, (name, pages) in fonts.items():
+            if not STANDARD.match(re.sub(r"[\s,_-]|#20", "", F.clean_name(name)).lower()):
+                continue
+            font = fitz.Font(_builtin(name))
+            widths = _advances(doc, x)
+            first, listed = doc.xref_get_key(x, "FirstChar"), doc.xref_get_key(x, "Widths")
+            if listed[0] == "xref":
+                listed = ("array", doc.xref_object(int(listed[1].split()[0]), compressed=True))
+            if listed[0] == "array":
+                theirs = [float(v) for v in re.findall(r"-?[\d.]+", listed[1])]
+                start = int(first[1]) if first[0] == "int" else 0
+                if any(v and widths.get(start + k) and abs(v - widths[start + k]) > 3 for k, v in enumerate(theirs)):
+                    continue                          # another font with the same name
+            base = re.sub(r"[^A-Za-z0-9+-]", "", font.name) or "Carattere"
+            f, d = doc.get_new_xref(), doc.get_new_xref()
+            doc.update_object(f, "<</Subtype/Type1C>>")
+            doc.update_stream(f, font.buffer)
+            b = [round(v * 1000) for v in fitz.Rect(font.bbox)]
+            doc.update_object(d, f"<</Type/FontDescriptor/FontName/{base}/Flags {4 if _builtin(name) in ('zadb', 'symb') else 32}/FontBBox[{b[0]} {b[1]} {b[2]} {b[3]}]/ItalicAngle "
+                                 f"{-12 if font.is_italic else 0}/Ascent {round(font.ascender * 1000)}/Descent {round(font.descender * 1000)}"
+                                 f"/CapHeight 700/StemV 80/FontFile3 {f} 0 R>>")
+            for k, v in (("Subtype", "/Type1"), ("BaseFont", "/" + base), ("FirstChar", "32"), ("LastChar", "255"),
+                         ("FontDescriptor", f"{d} 0 R"),
+                         ("Widths", "[%s]" % " ".join(str(widths.get(c, 0)) for c in range(32, 256)))):
+                doc.xref_set_key(x, k, v)
+            done.update(dict.fromkeys(pages))
+        return sorted(done)
+
     def _embed_bare_fonts(self, doc):
         """Put in the file the fonts of comments and fields, which stay as they are (their text
         can still be edited). Returns how many."""
         bare = self._bare_fonts(doc)
         for x, name in bare.items():
-            low = F.clean_name(name).lower()
-            symbol = "zadb" if "dingbat" in low else "symb" if low.startswith("symbol") else ""
-            if not symbol:
-                bold, italic, serif, mono = F.style_from(F.clean_name(name), 0)
-                symbol = ("cour cobo coit cobi" if mono else "tiro tibo tiit tibi" if serif else "helv hebo heit hebi").split()[bold + 2 * italic]
+            symbol = _builtin(name)
             font = fitz.Font(symbol)
             if symbol in ("zadb", "symb"):
                 doc.xref_set_key(x, "Encoding", "null")        # its own signs, not letters
@@ -1304,7 +1373,7 @@ class PdfToolsMixin:
             d.scrub(attached_files=True, clean_pages=False, embedded_files=True, hidden_text=False, javascript=True,
                     metadata=False, redactions=False, remove_links=False, reset_fields=False, reset_responses=False,
                     thumbnails=False, xml_metadata=True)
-            fixed = self._embed_missing_fonts(d, progress)
+            fixed = sorted({*self._embed_standard_fonts(d), *self._embed_missing_fonts(d, progress)})
             if fixed:
                 done.append(f"Caratteri incorporati in {len(fixed)} pagin{'a' if len(fixed) == 1 else 'e'}")
             for p in d:
