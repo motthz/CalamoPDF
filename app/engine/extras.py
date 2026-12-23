@@ -359,6 +359,8 @@ class ExtrasMixin:
             n += 1
         return n
 
+    cell_warning = ""
+
     def _write_cell(self, page, cell, text, st):
         """Text in a cell with the cell's style; it wraps inside the cell and gets smaller
         if it does not fit."""
@@ -402,9 +404,12 @@ class ExtrasMixin:
                 at += len(para) + 1
             return out
         lines = wrap(size)
-        for _ in range(12):
+        for _ in range(30):
             too_wide = any(measure(a, b, size) > width for a, b in lines)
-            if len(lines) * size * 1.18 <= cell.height - 1 and not too_wide or size < 5:
+            if len(lines) * size * 1.18 <= cell.height - 1 and not too_wide:
+                break
+            if size < 4:                                # smaller than this nobody reads it
+                self.cell_warning = "Il testo è troppo lungo per la sua cella: è scritto molto piccolo ed esce dai bordi."
                 break
             size *= 0.92
             lines = wrap(size)
@@ -450,10 +455,11 @@ class ExtrasMixin:
             writers = [self._change_cell(page, spans, cell, text, st) for cell, text, st in todo]
             if sum(self._clear_cell(page, spans, cell) for cell, _, _ in todo):
                 _redact(page, **REDACT_KW)
+            self.cell_warning = ""
             for write in writers:
                 write()
             self._touch(index)
-            return self.table_cells(index, tid)
+            return {**self.table_cells(index, tid), "warning": self.cell_warning}
 
     def _table_lines(self, page, t):
         """Colour and width of the table's borders (from the drawing of its lines)."""

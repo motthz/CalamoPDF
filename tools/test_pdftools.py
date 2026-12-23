@@ -1635,6 +1635,13 @@ def t_row_of_a_table():
     ok("riga di tabella: al centro resta al centro", c and abs((c[0] + c[2]) - (was["Quantità"][0] + was["Quantità"][2])) < 3, (c, was))
     ok("riga di tabella: le altre celle ferme", line("12") == was["12"] and line("1.250,00") == was["1.250,00"])
     s.undo()
+    res = s.edit_table(0, 0, [{"r": 1, "c": 1, "text": "12 con molte parole in più"}])
+    cell = s._table(0, 0)["rows"][1][1]
+    ink = [fitz.Rect(w[:4]) for w in s.doc[0].get_text("words") if w[4] in ("parole", "più")]
+    ok("riga di tabella: un testo lungo sta nella sua cella", not res["warning"] and len(ink) == 2 and all((r.y0 + r.y1) / 2 > cell.y0 and (r.y0 + r.y1) / 2 < cell.y1 for r in ink), (res, ink, cell))
+    s.undo()
+    ok("riga di tabella: un testo che non ci sta è detto", "troppo lungo" in s.edit_table(0, 0, [{"r": 1, "c": 1, "text": "molte parole in più " * 12}])["warning"])
+    s.undo()
     ok("riga di tabella: un solo passo da annullare", line("Prezzo unitario") == was["Prezzo unitario"] and line("Quantità") == was["Quantità"])
 
 

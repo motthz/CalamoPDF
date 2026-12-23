@@ -400,7 +400,8 @@ async function tableApply(quiet) {
   const r = await call("edit_table", TB.page, TB.id, ch);
   TB.cells = r.cells; TB.id = r.id;
   await afterChange();
-  if (!quiet) toast(`Tabella aggiornata (${ch.length} ${ch.length === 1 ? "cella" : "celle"})`, "ok");
+  if (r.warning) toast(r.warning, "warn");
+  else if (!quiet) toast(`Tabella aggiornata (${ch.length} ${ch.length === 1 ? "cella" : "celle"})`, "ok");
   return true;
 }
 async function tableRow(r, op) {

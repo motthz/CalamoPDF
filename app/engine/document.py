@@ -1087,8 +1087,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             changes.append({"r": at[1], "c": at[2], "text": b})
         if not changes:
             return False
-        self.edit_table(index, tid, changes, checkpoint)
-        return True
+        return self.edit_table(index, tid, changes, checkpoint)
 
     def edit_block(self, index, block_ref, new_text, style=None, checkpoint=True):
         """Replace the text of a block like a word processor: only the lines that
@@ -1113,8 +1112,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 return self.blocks(index)
             if F.why_not(new_text):
                 raise RuntimeError(F.why_not(new_text))
-            if not style and self._edit_cells(index, page, lines, starts, old, new_text, checkpoint):
-                return self.blocks(index)
+            cells = not style and self._edit_cells(index, page, lines, starts, old, new_text, checkpoint)
+            if cells:
+                return {**self.blocks(index), "warning": cells.get("warning", "")}
             if checkpoint:
                 self._checkpoint(index)
 
