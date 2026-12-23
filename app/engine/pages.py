@@ -379,11 +379,64 @@ def ctm(page):
     return fitz.Matrix(m.a, m.b, m.c, m.d, m.e, m.f)
 
 
+_WIDE = re.compile(r"(?:[^\W\d_] ){4}")
+
+
+def together(d, page=None, flags=None):
+    """The text of a page (get_text "rawdict", or "dict" with the page and the flags it was read
+    with) where a word set wide is a word: MuPDF gives "T i t o l o" for one, with spaces of
+    its own. The ones between the words stay. d itself, changed."""
+    of = lambda s: s["text"] if "text" in s else "".join(c["c"] for c in s["chars"])       # noqa: E731
+    if not any(_WIDE.search("".join(of(s) for s in l["spans"])) for b in d["blocks"] for l in b.get("lines", [])):
+        return d
+    if page is not None:
+        raw = page.get_text("rawdict", textpage=flags) if isinstance(flags, fitz.TextPage) else page.get_text("rawdict", flags=flags)
+        if [len(b.get("lines", [])) for b in raw["blocks"]] != [len(b.get("lines", [])) for b in d["blocks"]]:
+            return d
+        together(raw)
+        for b, own in zip(d["blocks"], raw["blocks"]):
+            for l, m in zip(b.get("lines", []), own.get("lines", [])):
+                if m.get("wide"):
+                    l["wide"] = m["wide"]
+                    l["spans"] = [dict({k: v for k, v in s.items() if k != "chars"}, text=of(s)) for s in m["spans"]]
+        return d
+    for b in d["blocks"]:
+        for l in b.get("lines", []):
+            chars = [(s, c) for s in l["spans"] for c in s["chars"]]
+            if not _WIDE.search("".join(c["c"] for _, c in chars)):
+                continue
+            put = [k for k in range(1, len(chars) - 1) if chars[k][1].get("synthetic") and chars[k][1]["c"] == " "]
+            letters = sum(1 for _, c in chars if c["c"].isalpha())
+            if len(put) < 4 or letters < 5:
+                continue
+            gap = lambda k: max(abs(fitz.Rect(chars[k][1]["bbox"]).width), 0) if abs(l["dir"][0]) > 0.5 else fitz.Rect(chars[k][1]["bbox"]).height      # noqa: E731,B023
+            gaps = sorted(gap(k) for k in put)
+            usual = gaps[len(gaps) // 2]
+            if usual > chars[0][0]["size"] * 0.7 or len(put) < 0.55 * sum(1 for x, y in zip(chars, chars[1:]) if x[1]["c"] != " " or y[1]["c"] != " ") / 2:
+                continue
+            extra = {id(chars[k][1]) for k in put if gap(k) < usual * 1.5 and chars[k - 1][1]["c"] != " " and chars[k + 1][1]["c"] != " "}
+            for s in l["spans"]:
+                s["chars"] = [c for c in s["chars"] if id(c) not in extra]
+            whole = []                                  # (each letter may come as a piece of its own)
+            for s in l["spans"]:
+                if not s["chars"]:
+                    continue
+                last = whole[-1] if whole else None
+                if last and all(last.get(k) == s.get(k) for k in ("font", "size", "color", "flags", "alpha")) and abs(last["origin"][1] - s["origin"][1]) < 0.1:
+                    last["chars"] = last["chars"] + s["chars"]
+                    last["bbox"] = tuple(fitz.Rect(last["bbox"]) | fitz.Rect(s["bbox"]))
+                else:
+                    whole.append(s)
+            l["spans"], l["wide"] = whole, usual
+    return d
+
+
 def text(page, kind, flags):
     """page.get_text() of what is written on the page itself: the words of fields, stamps and
     text boxes come with those of the page, even in the same line as the label beside them."""
     if page.first_annot is None and page.first_widget is None:
-        return page.get_text(kind, flags=flags)
+        d = page.get_text(kind, flags=flags)
+        return together(d, *(() if kind == "rawdict" else (page, flags))) if kind in ("dict", "rawdict") else d
     from pymupdf import mupdf
     rot = page.rotation
     if rot:
@@ -399,7 +452,28 @@ def text(page, kind, flags):
             page.set_rotation(rot)
     tp = fitz.TextPage(tp)
     tp.parent = page
-    return page.get_text(kind, textpage=tp)
+    d = page.get_text(kind, textpage=tp)
+    return together(d, *(() if kind == "rawdict" else (page, tp))) if kind in ("dict", "rawdict") else d
+
+
+def wide_words(page, term):
+    """Where a text is written in words set wide, that search_for() reads letter by letter:
+    boxes as search_for() gives them."""
+    out, look = [], " ".join(term.lower().split())
+    for b in together(page.get_text("rawdict"))["blocks"]:
+        for l in b.get("lines", []):
+            if not l.get("wide") or not look:
+                continue
+            chars = [c for s in l["spans"] for c in s["chars"]]
+            words = "".join(c["c"].lower()[:1] or " " for c in chars)
+            at = words.find(look)
+            while at >= 0:
+                r = fitz.Rect(chars[at]["bbox"])
+                for c in chars[at:at + len(look)]:
+                    r |= c["bbox"]
+                out.append(r)
+                at = words.find(look, at + len(look))
+    return out
 
 
 def table_page(page):

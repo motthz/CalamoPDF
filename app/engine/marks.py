@@ -250,6 +250,34 @@ def _strokes(page, d):
     return out
 
 
+def _bands(page):
+    """The coloured strips drawn on the page (Word and the browsers draw a highlighter so),
+    the ones of one colour that touch as one: [(box on the screen, their boxes, colour)]."""
+    out = []
+    for d in PG.drawings(page):
+        its, fill = d["items"], d.get("fill")
+        if not fill or min(fill) > 0.98 or (d.get("fill_opacity") or 1) < 0.05 or len(its) > 40:
+            continue
+        if len(its) == 4 and all(i[0] == "l" for i in its):
+            boxes = [d["rect"]]
+        elif all(i[0] in ("re", "qu") for i in its):
+            boxes = [i[1] if i[0] == "re" else i[1].rect for i in its]
+        else:
+            continue
+        for b in boxes:
+            r = _shown(page, b)
+            if not 3 < r.height < 80:
+                continue
+            near = next((o for o in out if o[2] == fill and abs(o[0].y0 - r.y0) < 1 and abs(o[0].y1 - r.y1) < 1
+                         and r.x0 < o[0].x1 + 1 and r.x1 > o[0].x0 - 1), None)
+            if near:
+                near[0].include_rect(r)
+                near[1].append(r)
+            else:
+                out.append((fitz.Rect(r), [r], fill))
+    return out
+
+
 def find(page, lines, flags):
     """The marks of these lines (Session._line_list): each with the line it is on and the
     characters of the line it goes with, first and one past the last."""
@@ -277,6 +305,10 @@ def find(page, lines, flags):
     for x, k, r in _painted(page):
         if (r & area).is_valid and not (r & area).is_empty:
             found.append({"kind": "note", "rect": r, "x": x, "q": k})
+    bands = _bands(page)
+    for r, boxes, fill in bands:
+        if (r & area).is_valid and not (r & area).is_empty:
+            found.append({"kind": "band", "rect": r, "boxes": boxes, "fill": fill})
     if not found:
         return []
     chars = places(page, lines, flags)
@@ -290,7 +322,7 @@ def find(page, lines, flags):
             if m["kind"] == "rule":
                 if m["thick"] > max(1.6, size * 0.13) or not base - size * 0.45 < mid < base + size * 0.35:
                     continue
-            elif not l["bbox"].y0 < mid < l["bbox"].y1 or r.height > size * 2.2:
+            elif not l["bbox"].y0 < mid < l["bbox"].y1 or r.height > size * (1.9 if m["kind"] == "band" else 2.2):
                 continue
             xs = chars[j]
             if not xs:
@@ -312,6 +344,15 @@ def find(page, lines, flags):
                      ink=next((x["color"] for x in l["spans"]), 0))
             out.append(m)
             break
+    # one beside strips of the same colour that are not of these words is the shade of a cell
+    own = [m["rect"] for m in out if m["kind"] == "band"]
+    row = lambda r, q: abs(r.y0 - q.y0) < 1 and abs(r.y1 - q.y1) < 1 and r.x0 < q.x1 + 8 and q.x0 < r.x1 + 8        # noqa: E731
+    while own:
+        shades = [m for m in out if m["kind"] == "band" and any(m["fill"] == f and not any(q is o for o in own) and row(m["rect"], q) for q, _, f in bands)]
+        if not shades:
+            break
+        out = [m for m in out if not any(m is x for x in shades)]
+        own = [m["rect"] for m in out if m["kind"] == "band"]
     return out
 
 
@@ -320,12 +361,43 @@ def _pdf_rect(page, r):
     return "[%.3f %.3f %.3f %.3f]" % tuple(r)
 
 
+def _lay_bands(page, todo):
+    """The coloured strips behind the words go with them, under the text as they were."""
+    if not todo:
+        return
+    from . import lift as LIFT
+    area = fitz.Rect(todo[0][0]["rect"])
+    for m, _ in todo:
+        area |= m["rect"]
+    same = lambda a, b: max(abs(u - v) for u, v in zip(a, b)) < 0.5         # noqa: E731
+
+    def how(pts):
+        r = fitz.Rect(min(p.x for p in pts), min(p.y for p in pts), max(p.x for p in pts), max(p.y for p in pts))
+        for m, to in todo:
+            if same(r, m["rect"]) or any(same(r, b) for b in m["boxes"]):
+                o = m["rect"]
+                return [[fitz.Point(t.x0 + (p.x - o.x0) * t.width / o.width, t.y0 + (p.y - o.y0) * t.height / o.height) for p in pts] for t in to]
+        return [pts]
+
+    def mine():
+        out = []
+        for k, d in enumerate(PG.drawings(page)):
+            boxes = [_shown(page, d["rect"])] + [_shown(page, i[1] if i[0] == "re" else i[1].rect) for i in d["items"] if i[0] in ("re", "qu")]
+            if any(d.get("fill") == m["fill"] and any(same(b, q) for b in boxes for q in m["boxes"]) for m, _ in todo):
+                out.append(k)
+        return out
+    area = area + (-1, -1, 1, 1)
+    if not LIFT.bend(page, mine(), area, how) and LIFT.unfold(page):
+        LIFT.bend(page, mine(), area, how)
+
+
 def place(page, marks, where, color=None):
     """where(mark): the boxes (displayed) it goes to, none to take it away, None to leave it
     where it is. color: the new colour of the words, for the lines that had their colour."""
     from .document import _unrot
     todo = [(m, where(m)) for m in marks]
     todo = [(m, [fitz.Rect(r) for r in to]) for m, to in todo if to is not None]
+    _lay_bands(page, [t for t in todo if t[0]["kind"] == "band"])
     rules = [(m, to) for m, to in todo if m["kind"] == "rule"]
     if rules:
         from .document import _redact, _to_text

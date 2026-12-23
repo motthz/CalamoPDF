@@ -6,6 +6,7 @@ import re
 import numpy as np
 import pymupdf as fitz
 
+from . import pages as PG
 from .marks import _shown
 
 FLAGS = fitz.TEXT_PRESERVE_WHITESPACE | fitz.TEXT_PRESERVE_LIGATURES | fitz.TEXT_MEDIABOX_CLIP
@@ -87,7 +88,7 @@ def page_lines(page):
     if areas:                                       # what is really seen: an area may be cut or covered
         pix = page.get_pixmap(dpi=108, alpha=False, colorspace=fitz.csRGB)
         seen = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, 3)
-    for b in page.get_text("rawdict", flags=FLAGS)["blocks"]:
+    for b in PG.together(page.get_text("rawdict", flags=FLAGS))["blocks"]:
         for l in b.get("lines", []):
             box = _shown(page, l["bbox"])
             chars = [(c["c"], _shown(page, c["bbox"]), s, (fitz.Point(c["origin"]) * page.rotation_matrix).y)
@@ -153,25 +154,49 @@ def highlights(page, lines):
     return out
 
 
+def in_table(box, table):
+    """Does this line belong to the table? One that begins in it does, also when it sticks out."""
+    y = (box[1] + box[3]) / 2
+    return any(table.contains(fitz.Point(x, y)) for x in ((box[0] + box[2]) / 2, box[0] + 2))
+
+
 def cells_of(lines, rows):
     """What is written in each cell of a table: rows = [[box or None]] in displayed coordinates.
     Gives [[None or {"bbox", "lines": [characters], "text"}]]. A line that runs over two cells
-    (narrow columns) is divided between them."""
-    out = []
+    (narrow columns) is divided between them; letters over a border or outside the table go with
+    the ones before them."""
+    out, boxes = [], [fitz.Rect(b) for row in rows for b in row if b]
+    whole = fitz.Rect(boxes[0]) if boxes else fitz.Rect()
+    for b in boxes:
+        whole |= b
+    places = []                                     # (line, {cell: its letters})
+    for l in lines:
+        if not in_table(l["bbox"], whole):
+            continue
+        at = []
+        for c in l["chars"]:
+            x, y = (c[1].x0 + c[1].x1) / 2, (c[1].y0 + c[1].y1) / 2
+            at.append(next((k for k, b in enumerate(boxes) if b.x0 <= x < b.x1 and b.y0 <= y < b.y1), None))
+        first = next((k for k in at if k is not None), None)
+        if first is None:
+            mid = fitz.Point((l["bbox"].x0 + l["bbox"].x1) / 2, (l["bbox"].y0 + l["bbox"].y1) / 2)
+            first = min(range(len(boxes)), key=lambda k: max(boxes[k].x0 - mid.x, mid.x - boxes[k].x1, 0) + max(boxes[k].y0 - mid.y, mid.y - boxes[k].y1, 0))
+        got = {}
+        for c, k in zip(l["chars"], at):
+            first = first if k is None else k
+            got.setdefault(first, []).append(c)
+        places.append(got)
+    n = -1
     for row in rows:
         cells = []
         for box in row:
             if box is None:
                 cells.append(None)
                 continue
-            box = fitz.Rect(box)
+            box, n = fitz.Rect(box), n + 1
             got = []
-            for l in lines:
-                b = l["bbox"]
-                if b.y1 < box.y0 or b.y0 > box.y1 or b.x1 < box.x0 or b.x0 > box.x1:
-                    continue
-                inside = [c for c in l["chars"] if box.x0 <= (c[1].x0 + c[1].x1) / 2 < box.x1
-                          and box.y0 <= (c[1].y0 + c[1].y1) / 2 < box.y1]
+            for place in places:
+                inside = list(place.get(n, ()))
                 while inside and inside[0][0].isspace():
                     inside.pop(0)
                 while inside and inside[-1][0].isspace():
@@ -239,7 +264,7 @@ def page_text(page):
     """The text of a page in the order it is read, a row of the page on a line: what is far
     apart on the row (the cells of a table, the sign of a list and its item) after a tab."""
     blocks, turn = [], fitz.Matrix(page.rotation)
-    for b in page.get_text("dict", flags=FLAGS)["blocks"]:      # (get_text(sort=True) is 16 times slower)
+    for b in PG.together(page.get_text("dict", flags=FLAGS), page, FLAGS)["blocks"]:      # (get_text(sort=True) is 16 times slower)
         lines = []
         for l in b.get("lines", []):
             text = plain("".join(s["text"] for s in l["spans"])).strip()

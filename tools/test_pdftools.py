@@ -1469,6 +1469,20 @@ def t_centred():
         ok(f"parole una sull'altra spostate intere ({family})", "Sopra per sbaglio" in text and "Altre parole qui e poi ancora" in text, text)
 
 
+def t_two_lines():
+    """A justified paragraph of two lines stays justified; one from the left stays so."""
+    for align in ("justify", "left"):
+        d = fitz.open()
+        d.new_page().insert_htmlbox((60, 60, 300, 300), f'<p style="font-size:12px;font-family:serif;text-align:{align}">Una frase giustificata che riempie la prima riga tutta intera e finisce qui.</p>')
+        s = Session()
+        s.open_bytes(d.tobytes(), "x.pdf")
+        b = s.blocks(0)["blocks"][0]
+        s.edit_block(0, b["bbox"], b["text"].replace("Una frase", "Quella frase"))
+        first = sorted((w for w in s.doc[0].get_text("words")), key=lambda w: (round(w[3]), w[0]))
+        row = [w for w in first if abs(w[3] - first[0][3]) < 3]
+        ok(f"due righe: {align}", (abs(row[-1][2] - b["bbox"][2]) < 1.5) == (align == "justify"), (row[-1][2], b["bbox"]))
+
+
 def t_lists():
     """A list written larger, or with a longer item, keeps its numbers and its indents."""
     html = ("<ol>" + "".join(f"<li>{t}</li>" for t in ("Primo punto con molte parole che continuano nella riga sotto senza problemi", "Secondo corto", "Terzo punto, lungo anche lui abbastanza da avere una seconda riga")) + "</ol>")
@@ -1525,6 +1539,103 @@ def t_side_by_side():
     b = next(x for x in s.blocks(0)["blocks"] if "Titolo" in x["text"])
     s.edit_block(0, b["bbox"], b["text"].replace("Titolo in grande", "Titolo"), {"size": 16})
     ok("testo vicinissimo resta", "Una riga piccola che sta subito sotto" in " ".join(s.doc[0].get_text().split()), s.doc[0].get_text())
+
+
+def t_out_of_the_cell():
+    """Words that stick out of a table are exported with their cell, once."""
+    from docx import Document
+    from openpyxl import load_workbook
+    from engine import export
+    d = fitz.open()
+    p = d.new_page()
+    for k in range(3):
+        p.draw_line((60, 100 + k * 20), (300, 100 + k * 20))
+        p.draw_line((60 + k * 120, 100), (60 + k * 120, 140))
+    for (x, y), t in {(65, 114): "Nome", (185, 114): "Totale", (65, 134): "Mario Rossi", (185, 134): "un valore che esce dal bordo della tabella"}.items():
+        p.insert_text((x, y), t, fontsize=10)
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    export.to_docx(s, P("esce.docx"))
+    w = Document(P("esce.docx"))
+    ok("Word: parole che escono dalla cella", w.tables[0].cell(1, 1).text == "un valore che esce dal bordo della tabella" and not "".join(q.text for q in w.paragraphs).strip(),
+       [[c.text for c in r.cells] for r in w.tables[0].rows])
+    export.to_xlsx(s, P("esce.xlsx"))
+    ok("Excel: parole che escono dalla cella", load_workbook(P("esce.xlsx")).worksheets[0].cell(2, 2).value == "un valore che esce dal bordo della tabella")
+
+
+def t_drawn_highlight():
+    """The highlighter of Word is a strip drawn on the page: it goes with its words, under them."""
+    from engine import pages as PG
+    for how in ("spostata", "modificata", "eliminata", "ingrandita"):
+        d = fitz.open()
+        p = d.new_page()
+        p.insert_htmlbox((60, 60, 300, 300), '<p style="font-size:12px;font-family:serif">Una frase con parole evidenziato e poi altre parole che continuano sotto, fino alla fine.</p>')
+        p.draw_rect(p.search_for("evidenziato")[0], color=None, fill=(1, 1, 0), overlay=False)
+        p.draw_rect((40, 40, 330, 320), color=None, fill=(0.9, 0.95, 1), overlay=False)
+        s = Session()
+        s.open_bytes(d.tobytes(), "x.pdf")
+        b = s.blocks(0)["blocks"][0]
+        if how == "spostata":
+            s.move_block(0, b["bbox"], 40, 200)
+        elif how == "modificata":
+            s.edit_block(0, b["bbox"], b["text"].replace("Una frase", "Una frase un poco più lunga"))
+        elif how == "ingrandita":
+            r = b["bbox"]
+            s.resize_block(0, r, [r[0], r[1], r[0] + (r[2] - r[0]) * 1.4, r[1] + (r[3] - r[1]) * 1.4])
+        else:
+            s.delete_block(0, b["bbox"])
+        p = s.doc[0]
+        strips = [q["rect"] for q in PG.drawings(p) if q.get("fill") == (1.0, 1.0, 0.0)]
+        if how == "eliminata":
+            ok("evidenziatore disegnato: via con le parole", not strips, strips)
+        else:
+            w = p.search_for("evidenziato")[0]
+            ok(f"evidenziatore disegnato: frase {how}", len(strips) == 1 and max(abs(u - v) for u, v in zip(strips[0], w)) < 2.5, (strips, w))
+            ok(f"evidenziatore disegnato: sopra lo sfondo ({how})", p.get_pixmap(clip=(strips[0].x0 + 1, strips[0].y0 + 1, strips[0].x0 + 2, strips[0].y0 + 2)).pixel(0, 0)[2] < 60)
+
+
+def t_wide_letters():
+    """A word set wide (T i t o l o) is a word: found, replaced, exported and edited as one."""
+    d = fitz.open()
+    p = d.new_page()
+    p.insert_text((60, 100), "Voci: 1 2 3 4 5 6 7 a b", fontsize=12)
+    x = p.get_contents()[-1]
+    p.insert_text((60, 140), "Relazione annuale", fontsize=12)
+    x = p.get_contents()[-1]
+    d.update_stream(x, d.xref_stream(x).replace(b" Tf", b" Tf 4 Tc", 1))
+    d = fitz.open("pdf", d.tobytes())
+    ok("parole larghe: la prova ha le lettere staccate", "R e l a" in d[0].get_text(), d[0].get_text())
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    texts = lambda: " | ".join(b["text"] for b in s.blocks(0)["blocks"])      # noqa: E731
+    ok("parole larghe: lette intere", "Relazione annuale" in texts() and "1 2 3 4 5 6 7 a b" in texts(), texts())
+    hits = s.search("relazione")
+    ok("parole larghe: trovate", len(hits) == 1 and 55 < hits[0]["bbox"][0] < 65 and 120 < hits[0]["bbox"][2] < 170, hits)
+    wide = lambda: max(w[2] for w in s.doc[0].get_text("words") if abs(w[3] - 143) < 6)      # noqa: E731
+    was = wide()
+    ok("parole larghe: sostituite", s.replace_all("annuale", "mensile")["count"] == 1 and "Relazione mensile" in texts() and abs(wide() - was) < 15, (texts(), was, wide()))
+    s.export_text(P("larghe.txt"))
+    ok("parole larghe: esportate", "Relazione mensile" in open(P("larghe.txt"), encoding="utf-8").read())
+
+
+def t_row_of_a_table():
+    """A row of a table edited on the page, not in the table window: each text stays in its cell, on its side."""
+    d = fitz.open()
+    p = d.new_page()
+    p.insert_htmlbox((60, 60, 400, 300), "<table>" + "".join('<tr>' + "".join(f'<td style="border:1px solid black;padding:4px;text-align:{a}">{t}</td>' for a, t in zip(("left", "center", "right"), r)) + "</tr>"
+                     for r in (("Voce", "Quantità", "Prezzo unitario"), ("Sedie da ufficio", "12", "1.250,00"), ("Tavolo", "1", "99,90"))) + "</table>")
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    line = lambda t: next((l["bbox"] for b in s.doc[0].get_text("dict")["blocks"] for l in b["lines"] if "".join(q["text"] for q in l["spans"]).strip() == t), None)      # noqa: E731
+    was = {t: line(t) for t in ("Prezzo unitario", "Quantità", "12", "1.250,00")}
+    b = next(b for b in s.blocks(0)["blocks"] if "Prezzo" in b["text"])
+    s.edit_block(0, b["bbox"], b["text"].replace("Prezzo unitario", "Prezzo").replace("Quantità", "Pezzi"))
+    a, c = line("Prezzo"), line("Pezzi")
+    ok("riga di tabella: a destra resta a destra", a and abs(a[2] - was["Prezzo unitario"][2]) < 1.5 and abs(a[1] - was["Prezzo unitario"][1]) < 3, (a, was))
+    ok("riga di tabella: al centro resta al centro", c and abs((c[0] + c[2]) - (was["Quantità"][0] + was["Quantità"][2])) < 3, (c, was))
+    ok("riga di tabella: le altre celle ferme", line("12") == was["12"] and line("1.250,00") == was["1.250,00"])
+    s.undo()
+    ok("riga di tabella: un solo passo da annullare", line("Prezzo unitario") == was["Prezzo unitario"] and line("Quantità") == was["Quantità"])
 
 
 def t_as_drawn():
@@ -1664,7 +1775,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

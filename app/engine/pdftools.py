@@ -19,6 +19,7 @@ import pymupdf as fitz
 from . import fonts as F
 from . import looks as LK
 from . import marks as MK
+from . import pages as PG
 from .editing import parse_pages
 from .pages import insert, resize, set_box as _set_box, shown_box as _shown_box, straighten
 from .storage import gc
@@ -701,7 +702,7 @@ class PdfToolsMixin:
             sizes = Counter()
             lines = []
             for i, page in enumerate(self.doc):
-                d = page.get_text("dict")
+                d = PG.together(page.get_text("dict"), page, fitz.TEXTFLAGS_DICT)
                 # what is written in a form field is not a title
                 fields = [fitz.Rect(w.rect) for w in (page.widgets() or [])]
                 for b in d["blocks"]:
@@ -1271,7 +1272,7 @@ class PdfToolsMixin:
         p1 = one[0]
         written = LK.page_lines(p1)
         looks = {tuple(round(v, 1) for v in l["bbox"]): l["chars"] for l in written}
-        lines = [l for b in p1.get_text("dict", flags=LK.FLAGS)["blocks"] if b.get("type") == 0 for l in b["lines"]
+        lines = [l for b in PG.together(p1.get_text("dict", flags=LK.FLAGS), p1, LK.FLAGS)["blocks"] if b.get("type") == 0 for l in b["lines"]
                  if "".join(s["text"] for s in l["spans"]).strip()]
         for l in lines:
             l["hidden"] = all(s.get("alpha", 255) == 0 for s in l["spans"] if s["text"].strip())

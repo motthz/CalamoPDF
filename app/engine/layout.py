@@ -220,7 +220,7 @@ def page_items(session, index, with_background=False):
                 if "".join(sp["text"] for sp in spans).strip():
                     lb = _shown(page, fitz.Rect(l["bbox"]))
                     # line by line: what is right under a table comes in the same block as its rows
-                    if not any(tr.contains(fitz.Point((lb.x0 + lb.x1) / 2, (lb.y0 + lb.y1) / 2)) for tr in trects):
+                    if not any(LK.in_table(lb, tr) for tr in trects):
                         lines.append(dict(l, spans=spans, bbox=tuple(lb), dir=tuple(fitz.Point(l["dir"]) * turn),
                                           chars=looks.get(tuple(round(v, 1) for v in lb))))
             if not lines:

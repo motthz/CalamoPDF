@@ -752,7 +752,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         """The blocks of the page (get_text "dict"). MuPDF now and then cuts a paragraph in two
         in the middle of a sentence, and takes every line of a centred one for a paragraph:
         the parts are put together again. comments: also what fields and text boxes say."""
-        out = [q for b in (page.get_text("dict", flags=flags) if comments else PG.text(page, "dict", self.TEXT_FLAGS if flags is None else flags))["blocks"] for q in _apart(b)]
+        out = [q for b in (PG.together(page.get_text("dict", flags=flags), page, flags) if comments else PG.text(page, "dict", self.TEXT_FLAGS if flags is None else flags))["blocks"] for q in _apart(b)]
         for box, text in self.__dict__.get("_wholes", {}).get(page.xref, []):
             inside = [b for b in out if b.get("type") == 0 and fitz.Point(_middle(_shown(page, b["bbox"]))) in box]
             if len(inside) < 2:
@@ -977,12 +977,13 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 tuple(((s["color"] >> k) & 255) / 255 for k in (16, 8, 0))
             tw = fitz.TextWriter(page.rect, color=color)
             track = s.get("track", 0) * size / s["size"]
-            for t in text if track else re.findall(r" |[^ ]+", text) if wider else [text]:
+            # (words set wide are far from each other: with a space between, or they are two lines)
+            for t in re.findall(r"[^ ] ?| ", text) if track else re.findall(r" |[^ ]+", text) if wider else [text]:
                 if t == " ":
                     x += wider
                 else:
-                    _append_words(tw, (x, y), t, font, size, spaces)
-                x += font.text_length(t, fontsize=size) + track
+                    _append_words(tw, (x, y), t, font, size, spaces or track > size * 0.1)
+                x += font.text_length(t, fontsize=size) + track * len(t)
             writers.append(tw)
         return x
 
@@ -1005,10 +1006,18 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                         # the same everywhere: not another font, not the pairs drawn closer
                         if abs(track) > size * 0.04 and sum(abs(m - track) < size * 0.02 for m in more) >= len(more) * 0.8:
                             sp["track"] = track
+                    if not sp.get("track"):
+                        sp["few"] = more                # too short to tell
                     l["spans"][k] = sp
                 at += n
                 if sp["text"].strip():
                     out.append(sp)
+            # a short word among others set wide is set wide too
+            for sp in l["spans"]:
+                few = sp.pop("few", None)
+                like = next((q["track"] for q in l["spans"] if q.get("track") and abs(q["size"] - sp["size"]) < 0.1), 0)
+                if few is not None and len(few) < 3 and like and all(abs(m - like) < sp["size"] * 0.03 for m in few):
+                    sp["track"] = like
         return out
 
     def _write_again(self, page, writers, span, pos, k=1.0):
@@ -1049,6 +1058,37 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             end = i = k
         return hard_end, (hard_end + 1 if hard_end < n else n)
 
+    def _edit_cells(self, index, page, lines, starts, old, new, checkpoint):
+        """A row of a table comes as one text, a line for each cell: what changed is written in
+        its cell, on the side and with the room it has there. False when it is not a table."""
+        was, now = old.split("\n"), new.split("\n")
+        side = any(abs(a["spans"][0]["origin"][1] - b["spans"][0]["origin"][1]) < 2 for a, b in zip(lines, lines[1:]))
+        if len(was) != len(now) or not (side or len(lines) < 4) or len(page.get_cdrawings()) < 3:
+            return False
+        try:
+            tables = self._find_tables(index)
+        except Exception:
+            return False
+        spans, changes, tid = self._spans(page), [], None
+        for k, (a, b) in enumerate(zip(was, now)):
+            if a == b:
+                continue
+            box = lines[starts.index(sum(len(w) + 1 for w in was[:k]))]["bbox"]
+            mid = fitz.Point((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
+            at = next(((t, r, c) for t, table in enumerate(tables) for r, row in enumerate(table["rows"]) for c, cell in enumerate(row)
+                       if cell and mid in cell), None)
+            if at is None or tid not in (None, at[0]) or not b.strip():
+                return False
+            tid = at[0]
+            text = self._cell_text(spans, tables[tid]["rows"][at[1]][at[2]])
+            if " ".join(text.split()) != " ".join(a.split()):
+                return False                            # there is more in the cell
+            changes.append({"r": at[1], "c": at[2], "text": b})
+        if not changes:
+            return False
+        self.edit_table(index, tid, changes, checkpoint)
+        return True
+
     def edit_block(self, index, block_ref, new_text, style=None, checkpoint=True):
         """Replace the text of a block like a word processor: only the lines that
         change are rewritten, inline styles are preserved, paragraphs re-wrap.
@@ -1072,6 +1112,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 return self.blocks(index)
             if F.why_not(new_text):
                 raise RuntimeError(F.why_not(new_text))
+            if not style and self._edit_cells(index, page, lines, starts, old, new_text, checkpoint):
+                return self.blocks(index)
             if checkpoint:
                 self._checkpoint(index)
 
@@ -1101,7 +1143,12 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
 
             # a paragraph whose lines reach both edges: the lines written again do too
             edges = [abs(l["ink"].x1 - brect.x1) < 1.2 and l["ink"].x0 - brect.x0 < first["size"] * 4 for l in lines]
-            edges = edges if not style.get("align") and sum(edges) > 1 and sum(edges) * 2 >= len(lines) - 1 else []
+            stretched = False
+            if len(lines) == 2 and edges[0]:                # one full line only: its spaces tell
+                gaps = [sp["xs"][k + 1][2] - sp["xs"][k][2] - text_width(self._font_for(page, sp, " ", {}), " ", sp["size"])
+                        for sp in lines[0]["spans"] if sp.get("xs") and not sp.get("track") for k in range(1, len(sp["text"].rstrip()) - 1) if sp["text"][k] == " "]
+                stretched = bool(gaps) and abs(float(np.median(gaps))) > first["size"] * 0.03 and max(gaps) - min(gaps) < first["size"] * 0.05
+            edges = edges if not style.get("align") and (sum(edges) > 1 or stretched) and sum(edges) * 2 >= len(lines) - 1 else []
 
             # centred or against the right edge: every line, also one as wide as the paragraph
             seen = {self._align(l["ink"], brect) for l in lines if brect.width - l["ink"].width >= 13}
@@ -1320,7 +1367,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if not term:
                 return hits
             for i, page in enumerate(self.doc):
-                for r in page.search_for(term, flags=SEARCH_FLAGS):
+                for r in list(page.search_for(term, flags=SEARCH_FLAGS)) + PG.wide_words(page, term):
                     r = _shown(page, r)
                     hits.append({"page": i, "bbox": [r.x0, r.y0, r.x1, r.y1], "kind": "text"})
                 for j, l in enumerate(self.ink.get(i, [])):

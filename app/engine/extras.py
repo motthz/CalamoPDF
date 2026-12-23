@@ -282,7 +282,9 @@ class ExtrasMixin:
         trace = MK.Trace(old, new)
         if old:
             st = dict(st, looks=trace.styles(looks))
-        marks = MK.find(page, lines, fitz.TEXT_PRESERVE_WHITESPACE)
+        # (the shade of a narrow cell is not a highlighter)
+        marks = [m for m in MK.find(page, lines, fitz.TEXT_PRESERVE_WHITESPACE)
+                 if m["kind"] != "band" or m["rect"].width < cell.width * 0.9 and m["rect"].height < cell.height * 0.95]
 
         def write():
             put = self._write_cell(page, cell, new, st) or []
@@ -324,6 +326,17 @@ class ExtrasMixin:
         align = "left"
         if left > 4 and abs(left - right) < 2.5:
             align = "center"
+            if left <= 12:                              # it fills the cell: the rest of the column tells
+                x0, x1, mid = [], [], (lb.x0 + lb.x1) / 2
+                for c in (c for row in t["rows"] for c in row if c is not None and c != cell and abs(c.x0 - cell.x0) < 1.5 and abs(c.x1 - cell.x1) < 1.5):
+                    for l in self._cell_lines(spans, c):
+                        if abs((l["bbox"].x0 + l["bbox"].x1) / 2 - mid) > 2:
+                            x0.append(abs(l["bbox"].x0 - lb.x0))
+                            x1.append(abs(l["bbox"].x1 - lb.x1))
+                if x0 and max(x1) < 1.5:
+                    align = "right"
+                elif x0 and max(x0) < 1.5:
+                    align = "left"
         elif right < 4 < left:
             align = "right"
         elif right <= 12 and left > right + 6:
@@ -414,7 +427,7 @@ class ExtrasMixin:
             _write_upright(page, tw)
         return put
 
-    def edit_table(self, index, tid, changes):
+    def edit_table(self, index, tid, changes, checkpoint=True):
         """changes: [{r, c, text}] - new text of some cells, written with the cell's style."""
         from .document import REDACT_KW, _redact
         with self.lock:
@@ -432,7 +445,8 @@ class ExtrasMixin:
                 todo.append((cell, ch.get("text") or "", self._cell_style(spans, cell, t)))
             if not todo:
                 return self.table_cells(index, tid)
-            self._checkpoint(index)
+            if checkpoint:
+                self._checkpoint(index)
             writers = [self._change_cell(page, spans, cell, text, st) for cell, text, st in todo]
             if sum(self._clear_cell(page, spans, cell) for cell, _, _ in todo):
                 _redact(page, **REDACT_KW)
