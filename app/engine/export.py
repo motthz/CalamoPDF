@@ -7,7 +7,7 @@ import pymupdf as fitz
 from docx import Document
 from docx.enum.section import WD_ORIENT, WD_SECTION
 from docx.enum.table import WD_ALIGN_VERTICAL
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
@@ -19,6 +19,7 @@ from openpyxl.utils import get_column_letter
 from . import fonts as F
 from . import looks as LK
 from . import marks as MK
+from . import pages as PG
 from .pages import table_page
 
 HAND_FONT = "Segoe Print"
@@ -93,6 +94,7 @@ def _paragraphs(b, upright):
     right = max(l["bbox"][2] for l in b["lines"])
     wide = right - min(l["bbox"][0] for l in b["lines"])
     middle = upright and len(b["lines"]) > 1 and _set([l["bbox"] for l in b["lines"]]) in ("center", "right")
+    own = upright and LK.by_hand(LK.said(b["lines"]))
     prev, alone = None, False
     for l in b["lines"]:
         text = _line_text(l)
@@ -108,7 +110,7 @@ def _paragraphs(b, upright):
             room = wide - (p[2] - p[0]) if middle else right - p[2]
             if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= p[2] - 2:       # the same row of the page
                 out[-1].append(("\t" if alone or q[0] - p[2] > h * 1.5 else " ", l))
-            elif _mark.match(text) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
+            elif own or _mark.match(text) or out[-1][-1][0] == "\t" and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
                 out[-1].append((" ", l))
@@ -194,7 +196,10 @@ def _write_text(word, b, bb, gap, W, left, usable):
             pf.left_indent = Pt(max(text_x - left, 6))
             pf.first_line_indent = Pt(min(x0 - text_x, 0))
         elif mode in ("left", "justify") and indent > 6 and (len(lines) == 1 or len(parts) > 1 or x1 - x0 > usable * 0.6):
-            pf.left_indent = Pt(min(indent, usable * 0.6))        # (not a column: its text takes the whole line)
+            pf.left_indent = Pt(min(indent, max(usable * 0.6, usable - (x1 - x0) * 1.08)))        # (not a column: its text takes the whole line)
+        elif mode == "left" and len(lines) < 4 and indent > usable * 0.4 and x1 - x0 < usable * 0.4:      # a few words on the right
+            pf.left_indent = Pt(min(indent, usable - (x1 - x0) * 1.08))
+            pf.right_indent = Pt(max(usable - indent - (x1 - x0) * 1.08, 0))
         if upright and len(lines) > 1:              # as far apart as on the page
             steps = [b[3] - a[3] for a, b in zip(boxes, boxes[1:]) if b[3] - a[3] > 3]
             tall = max(sp["size"] for _, l in lines for sp in l["spans"])
@@ -202,7 +207,10 @@ def _write_text(word, b, bb, gap, W, left, usable):
                 pf.line_spacing = Pt(sum(steps) / len(steps))
         for li, (join, l) in enumerate(lines):
             if join == "\t" and not hang and l["bbox"][0] - left > 1:            # side by side: where it was
-                pf.tab_stops.add_tab_stop(Pt(l["bbox"][0] - left))
+                if li == len(lines) - 1 and boxes[li][2] - left > usable * 0.95:       # up to the margin: it would not fit
+                    pf.tab_stops.add_tab_stop(Pt(min(boxes[li][2] - left, usable)), WD_TAB_ALIGNMENT.RIGHT)
+                else:
+                    pf.tab_stops.add_tab_stop(Pt(l["bbox"][0] - left))
             pieces = LK.runs(l["chars"]) if l.get("chars") else [(LK.plain(sp["text"]), sp, (False, False, None)) for sp in l["spans"]]
             if li:
                 if join == " ":
@@ -299,6 +307,53 @@ def _write_table(word, cells, box, left):
                 _write_runs(para, pieces)
 
 
+def _side_by_side(items):
+    """The short texts one beside the other at the top of a letter or an invoice (who writes, to
+    whom, the number and the date), line by line, so that each row of the page stays a row."""
+    def loose(it):
+        """Is every line of this text a line of its own (an address)?"""
+        lines = it["block"]["lines"] if it["kind"] == "text" else ()
+        return 0 < len(lines) < 7 and all(l["dir"][0] > 0.99 for l in lines) and len(_paragraphs(it["block"], True)) == len(lines)
+    out, run = [], []
+
+    def close():
+        beside = [any(o is not it and min(o["bbox"][3], it["bbox"][3]) - max(o["bbox"][1], it["bbox"][1]) > 2 for o in run) for it in run]
+        cut = [dict(it, bbox=list(l["bbox"]), block=dict(it["block"], lines=[l])) for it, b in zip(run, beside) if b for l in it["block"]["lines"]]
+        whole = [it for it, b in zip(run, beside) if not b]
+        out.extend(PG.by_rows(cut + whole, lambda it: it["bbox"]) if cut else run)
+        run.clear()
+    for it in items:
+        if loose(it):
+            run.append(it)
+        else:
+            close()
+            out.append(it)
+    close()
+    return out
+
+
+def _one_row(items):
+    """A label and its value, written as two things on the same row, become one line of text (with
+    a tab between): in Word they would end one under the other."""
+    def row(it):
+        """(top, bottom) if it is digital text all on one row."""
+        if it["kind"] != "text" or any(l["dir"][0] < 0.99 for l in it["block"]["lines"]):
+            return None
+        q = [l["bbox"] for l in it["block"]["lines"]]
+        a, b = max(r[1] for r in q), min(r[3] for r in q)
+        return (min(r[1] for r in q), max(r[3] for r in q)) if b - a > min(r[3] - r[1] for r in q) * 0.5 else None
+    out = []
+    for it in items:
+        a, b = row(out[-1]) if out else None, row(it)
+        if a and b and it["bbox"][0] >= out[-1]["bbox"][2] - 1 and min(a[1], b[1]) - max(a[0], b[0]) > min(a[1] - a[0], b[1] - b[0]) * 0.6:
+            p, q = out[-1]["bbox"], it["bbox"]
+            out[-1] = dict(out[-1], bbox=[p[0], min(p[1], q[1]), q[2], max(p[3], q[3])],
+                           block=dict(out[-1]["block"], lines=out[-1]["block"]["lines"] + it["block"]["lines"]))
+        else:
+            out.append(it)
+    return out
+
+
 def _margins(session, first):
     """(left, top, right, bottom): the least room around what is written on the pages of a section,
     from this one to the last of the same size. (A cover does not decide for the pages after it.)"""
@@ -363,6 +418,7 @@ def to_docx(session, path, progress=None):
         if progress:
             progress(pi, n)
         items, info = page_items(session, pi)
+        items = _one_row(_side_by_side(items))
         W, H = info["size"]
         if pi and (abs(W - size[0]) > 1 or abs(H - size[1]) > 1):
             sec = word.add_section(WD_SECTION.NEW_PAGE)          # a page of another size, or turned sideways
@@ -377,6 +433,8 @@ def to_docx(session, path, progress=None):
             sec.top_margin, sec.bottom_margin = Pt(high), Pt(min(max(low * 0.5, 14), 40))
             sec.left_margin, sec.right_margin, known = Pt(left), Pt(right), sec
         usable = W - left - right
+        columns = [(q[0], q[2]) for q in (it["bbox"] for it in items if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"])))
+                   if q[0] - left > 20 and q[2] - q[0] < usable * 0.6]
         last_bottom = high
         row_para, row_bottom = None, None
         written = len(word.element.body)
@@ -385,7 +443,8 @@ def to_docx(session, path, progress=None):
             kind, bb = it["kind"], it["bbox"]
             gap = Pt(max(0, min(bb[1] - last_bottom, 40 if it is not items[0] else H * 0.3)))
             if kind == "text":
-                _write_text(word, it["block"], bb, gap, W, left, usable)
+                # in a column what is set in is so from the side of the column, that becomes the margin
+                _write_text(word, it["block"], bb, gap, W, max((a for a, b in columns if a - 3 <= bb[0] < b), default=left), usable)
                 last_bottom, row_para = bb[3], None
                 text_below = bb[3]
                 continue

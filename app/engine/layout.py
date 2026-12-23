@@ -210,6 +210,7 @@ def page_items(session, index, with_background=False):
             for r, t, color in LK.rules_apart(page, written, trects):
                 items.append({"kind": "rule", "bbox": list(r), "width": t, "color": color})
         looks = {tuple(round(v, 1) for v in l["bbox"]): l["chars"] for l in written}
+        dots = [] if scan else LK.drawn_bullets(page)
         blocks, turn = [], fitz.Matrix(page.rotation)            # (which way a line goes on the page as it is seen)
         for b in s._text_blocks(page, LK.FLAGS, comments=True):
             if b.get("type") != 0:
@@ -227,10 +228,12 @@ def page_items(session, index, with_background=False):
                                           chars=looks.get(tuple(round(v, 1) for v in lb))))
             if not lines:
                 continue
-            r = fitz.Rect(lines[0]["bbox"])
-            for l in lines:
-                r |= l["bbox"]
-            blocks.append((r, dict(b, lines=lines)))
+            lines = LK.with_bullets(lines, dots)
+            for part in LK.apart(lines) if all(l["dir"][0] > 0.99 for l in lines) else [lines]:
+                r = fitz.Rect(part[0]["bbox"])
+                for l in part:
+                    r |= l["bbox"]
+                blocks.append((r, dict(b, lines=part)))
         # pictures of the page content (not the scan itself, not what Calamo put there)
         pictures = []
         area = abs(R)
@@ -306,7 +309,7 @@ def page_items(session, index, with_background=False):
         text_boxes = [it["bbox"] for it in items if it["kind"] in ("ink", "text")]
         text_boxes += [list(b) for b in used_boxes]           # the text of the scanned tables too
         background = _without_text(rgb, text_boxes)
-    items = LK.reading_order(items, lambda it: it["bbox"], lambda it: it["kind"] == "text" and len(it["block"]["lines"]) > 2)
+    items = LK.reading_order(items, lambda it: it["bbox"], lambda it: it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"])))
     return items, {"scan": scan, "background": background, "size": (R.width, R.height)}
 
 

@@ -130,11 +130,12 @@ class ExtrasMixin:
             if not ink:
                 rows = []
                 for b in self._text_blocks(page, LK.FLAGS, comments=True):     # (the answers of a form too)
-                    lines = [t for t in (LK.plain("".join(z["text"] for z in l["spans"])).strip() for l in b.get("lines", [])) if t]
-                    if lines:
-                        rows.append((_shown(page, b["bbox"]), lines))
-                rows = LK.reading_order(rows, lambda b: b[0], lambda b: len(b[1]) > 2)
-                return [{"text": re.sub(r"(?<=[^\W\d_])- (?=[a-zà-ÿ])", "", " ".join(t)), "bbox": list(r), "kind": "text"} for r, t in rows]
+                    lines = [(_shown(page, r), t) for r, t in LK.said(b.get("lines", [])) if t]
+                    for part in LK.apart(lines, lambda l: l[0], lambda l: l[1]) if b.get("lines") and b["lines"][0]["dir"][0] > 0.99 and not page.rotation else [lines]:
+                        if part:
+                            rows.append((functools.reduce(lambda r, l: r | l[0], part, fitz.Rect(part[0][0])), part))
+                rows = LK.reading_order(rows, lambda b: b[0], lambda b: LK.tall(b[1]))
+                return [{"text": re.sub(r"(?<=[^\W\d_])- (?=[a-zà-ÿ])", "", " ".join(q[1] for q in t)), "bbox": list(r), "kind": "text"} for r, t in rows]
             else:            # without a reading, a scanner's own OCR layer is what there is to read
                 words = [w for w in words if not any(abs(w[0] & h) > abs(w[0]) * 0.5 for h in hidden)]
         # words of a line, cut where a wide gap separates two columns
@@ -195,14 +196,17 @@ class ExtrasMixin:
                     words = [(r, t) for r, t in words if t and not any(abs(r & h) > abs(r) * 0.5 for h in hidden)]
                     if words:
                         lines.append(words)
-                if lines:
-                    blocks.append((_shown(page, b["bbox"]), lines))
+                around = lambda w: functools.reduce(lambda r, z: r | z[0], w, fitz.Rect(w[0][0]))       # noqa: E731
+                for part in LK.apart(lines, around, lambda w: " ".join(t for _, t in w)) if lines and b["lines"][0]["dir"][0] > 0.99 and not page.rotation else [lines]:
+                    if part:
+                        blocks.append((around([q for w in part for q in w]), part))
             for l in ink:
                 own = [(fitz.Rect(w["bbox"]), w["text"]) for w in l.get("words") or [] if w.get("bbox") and (w.get("text") or "").strip()]
                 same = " ".join(t for _, t in own).split() == l["text"].split()          # (not after a correction)
                 blocks.append((fitz.Rect(l["bbox"]), [own if same else [(fitz.Rect(l["bbox"]), l["text"].strip())]]))
             out, n = [], 0
-            for _, lines in LK.reading_order(blocks, lambda b: b[0], lambda b: len(b[1]) > 2):
+            said = lambda b: [(functools.reduce(lambda r, z: r | z[0], w, fitz.Rect(w[0][0])), " ".join(t for _, t in w)) for w in b[1]]       # noqa: E731
+            for _, lines in LK.reading_order(blocks, lambda b: b[0], lambda b: LK.tall(said(b))):
                 for words in lines:
                     out += [[*(round(v, 2) for v in r), t, n] for r, t in words]
                     n += 1

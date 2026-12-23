@@ -254,6 +254,82 @@ def cells_of(lines, rows):
     return out
 
 
+def drawn_bullets(page):
+    """The dots and little squares that a browser draws before the items of a list (they are not letters)."""
+    out = []
+    for d in page.get_drawings():
+        r = _shown(page, d["rect"])
+        if 1.5 < r.width < 8 and abs(r.width - r.height) < 0.6 and all(i[0] in ("c", "re", "l") for i in d["items"]):
+            out.append((r, "•" if d["items"][0][0] == "c" and d.get("fill") else "◦" if d["items"][0][0] == "c" else "▪"))
+    return out if len(out) < 400 else []
+
+
+def with_bullets(lines, dots):
+    """The lines of a block, each one with a dot drawn before it after a line that is that dot."""
+    out = []
+    for l in lines:
+        q = l["bbox"]
+        high = q[3] - q[1]
+        dot = next(((r, c) for r, c in dots if 0 < q[0] - r.x1 < high * 1.6 and q[1] + high * 0.2 < (r.y0 + r.y1) / 2 < q[3] - high * 0.1), None)
+        if dot and l["dir"][0] > 0.99 and not MARK.match("".join(s["text"] for s in l["spans"])):
+            out.append(dict(l, spans=[dict(l["spans"][0], text=dot[1])], bbox=(dot[0].x0, q[1], dot[0].x1, q[3]), chars=None))
+        out.append(l)
+    return out
+
+
+def said(lines):
+    """[(box, text)] of the lines of a block (get_text "dict")."""
+    return [(l["bbox"], plain("".join(s["text"] for s in l["spans"])).strip()) for l in lines]
+
+
+def apart(lines, box=lambda l: l["bbox"], text=lambda l: "".join(s["text"] for s in l["spans"])):
+    """The lines of a block, divided where they are not one text: MuPDF puts in one block things
+    that only follow each other in the file (the number of an invoice and the address on the
+    other side, the cells of a row)."""
+    out = []
+    for l in lines:
+        if out:
+            p, q = box(out[-1][-1]), box(l)
+            high, row = min(p[3] - p[1], q[3] - q[1]), _same_row(p, q)
+            sign = MARK.fullmatch(text(out[-1][-1]).strip() + " ")
+            if not (row and not sign and max(q[0] - p[2], p[0] - q[2]) > high * 1.5 or not row and (q[0] > p[2] + 1 or p[0] > q[2] + 1)):
+                out[-1].append(l)
+                continue
+        out.append([l])
+    rows = []                                       # (but the pieces of one row stay together)
+    for part in out:
+        if rows and len(part) == 1 and all(_same_row(box(l), box(part[0])) for l in rows[-1]):
+            rows[-1].append(part[0])
+        else:
+            rows.append(part)
+    return rows
+
+
+def _same_row(p, q):
+    return min(p[3], q[3]) - max(p[1], q[1]) >= min(p[3] - p[1], q[3] - q[1]) * 0.5
+
+
+def by_hand(rows):
+    """Is every one of these few lines, [(box, text)], a line of its own (an address, a number and
+    its date), not a sentence that goes on? The next word would have fit, or they all begin as names
+    and numbers do."""
+    if not 0 < len(rows) < 7:
+        return False
+    right, wide = max(r[2] for r, _ in rows), max(r[2] for r, _ in rows) - min(r[0] for r, _ in rows)
+    if len(rows) > 1 and wide < 230 and all(re.match(r"\s*([^\Wa-zà-ÿ_]|\+\d|\S+@|www\.|http)", t) for _, t in rows):
+        return True
+    for (p, a), (q, b) in zip(rows, rows[1:]):
+        word = (b.split() or [""])[0]
+        if not (MARK.match(b) or (q[2] - q[0]) * (len(word) + 1) / max(len(b), 1) < right - p[2] - (p[3] - p[1]) * 0.5) or cut_word(a, b):
+            return False
+    return True
+
+
+def tall(rows):
+    """Is this text, [(box, line)], a paragraph? (Where there are some side by side the page has columns.)"""
+    return sum(1 for (p, _), (q, _) in zip(rows, rows[1:]) if not _same_row(p, q)) > 1 and not by_hand(rows)
+
+
 def reading_order(items, box, tall):
     """Items in the order they are read: from the top down, and one column after the other
     where the page has columns. box(item): its rectangle; tall(item): is it a paragraph of
@@ -358,12 +434,12 @@ def page_text(page):
             text = plain("".join(s["text"] for s in l["spans"])).strip()
             if text:
                 lines.append((_shown(page, l["bbox"]), text, (fitz.Point(l["dir"]) * turn).x > 0.99))
-        if lines:
-            box = fitz.Rect(lines[0][0])
-            for r, _, _ in lines:
+        for part in apart(lines, lambda l: l[0], lambda l: l[1]) if all(l[2] for l in lines) else [lines]:
+            box = fitz.Rect(part[0][0])
+            for r, _, _ in part:
                 box |= r
-            blocks.append((box, lines))
-    blocks = reading_order(blocks, lambda b: b[0], lambda b: len(b[1]) > 2)
+            blocks.append((box, part))
+    blocks = reading_order(blocks, lambda b: b[0], lambda b: tall([l[:2] for l in b[1]]))
     out, last = [], None
     for _, lines in blocks:
         for r, text, straight in lines:
