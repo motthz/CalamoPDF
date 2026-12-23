@@ -1232,11 +1232,19 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if not xs:
             return self._write_runs(page, writers, pos[0], pos[1], [(span.get("own", text), dict(span, track=0))], size)
         plain = dict(span, track=0)
+        font = self._font_for(page, span, text, {})
+        wide = [text_width(font, c, span["size"]) for c in text]
+        # with the same letters, a word goes in pieces where two were drawn closer ("11", "AV"): written
+        # whole it would be longer, and touch the next one
+        same = all(abs(w - (x[1] - x[0])) < span["size"] * 0.02 for w, x, c in zip(wide, xs, text) if c != " ")
         for m in re.finditer(r"[^ ]+", text):
             a, b = m.span()
-            for i in range(a, b) if span.get("track") else [a]:
-                self._write_runs(page, writers, pos[0] + (xs[i][2] - span["origin"][0]) * k, pos[1],
-                                 [(text[i] if span.get("track") else m.group(), plain)], size)
+            at = [a]
+            for i in range(a + 1, b):
+                if span.get("track") or same and abs(xs[i][2] - xs[at[-1]][2] - sum(wide[at[-1]:i])) > span["size"] * 0.05:
+                    at.append(i)
+            for i, j in zip(at, at[1:] + [b]):
+                self._write_runs(page, writers, pos[0] + (xs[i][2] - span["origin"][0]) * k, pos[1], [(text[i:j], plain)], size)
 
     def _take_line(self, page, text, styles, pos, width, override):
         """Greedy word wrap: returns end offset of the line starting at pos and
@@ -1343,7 +1351,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             single = len(lines) == 1
             # a list or an address, no line of which goes on in the next: a longer one has the page
             rows = [l["spans"][0]["origin"][1] for l in lines]
-            loose = single or all(old[st - 1] == "\n" for st in starts[1:]) and all(b - a > first["size"] * 0.8 for a, b in zip(rows, rows[1:]))
+            loose = single or all(old[st - 1] == "\n" for st in starts[1:]) and all(
+                b - a > min(l["spans"][0]["size"], m["spans"][0]["size"]) * 0.8 for a, b, l, m in zip(rows, rows[1:], lines, lines[1:]))
             restyle = bool(style)
             first_dirty = 0 if restyle else max(0, max(j for j, st in enumerate(starts) if st <= p))
             # a change that touches the start of a line can pull words back onto the previous line

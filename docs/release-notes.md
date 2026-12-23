@@ -2,7 +2,7 @@
 
 **Controllo completo da utente: grafica e funzioni.** Ogni schermata, finestra, menu e strumento provato con il mouse e la tastiera, a più dimensioni della finestra e con i due temi. Corretti:
 
-- **Tabelle**: aggiungere o togliere una riga spostava il testo della tabella sotto ma non i suoi bordi. Ora si sposta solo il testo fino al primo disegno o immagine, e se non c'è spazio Calamo lo dice. Chiudere la finestra con celle modificate ma non applicate ora chiede prima di perderle.
+- **Tabelle**: aggiungere o togliere una riga spostava il testo della tabella sotto ma non i suoi bordi. Ora si sposta solo il testo fino al primo disegno o immagine, e se non c'è spazio Calamo lo dice. Si aggiungono e si tolgono righe anche nelle tabelle con i totali in celle unite, come le fatture. Chiudere la finestra con celle modificate ma non applicate ora chiede prima di perderle.
 - **Moduli**: passando da un campo all'altro con Tab il cursore spariva e quello che scrivevi andava perso.
 - **Moduli, come si vedono**: nei campi compilati i nomi con lettere polacche, rumene, ceche (Ł, ș, ż) erano invisibili; negli elenchi non si vedeva la voce scelta; in alcuni programmi la spunta di una casella diventava un “3”; un campo appena disegnato ora resta scelto, pronto da rinominare. In PDF/A il testo dei campi usciva doppio e i loro caratteri non erano nel file.
 - **Annulla**: annullando in fretta una pagina appena aggiunta non compare più un messaggio tecnico in inglese; un'operazione fallita lasciava un passo che non annullava niente. Dopo annulla e ripeti si aggiornano anche commenti, segnalibri, ricerca, confronto e dati sensibili trovati.

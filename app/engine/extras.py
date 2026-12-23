@@ -640,7 +640,7 @@ class ExtrasMixin:
         for i in range(n):
             mid = fitz.Point(rows[i][0].x0 + 3, (top[i] + bot[i]) / 2)
             shade.append(next((tuple(d["fill"]) for _, d, q in reversed(mine) if d.get("fill") and mid in q and q.height < (bot[i] - top[i]) * 1.3), None))
-        still = (n >= 4 and max(bot[i] - top[i] for i in range(n)) - min(bot[i] - top[i] for i in range(n)) < 1 and shade[1] != shade[2]
+        still = (not t.get("merged") and n >= 4 and max(bot[i] - top[i] for i in range(n)) - min(bot[i] - top[i] for i in range(n)) < 1 and shade[1] != shade[2]
                  and all(shade[i] == shade[i + 2] for i in range(1, n - 2))
                  and not any(top[i] + tol < q.y0 and q.y1 < bot[i] - tol for _, _, q in mine for i in range(n)))
         k = n - 1 if still else r
@@ -815,9 +815,15 @@ class ExtrasMixin:
             r = int(r)
             if not (0 <= r < len(rows)):
                 raise RuntimeError("Riga non trovata.")
-            touched = rows[r:] if op == "delete" else rows[r + 1:] or rows[-1:]
-            if any(c is None for row in touched for c in row) or len({len(x) for x in rows}) != 1:
-                raise RuntimeError("Questa tabella ha celle unite: modifica le righe a mano.")
+            stuck = "Questa tabella ha celle unite: modifica le righe a mano."
+            merged = any(c is None for row in rows for c in row) or len({len(x) for x in rows}) != 1
+            if merged:                                  # side by side only (the totals of an invoice): a row is still a row
+                rows = [[c for c in row if c] for row in rows]
+                whole = lambda row: row and max(c.y1 for c in row) - min(c.y1 for c in row) < 1.5 and max(c.y0 for c in row) - min(c.y0 for c in row) < 1.5 \
+                    and abs(sum(c.width for c in row) - t["bbox"].width) < 3 + len(row)             # noqa: E731
+                if not all(whole(row) for row in rows):
+                    raise RuntimeError(stuck)
+                t = dict(t, rows=rows, merged=True)
             if op == "delete" and len(rows) < 2:
                 raise RuntimeError("La tabella deve avere almeno una riga.")
             spans = self._spans(page)
@@ -835,6 +841,8 @@ class ExtrasMixin:
                 mine, how, high, after, whole = self._reshape(page, t, r, op)
                 old = page.get_contents()
                 bent = LIFT.bend(page, mine, area, how)
+            if merged and not bent:
+                raise RuntimeError(stuck)
             if bent and op == "add":                    # first the room for it
                 self.doc.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{c} 0 R" for c in old) + "]")
             if bent:
