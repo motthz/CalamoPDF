@@ -95,7 +95,7 @@ def _set(lines, W=None, left=0.0, right=None):
         return "left"                               # (two long lines that end together by chance)
     if same([a + b for a, b in zip(x0, x1)], 5):
         return "center"
-    return "right" if same(x1) else "left"
+    return "right" if same(x1) or LK.against_right(lines) else "left"
 
 
 def _bare_number(lines, sign, first):
@@ -1459,6 +1459,10 @@ def to_docx(session, path, progress=None):
                 sec.bottom_margin = Pt(max(min(sec.bottom_margin.pt, H - grid[3] - 6), 0))
             if grid and not running:
                 high = max(grid[1], 0)
+                sec.top_margin = Pt(high)
+            over = min((it["bbox"][1] for it in items if it["kind"] == "rule"), default=high)
+            if "top" not in running and not around and 15 < over < high - 5:        # (a line over the title)
+                high = over
                 sec.top_margin = Pt(high)
             if around:
                 _page_frame(sec, around, size, (high, left, sec.bottom_margin.pt, right), pi + 1 < n and not frame(doc[pi + 1]))

@@ -1027,7 +1027,7 @@ class ExtrasMixin:
             elif r.y0 > box.y1 - 1.5 and r.x0 < box.x1 and r.x1 > box.x0:
                 low = min(low, r.y0)
             elif r.x0 > box.x1 - 1 and r.y0 < box.y1 - 1 and r.y1 > box.y0 + 1:
-                right = min(right, r.x0 - b["size"])          # (closer than this they would become one text)
+                right = min(right, max(r.x0 - b["size"], box.x1 + 0.5))          # (closer than this they would become one text)
         for scale in (None, 0.94, 0.88, 0.82, 0.76, 0.7, 0.65, 0.6):
             try:
                 return self.edit_block(index, b["bbox"], new, {"scale": scale}, checkpoint=False, room=(right, low), was=b["text"])

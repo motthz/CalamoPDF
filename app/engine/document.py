@@ -1084,6 +1084,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if state and state in known:
             return copy.deepcopy(known[state])
         out = self._read_blocks(page, flags, comments)
+        from .looks import against_right
+        for b in out:                               # against the right margin: an address, a line each
+            if b.get("type") == 0 and 2 < len(b["lines"]) < 9 and not page.rotation and b["bbox"][0] > page.rect.width * 0.4 and against_right([l["bbox"] for l in b["lines"]]):
+                for l in b["lines"][1:]:
+                    l["item"] = True
         if state:
             while len(known) > 2:
                 known.pop(next(iter(known)))
@@ -1601,7 +1606,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         far = [r.x1 for r in texts] + [r.x1 for r in (_shown(page, d["rect"]) for d in PG.seen(page)) if W * 0.5 < r.width < W * 0.96]
         if q.x0 > W * 0.6 and any(by(r.x1, q.x1) for r in near) and q.x1 > max(far, default=0) - 1.2:
             return "right"
-        if q.x0 < min((r.x0 for r in texts), default=0) + 1 or any(by(r.x0, q.x0) for r in texts if max(r.y0 - q.y1, q.y0 - r.y1) < q.height * 5 and (r.y0 > q.y0 + 1 or r.y0 < q.y0 - 1)):
+        around = [r for r in texts if max(r.y0 - q.y1, q.y0 - r.y1) < q.height * 5 and (r.y0 > q.y0 + 1 or r.y0 < q.y0 - 1)]
+        begin = sum(by(r.x0, q.x0) for r in around)         # (one may begin there by chance, over a column of amounts)
+        if q.x0 < min((r.x0 for r in texts), default=0) + 1 or begin and not (begin == 1 and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in around) > 1):
             return "left"
         if any(by(r.x0 + r.x1, q.x0 + q.x1) and abs(r.x0 - q.x0) > 2 for r in near):
             return "center"
@@ -1650,6 +1657,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         scale, how large its letters become. room: (right, bottom) not to be crossed; when the text
         would, NoRoom is raised and nothing changes. was: the text it must have now (texts near each
         other are divided in another way when one of them changes)."""
+        from .looks import against_right
         style = {k: v for k, v in (style or {}).items() if v not in (None, "", "Originale")}
         new_text = new_text.replace("\r", "")
         with self.lock:
@@ -1731,12 +1739,14 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             left, right = [l["ink"].x0 for l in lines], [l["ink"].x1 for l in lines]
             if len(lines) > 2 and max(mid) - min(mid) < 1 and min(max(left) - min(left), max(right) - min(right)) > 1.5 and not style.get("align"):
                 common, edges = "center", []
+            elif not common and not style.get("align") and all(b > a for a, b in zip(rows, rows[1:])) and against_right([l["ink"] for l in lines]):
+                common, edges = "right", []
             # beside the big first letter of an article, and then under it: from the left edge
             capped = next((k for k, x in enumerate(left) if x < left[0] - 1), 0)
             capped = capped if capped and left[0] - brect.x0 > first["size"] * 1.2 and max(left[:capped]) - min(left[:capped]) < 1 \
                 and max(left[capped:]) - brect.x0 < 1 and all(b > a for a, b in zip(rows, rows[1:])) and capped > 1 else 0
-            if len(lines) == 2 and not style.get("align") and any(re.fullmatch(r"[\s_]{6,}", l["text"]) for l in lines) and brect.x0 > page.rect.x1 * 0.5 \
-                    and max(right) - min(right) < 1.5 and brect.x1 > max(_shown(page, o["bbox"]).x1 for o in self._text_blocks(page) if o.get("type") == 0) - 2:
+            if len(lines) == 2 and not style.get("align") and (max(left) - min(left) > 4 or any(re.fullmatch(r"[\s_]{6,}", l["text"]) for l in lines)) and brect.x0 > page.rect.x1 * 0.5 \
+                    and max(right) - min(right) < 1.5 and brect.x1 > max(_shown(page, o["bbox"]).x1 for o in self._text_blocks(page) if o.get("type") == 0) - first["size"] * 0.4:
                 common, edges = "right", []                     # who signs, against the right margin
             # a paragraph with its first line set in
             set_in = len(lines) > 1 and old[starts[1] - 1] != "\n" and 4 < left[0] - left[1] < first["size"] * 6 and max(left[1:]) - brect.x0 < 1.5 \

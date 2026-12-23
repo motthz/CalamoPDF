@@ -854,7 +854,7 @@ class PdfToolsMixin:
             if sum(abs(q.y1 - y) < 1.5 and q.height > 5 and x0 - 1 < q.x0 and q.x1 < x1 + 1 and q.width < (x1 - x0) / 2 for q in solid) > 1:
                 continue
             # the line over the notes at the foot of the page
-            under = min((w for w in words if abs(w[0] - x0) < 4 and -2 < w[1] - y < (12 if w[3] - w[1] > 9 else 24)), key=lambda w: w[1], default=None)
+            under = min((w for w in words if -4 < w[0] - x0 < 15 and -2 < w[1] - y < (12 if w[3] - w[1] > 9 else 24)), key=lambda w: (w[0] - x0 > 4, w[0] if w[0] - x0 > 4 else w[1]), default=None)
             if under and not label_left(box) and x1 - x0 < page.rect.width * 0.5 and re.match(r"(\d{1,3}|\*{1,3})(\D|$)", under[4]) \
                     and not any(h[2] > y + 4 and h[0] < x1 for h in whole):
                 continue
@@ -1173,6 +1173,15 @@ class PdfToolsMixin:
                     else:
                         cands.append((i, box, text, size, bold))
                     last = lines[at]
+            # some side by side in a table are the names of its columns
+            for i in {c[0] for c in cands}:
+                own = [c for c in cands if c[0] == i]
+                pairs = [c for c in own if any(q is not c and abs(q[1][3] - c[1][3]) < 2 and q[3:] == c[3:] for q in own)]
+                for t in self._find_tables(i) if pairs else ():
+                    box = fitz.Rect(t["bbox"])
+                    heads = [c for c in pairs if fitz.Point((c[1][0] + c[1][2]) / 2, (c[1][1] + c[1][3]) / 2) * self.doc[i].rotation_matrix in box]
+                    if len(heads) > 1:
+                        cands = [c for c in cands if not any(c is h for h in heads)]
             if not cands:
                 return []
             # from the top of the page down, whatever the order they were written in; a page in
@@ -1330,8 +1339,38 @@ class PdfToolsMixin:
         with self.lock:
             self._checkpoint()
             self.doc.recolor(1)
+            self._gray_fields()
             self._touch(*range(len(self.doc)))
             return self.info()
+
+    def _gray_fields(self):
+        """The colours of the fields of a form, that recolor() leaves as they are."""
+        doc, done = self.doc, set()
+        gray = lambda t: f"{sum(float(v) * k for v, k in zip(t, (0.3, 0.59, 0.11))):.3f}".rstrip("0").rstrip(".") if len(t) == 3 \
+            else f"{max(1 - sum(float(v) * k for v, k in zip(t, (0.3, 0.59, 0.11, 1))), 0):.3f}".rstrip("0").rstrip(".")         # noqa: E731
+        number = r"[-+]?(?:\d+\.?\d*|\.\d+)"
+        colour = re.compile(rf"(?<![\w.])((?:{number}\s+){{3}})(rg|RG)\b|(?<![\w.])((?:{number}\s+){{4}})(k|K)\b")
+
+        def turned(text):
+            return colour.sub(lambda m: gray((m[1] or m[3]).split()) + (" g" if (m[2] or m[4]) in ("rg", "k") else " G"), text)
+        for page in doc:
+            for w in page.widgets() or []:
+                kind, da = doc.xref_get_key(w.xref, "DA")
+                if kind == "string" and turned(da) != da:
+                    doc.xref_set_key(w.xref, "DA", fitz.get_pdf_str(turned(da)))
+                for k in ("MK/BG", "MK/BC"):
+                    kind, val = doc.xref_get_key(w.xref, k)
+                    if kind == "array" and len(val.strip("[] ").split()) in (3, 4):
+                        doc.xref_set_key(w.xref, k, f"[{gray(val.strip('[] ').split())}]")
+                for x in (x for state in ("N", "D", "R") for x in _refs(doc, w.xref, "AP/" + state)):
+                    if x not in done and doc.xref_is_stream(x):
+                        done.add(x)
+                        said = doc.xref_stream(x).decode("latin-1")
+                        # (not what is written between brackets)
+                        parts = re.split(r"(\((?:[^()\\]|\\.)*\))", said, flags=re.S)
+                        new = "".join(p if k % 2 else turned(p) for k, p in enumerate(parts))
+                        if new != said:
+                            doc.update_stream(x, new.encode("latin-1"))
 
     # ================================================================== check and PDF/A
     def _missing_fonts(self, doc=None):

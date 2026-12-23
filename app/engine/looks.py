@@ -436,6 +436,9 @@ def side_bars(page, items, panels):
             bars.append((r, wide, color))
     if len(bars) > 40:
         return
+    # (the two sides of a frame are no bars: the outline of a table without lines between its columns)
+    bars = [b for b in bars if not any(q is not b and q[2] == b[2] and abs(q[0].y0 - b[0].y0) < 1.5 and abs(q[0].y1 - b[0].y1) < 1.5 and abs(q[1] - b[1]) < 0.5
+                                       and any(it["kind"] == "rule" and it["bbox"][0] < min(q[0].x0, b[0].x0) + 3 and it["bbox"][2] > max(q[0].x1, b[0].x1) - 3 and b[0].y0 - 3 < it["bbox"][1] < b[0].y1 + 3 for it in items) for q in bars)]
     for r, wide, color in bars:
         own = [it for it in items if it["kind"] == "text" and all(l["dir"][0] > 0.99 for l in it["block"]["lines"]) and 0 < it["bbox"][0] - r.x1 < 24
                and min(it["bbox"][3], r.y1) - max(it["bbox"][1], r.y0) > (it["bbox"][3] - it["bbox"][1]) * 0.8]
@@ -862,6 +865,17 @@ def even(span):
     return bool(span["flags"] & 8) or bool(re.search(r"courier|consol|mono|menlo", span["font"], re.I))
 
 
+def against_right(boxes):
+    """Do these lines, more than two, end at the same place on the right and begin where they like? (The full
+    stop or the hyphen at the end of a line may stick out a little: Typst, InDesign.)"""
+    if len(boxes) < 3:
+        return False
+    x0, x1, high = [q[0] for q in boxes], [q[2] for q in boxes], boxes[0][3] - boxes[0][1]
+    mid = sorted(x1)[len(x1) // 2]
+    middles = [a + b for a, b in zip(x0, x1)]
+    return max(x0) - min(x0) > high and max(middles) - min(middles) > 5 and all(abs(v - mid) < 1.6 or 0 < v - mid < high * 0.3 for v in x1)
+
+
 def by_hand(rows):
     """Is every one of these few lines, [(box, text)], a line of its own (an address, a number and
     its date), not a sentence that goes on? The next word would have fit, or they all begin as names
@@ -966,6 +980,25 @@ def tall(rows):
     return sum(1 for (p, _), (q, _) in zip(rows, rows[1:]) if not _same_row(p, q)) > 1 and not by_hand(rows)
 
 
+def _by_turns(left, right):
+    """Are these two groups of boxes one lower than the other, by turns? The head of a letter: who writes
+    on the left, below on the right who it is for, then the subject on the left again."""
+    def spans(boxes):
+        out = []
+        for q in sorted(boxes, key=lambda q: q[1]):
+            if out and q[1] <= out[-1][1]:
+                out[-1][1] = max(out[-1][1], q[3])
+            else:
+                out.append([q[1], q[3]])
+        return out
+    a, b = spans(left), spans(right)
+    both = sum(max(min(p[1], q[1]) - max(p[0], q[0]), 0) for p in a for q in b)
+    rows = sorted(a + b)
+    if max((q[0] - p[1] for p, q in zip(rows, rows[1:])), default=0) > 100:
+        return False                                # (the foot of a column, and the head of the next)
+    return both < 0.2 * min(sum(p[1] - p[0] for p in a), sum(q[1] - q[0] for q in b))
+
+
 def reading_order(items, box, tall):
     """Items in the order they are read: from the top down, and one column after the other
     where the page has columns. box(item): its rectangle; tall(item): is it a paragraph of
@@ -995,6 +1028,9 @@ def reading_order(items, box, tall):
             if reach is not None and x0 > reach + 4:
                 left = [i for i in group if box(i)[2] <= reach]
                 right = [i for i in group if box(i)[2] > reach]
+                if _by_turns([box(i) for i in left], [box(i) for i in right]):
+                    reach = max(reach, x1)
+                    continue
                 a, b = any(tall(i) for i in left), any(tall(i) for i in right)
                 if a and b:
                     return left, right
