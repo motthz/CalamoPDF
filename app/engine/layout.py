@@ -275,6 +275,11 @@ def page_items(session, index, with_background=False):
                 if (g["kind"] == "vector" and r.width >= 12 and r.height >= 12 and abs(r) < area * 0.5
                         and not any((r & tr).is_valid and not (r & tr).is_empty for tr in trects + [b for b, _ in blocks])):
                     drawings.append(r)
+        if not scan:
+            pictures, drawings, blocks = _as_seen(page, pictures, drawings, blocks, [it["bbox"] for it in items if it["kind"] == "table"])
+            seen = drawings + [r for r, _ in pictures]           # (the grid of a chart is in its picture)
+            items = [it for it in items if it["kind"] != "rule" or not any(
+                r.contains(fitz.Point((it["bbox"][0] + it["bbox"][2]) / 2, (it["bbox"][1] + it["bbox"][3]) / 2)) for r in seen)]
         pix = None
         if scan or with_background or drawings:
             pix = page.get_pixmap(matrix=fitz.Matrix(ZOOM, ZOOM), alpha=False, annots=False)
@@ -333,6 +338,63 @@ def page_items(session, index, with_background=False):
     items = [p for it in items for p in ([it] if it["kind"] != "read" else
              [{"kind": "ink", "bbox": list(l["bbox"]), "line": l, "row": (id(it), n)} for n, row in enumerate(LK.whole_rows(it["lines"])) for l in row])]
     return items, {"scan": scan, "background": background, "size": (R.width, R.height)}
+
+
+def _as_seen(page, pictures, drawings, blocks, tables):
+    """The pictures and the drawings of a digital page that say something only with what is on or
+    around them become a picture of that part of the page, and their words are in it: a chart with
+    its numbers, a picture under a drawing (the shadow of a shape of PowerPoint, else a black spot).
+    -> (pictures, drawings, blocks)."""
+    def shot(r):
+        return page.get_pixmap(clip=r * page.derotation_matrix if page.rotation else r, dpi=200, alpha=False, annots=False).tobytes("png")
+    lines = [(fitz.Rect(l["bbox"]), "".join(sp["text"] for sp in l["spans"]).strip()) for _, b in blocks for l in b["lines"]]
+    whole, taken = [], []
+    for r in drawings:
+        box, found = fitz.Rect(r), []
+        for q, text in lines:
+            mid = fitz.Point((q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2)
+            high = q.height
+            side = r.y0 - high < mid.y < r.y1 + high and (0 <= r.x0 - q.x1 + 2 < high * 1.5 or 0 <= q.x0 - r.x1 + 2 < high * 1.5)
+            foot = r.x0 - high < mid.x < r.x1 + high and 0 <= q.y0 - r.y1 + high * 0.4 < high * 1.5
+            if len(text) < 16 and (side or foot):
+                found.append(text)
+                box |= q
+        if len(found) > 3 and sum(any(c.isdigit() for c in t) for t in found) > 2 and r.width > 60 and r.height > 40 and not any(box.intersects(t) for t in tables):
+            taken.append(box)
+            pictures = pictures + [(box, shot(box))]
+        else:
+            whole.append(r)
+    out = []
+    for r, png in pictures:
+        if any(r == t for t in taken):
+            out.append((r, png))
+            continue
+        if any(t.contains(r) for t in taken):
+            continue
+        try:
+            own = Image.open(io.BytesIO(png)).convert("RGBA").resize((48, 48))
+            flat = Image.new("RGBA", own.size, "white")
+            flat.alpha_composite(own)
+            there = Image.open(io.BytesIO(shot(r))).convert("RGB").resize((48, 48))
+            far = np.abs(np.asarray(flat.convert("RGB"), np.int16) - np.asarray(there, np.int16)).mean()
+        except Exception:
+            far = 0
+        if far > 60:
+            taken.append(r)
+            png = shot(r)
+        out.append((r, png))
+    if taken:
+        kept = []
+        for r, b in blocks:
+            rest = [l for l in b["lines"] if not any(t.contains(fitz.Point((l["bbox"][0] + l["bbox"][2]) / 2, (l["bbox"][1] + l["bbox"][3]) / 2)) for t in taken)]
+            if len(rest) < len(b["lines"]) and rest:
+                r = fitz.Rect(rest[0]["bbox"])
+                for l in rest:
+                    r |= l["bbox"]
+            if rest:
+                kept.append((r, dict(b, lines=rest)))
+        blocks = kept
+    return out, whole, blocks
 
 
 def _cut(rgb, box, zoom=ZOOM):

@@ -941,6 +941,34 @@ def _segments(ink, min_mass):
     return [s for s in segs if ink[:, s[0]:s[1]].sum() >= min_mass]
 
 
+def _typeset(xs, tops, bots, ref):
+    """True if the letters of a line stand all on one line and end at two or three heights only."""
+    k, q = np.polyfit(xs, bots, 1)
+    for _ in range(3):                       # the line of the letters without a tail
+        off = np.abs(bots - (k * xs + q))
+        near = off <= max(float(np.percentile(off, 65)), 0.5)
+        if near.sum() < 3:
+            break
+        k, q = np.polyfit(xs[near], bots[near], 1)
+    if (np.abs(bots - (k * xs + q)) <= max(0.04 * ref, 1.0)).mean() < 0.75:
+        return False
+    left, same = tops - k * xs, 0
+    for _ in range(3):
+        if len(left):
+            groups = [(left >= v) & (left <= v + 0.07 * ref) for v in left]
+            most = max(groups, key=lambda g: g.sum())
+            same += int(most.sum())
+            left = left[~most]
+    return same >= 0.85 * len(tops)
+
+
+def _all_words(text):
+    """True if a line was read without a doubt: made of words of the dictionary."""
+    from .lexicon import LEXICON
+    words = re.findall(r"[^\W\d_]{3,}", text)
+    return bool(words) and all(LEXICON.known(w) for w in words)
+
+
 def hand_score(rgb, text=""):
     """0..1: how much a line crop looks handwritten (1) rather than printed (0).
 
@@ -985,13 +1013,12 @@ def hand_score(rgb, text=""):
         res = np.abs(v - (k * xs + q))
         return float(np.percentile(res, 60)) / ref
 
-    drift = spread(bots)
-    base = float(np.clip((drift - 0.035) / 0.09, 0, 1))             # baseline drift
+    base = float(np.clip((spread(bots) - 0.035) / 0.09, 0, 1))             # baseline drift
     top = float(np.clip((spread(tops) - 0.10) / 0.18, 0, 1))        # x-height irregularity
     # cursive writing joins letters: many characters per connected column block
     per_seg = n_chars / len(segs)
     joined = float(np.clip((per_seg - 1.35) / 1.2, 0, 1))
     shape = 0.5 * base + 0.25 * top + 0.25 * joined
-    if not joined and drift < (0.065 if len(segs) > 9 else 0.03) and len(segs) > 6:
+    if not joined and len(segs) > 6 and _typeset(xs, tops, bots, ref) and _all_words(text):
         return min(shape, PRINT_BELOW - 0.01)                       # a coloured title: no pen writes this straight
     return float(max(shape, 0.85 * joined, colour))

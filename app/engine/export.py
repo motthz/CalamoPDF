@@ -165,7 +165,7 @@ def _join(para, pieces):
         before, between = LK.join(para.runs[-1].text, "".join(p[0] for p in pieces))
         if between:
             if not para.runs[-1].text.endswith(" "):
-                para.add_run(between)
+                para.runs[-1].text += between       # (in a run of its own it would be as wide as in a text of 11 points)
         else:
             para.runs[-1].text = before
 
@@ -177,6 +177,18 @@ def _ends(lines):
     """The boxes of these lines, without the spaces at their end."""
     return [(q[0], q[1], max((c[1].x1 for c in l["chars"] if not c[0].isspace()), default=q[2]) if l.get("chars") else q[2], q[3])
             for q, l in ((l["bbox"], l) for l in lines)]
+
+
+def _after_sign(line):
+    """(the space after the sign of the item of a list, where its text begins) if the line has both."""
+    chars = line.get("chars") or ()
+    text = "".join(c[0] for c in chars)
+    found = _mark.match(text)
+    if not found or "....." in text or found.end() >= len(chars) or not chars[found.end() - 1][0].isspace():
+        return None
+    k = found.end() - 1
+    x, y = chars[k + 1][1], chars[0][1]
+    return (k, x.x0) if x.x0 - y.x1 > 2 and len(found.group().strip()) < 5 else None
 
 
 def _set_in(lines):
@@ -205,6 +217,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         first_in = _set_in(boxes) if upright and mode in ("left", "justify") and not any(j == "\t" for j, _ in lines) else 0
         if mode == "left" and len(boxes) > 1 and any(all(abs(q[2] - e) < 0.7 for q in boxes[:-1]) for e in edges):
             mode = "justify"                        # two lines say little alone: as the other paragraphs of the page
+        sign = _after_sign(lines[0][1]) if upright and mode in ("left", "justify") else None
         hang = len(lines) > 1 and lines[1][0] == "\t" and (lines[0][1].get("sign") or _mark.match(_line_text(lines[0][1])))
         indent = x0 - left
         if mode in ALIGN:
@@ -219,12 +232,18 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             text_x = lines[1][1]["bbox"][0]
             pf.left_indent = Pt(max(text_x - left, 6))
             pf.first_line_indent = Pt(min(x0 - text_x, 0))
+        elif sign:                                  # its sign and its text on one line
+            k, text_x = sign
+            pf.left_indent = Pt(max(text_x - left, 6))
+            pf.first_line_indent = Pt(min(x0 - text_x, 0))
+            first = lines[0][1]
+            first["chars"][k] = ("\t", *first["chars"][k][1:])
         elif mode in ("left", "justify") and indent > 6 and (len(lines) == 1 or len(parts) > 1 or x1 - x0 > usable * 0.6):
             pf.left_indent = Pt(min(indent, max(usable * 0.6, usable - (x1 - x0) * 1.08)))        # (not a column: its text takes the whole line)
         elif mode == "left" and len(lines) < 4 and indent > usable * 0.4 and x1 - x0 < usable * 0.4:      # a few words on the right
             pf.left_indent = Pt(min(indent, usable - (x1 - x0) * 1.08))
             pf.right_indent = Pt(max(usable - indent - (x1 - x0) * 1.08, 0))
-        if first_in and not hang:
+        if first_in and not hang and not sign:
             pf.first_line_indent = Pt(first_in)
         if upright and len(lines) > 1:              # as far apart as on the page
             steps = [b[3] - a[3] for a, b in zip(boxes, boxes[1:]) if b[3] - a[3] > 3]
@@ -805,6 +824,7 @@ def to_docx(session, path, progress=None):
         last_bottom, late = high, 0.0               # late: how much lower than on the page Word is by now
         row_para, row_bottom = None, None
         written = len(word.element.body)
+        beside = None                               # the pictures just written
         before = None                               # the text just written, if the last thing is text
         text_below, text_to = None, 0               # where the text just written ends, if the last thing is text
         for it in items:
@@ -820,7 +840,7 @@ def to_docx(session, path, progress=None):
                 late = max(late + tall_ - bb[3] + bb[1], 0) if not goes_on else 0.0
                 if goes_on:
                     _put_together(word, k)
-                before = it
+                before, beside = it, None
                 last_bottom, row_para = bb[3], None
                 text_below, text_to = bb[3], bb[2]
                 continue
@@ -888,7 +908,15 @@ def to_docx(session, path, progress=None):
             elif kind == "image":
                 try:
                     w = min(bb[2] - bb[0], usable)
+                    if beside and min(beside[3], bb[3]) - max(beside[1], bb[1]) > (bb[3] - bb[1]) * 0.7 and bb[0] >= beside[2] - 1 and bb[2] - beside[0] < usable:
+                        para = word.paragraphs[-1]          # one beside the other
+                        para.add_run(" " * max(round((bb[0] - beside[2]) / 6), 1)).font.size = Pt(11)
+                        para.add_run().add_picture(io.BytesIO(it["png"]), width=Pt(w))
+                        beside = [beside[0], beside[1], bb[2], beside[3]]
+                        last_bottom = max(last_bottom, bb[3])
+                        continue
                     word.add_picture(io.BytesIO(it["png"]), width=Pt(w))
+                    beside = bb
                     word.paragraphs[-1].paragraph_format.space_before = gap
                     side = ((bb[0] + bb[2]) / 2 - left) / max(usable, 1)           # where it was across the page
                     word.paragraphs[-1].alignment = (WD_ALIGN_PARAGRAPH.LEFT if side < 0.35 else
@@ -897,6 +925,7 @@ def to_docx(session, path, progress=None):
                     pass
                 last_bottom, row_para, late = max(last_bottom, bb[3]), None, late + 4
             text_below = before = None
+            beside = beside if kind == "image" else None
         if start:                                   # (a break in a paragraph of its own would leave an empty page after a full one)
             if len(word.element.body) == written:
                 _space(word, Pt(1))
