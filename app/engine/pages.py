@@ -283,8 +283,13 @@ def rewrite(annot, text):
 
 def shift(page, xrefs, dx, dy):
     """Move comments and fields as they are, look included, by so much on the screen."""
-    doc, m = page.parent, ~ctm(page)
-    v = fitz.Point(dx, dy) * m - fitz.Point(0, 0) * m
+    carry(page, xrefs, fitz.Matrix(1, 0, 0, 1, dx, dy))
+
+
+def carry(page, xrefs, to):
+    """The same with any matrix of the screen (without turning): moved, wider, higher."""
+    doc, m = page.parent, ctm(page)
+    m = m * to * ~m
 
     def move(x, key):
         t, val = doc.xref_get_key(x, key)
@@ -292,8 +297,13 @@ def shift(page, xrefs, dx, dy):
             val = doc.xref_object(int(val.split()[0]), compressed=True)
         elif t != "array":
             return
-        k = iter(range(len(val)))                       # x and y in turn, whatever the nesting
-        doc.xref_set_key(x, key, re.sub(r"-?\d*\.?\d+", lambda n: f"{float(n.group()) + (v.y if next(k) % 2 else v.x):.4f}", val))
+        v = [float(n) for n in re.findall(r"-?\d*\.?\d+", val)]         # x and y in turn, whatever the nesting
+        new = [fitz.Point(v[i], v[i + 1]) * m for i in range(0, len(v) - 1, 2)]
+        if key == "Rect":
+            r = fitz.Rect(new[0], new[1]).normalize()
+            new = [r.tl, r.br]
+        k = iter([c for p in new for c in p])
+        doc.xref_set_key(x, key, re.sub(r"-?\d*\.?\d+", lambda n: f"{next(k, 0):.4f}", val))
 
     for x in xrefs:
         for key in ("Rect", "QuadPoints", "Vertices", "L", "CL", "InkList"):

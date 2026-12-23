@@ -32,6 +32,7 @@
 - **Pagine ruotate e ritagliate**: i link delle parole modificate o spostate restano sulle parole.
 - **Modificando il testo di una cella** il resto della cella resta in grassetto, sottolineato, colorato e con i suoi link. Una parola aggiunta prima di un link non prende il suo colore, e la sottolineatura di un link di più parole lo segue.
 - **Caselle di testo**: vengono tradotte insieme alla pagina, e se il testo nuovo è più lungo la casella si allunga invece di tagliarlo.
+- **Evidenziazioni, sottolineature, tratti a penna e poligoni** si spostano e si allargano con lo strumento Oggetti (prima tornavano al loro posto). Le note di altri programmi spostate restano identiche.
 - **File danneggiati**: un PDF tagliato a metà si apre con le pagine che si possono leggere, dice quali mancano, e si può modificare, salvare e unire (prima le modifiche fallivano).
 - **Livelli nascosti**: riparando, unendo, dividendo o estraendo pagine, quello che era in un livello spento resta spento (prima diventava visibile).
 - **Confronta due versioni**: una pagina aggiunta o tolta non fa più risultare diverse tutte quelle dopo, e si vedono anche i cambiamenti di disegni, immagini ed evidenziazioni (prima diceva “Nessuna differenza”).

@@ -1351,6 +1351,34 @@ def t_text_boxes():
     ok("casella di testo: si allunga con le parole", "".join(long.split()) in "".join(s.doc[0].get_text().split()) and s.objects(0)[0]["rect"][3] > 260, s.objects(0))
 
 
+def t_marks_move():
+    """Every comment goes where it is dragged, also those made of points, on any page."""
+    for rot in (0, 90, 270):
+        d = fitz.open()
+        p = d.new_page(width=600, height=800)
+        for add in (lambda: p.add_highlight_annot((100, 88, 180, 104)), lambda: p.add_underline_annot((200, 88, 260, 104)), lambda: p.add_ink_annot([[(100, 300), (150, 340), (200, 300)]]),
+                    lambda: p.add_polygon_annot([(300, 300), (350, 340), (400, 300)]), lambda: p.add_line_annot((100, 400), (200, 440)),
+                    lambda: p.add_rect_annot((100, 500, 200, 540)), lambda: p.add_freetext_annot((100, 600, 200, 620), "casella"), lambda: p.add_stamp_annot((300, 600, 400, 640))):
+            add()
+        if rot:
+            p.set_cropbox(fitz.Rect(20, 30, 580, 790))
+            p.set_rotation(rot)
+        s = Session()
+        s.open_bytes(d.tobytes(), "x.pdf")
+        bad = []
+        for size in (1.0, 1.4):
+            for o in s.objects(0):
+                r = fitz.Rect(o["rect"])
+                to = fitz.Rect(r.x0 + 20, r.y0 + 30, r.x0 + 20 + r.width * size, r.y0 + 30 + r.height * size)
+                if size > 1 and o["type"] in ("FreeText", "Stamp"):
+                    continue                            # these keep their shape
+                s.move_object(0, "annot", o["id"], list(to))
+                now = next((x["rect"] for x in s.objects(0) if x["id"] == o["id"]), None)
+                if not now or max(abs(u - v) for u, v in zip(now, to)) > (0.5 if size == 1 else 5):
+                    bad.append((o["type"], size, list(to), now))
+        ok(f"note e segni spostati e allargati ({rot}°)", not bad, bad)
+
+
 def t_as_drawn():
     """Text that cannot be written again the same is moved as it is drawn, and not changed."""
     d = fitz.open()
@@ -1488,7 +1516,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

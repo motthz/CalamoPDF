@@ -316,23 +316,13 @@ class EditingMixin:
                     a = self._content_image_to_stamp(page, int(oid))
             else:
                 a = self._annot_by_id(page, oid)
-            if a.type[1] == "Line":
-                # an arrow keeps its direction, stretched to the new box
-                old = self._shown(page, a.rect)
-                v = a.vertices
-                m = page.rotation_matrix
-                pts = [fitz.Point(p) * m for p in v]
-                sx = rect.width / max(old.width, 1e-3)
-                sy = rect.height / max(old.height, 1e-3)
-                new = [fitz.Point(rect.x0 + (p.x - old.x0) * sx, rect.y0 + (p.y - old.y0) * sy) * page.derotation_matrix
-                       for p in pts]
-                col = a.colors.get("stroke")
-                w = a.border.get("width", 2)
-                page.delete_annot(a)
-                a = page.add_line_annot(new[0], new[-1])
-                a.set_line_ends(fitz.PDF_ANNOT_LE_NONE, fitz.PDF_ANNOT_LE_CLOSED_ARROW)
-                a.set_colors(stroke=col, fill=col)
-                a.set_border(width=w)
+            from .graphics import _mapping
+            old = self._shown(page, a.rect)
+            f = _mapping(old, rect)
+            if abs(old.width - rect.width) < 0.3 and abs(old.height - rect.height) < 0.3:
+                PG.shift(page, [a.xref], rect.x0 - old.x0, rect.y0 - old.y0)
+            elif a.type[1] in ("Line", "Highlight", "Underline", "StrikeOut", "Squiggly", "Ink", "Polygon", "PolyLine"):
+                PG.carry(page, [a.xref], f.matrix)     # made of points: an arrow keeps its direction
                 a.update()
             else:
                 a.set_rect(self._text_rect(page, rect))
