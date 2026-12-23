@@ -231,8 +231,8 @@ def reading_order(items, box, tall):
                 if a or b:
                     # short paragraphs beside long ones: columns if their rows are not those of the others
                     few, many = (right, left) if a else (left, right)
-                    level = [v for i in many for v in (box(i)[1], (box(i)[1] + box(i)[3]) / 2, box(i)[3])]
-                    if sum(all(abs(v - w) > 3 for v in (box(i)[1], (box(i)[1] + box(i)[3]) / 2, box(i)[3]) for w in level) for i in few) > 1:
+                    at = lambda i: (box(i)[1], (box(i)[1] + box(i)[3]) / 2, box(i)[3])       # noqa: E731
+                    if sum(all(abs(v - w) > 3 for j in many for v, w in zip(at(i), at(j))) for i in few) > 1:
                         return left, right
             reach = x1 if reach is None else max(reach, x1)
         return None
