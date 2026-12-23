@@ -36,6 +36,9 @@
 - **Evidenziazioni e barrature** seguono le loro parole quando il testo viene modificato, spostato o ingrandito, e spariscono se le parole vengono eliminate. Cambiando due punti di un paragrafo in una volta sola, quello che sta in mezzo tiene il suo stile.
 - **Un riquadro o una tabella trascinati** portano con sé anche evidenziazioni, note, timbri e caselle di testo che hanno dentro.
 - **Paragrafi centrati**: si modificano come un testo solo anche con le righe vicine e restano centrati (prima si dividevano in pezzi o si allargavano fino ai bordi); una parola aggiunta accanto a una in grassetto resta normale, e spostando un testo finito sopra un altro non si perdono più lettere.
+- **Elenchi**: ingranditi o con una voce più lunga tengono i numeri in colonna e i rientri (prima alcune righe finivano spostate).
+- **Testi affiancati** (come *Nome* e *Mario Rossi* sulla stessa riga): allungandone uno non si scrive più sopra sé stesso e gli altri restano fermi; se arriva sopra quello accanto, Calamo avvisa. Un testo vicinissimo a quello modificato non sparisce più, e un paragrafo già modificato resta uno solo anche dopo aver salvato e riaperto il file.
+- Un menu aperto non viene più coperto dagli avvisi in basso nelle finestre piccole.
 - **File danneggiati**: un PDF tagliato a metà si apre con le pagine che si possono leggere, dice quali mancano, e si può modificare, salvare e unire (prima le modifiche fallivano).
 - **Livelli nascosti**: riparando, unendo, dividendo o estraendo pagine, quello che era in un livello spento resta spento (prima diventava visibile).
 - **Confronta due versioni**: una pagina aggiunta o tolta non fa più risultare diverse tutte quelle dopo, e si vedono anche i cambiamenti di disegni, immagini ed evidenziazioni (prima diceva “Nessuna differenza”).

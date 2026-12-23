@@ -180,8 +180,9 @@ def lines(page, todo, flags):
     try:
         glyphs = _glyphs(page)
         gone = _marked(page, glyphs, [q for l in todo for q in l["parts"]], _shown, flags)
-        others = [fitz.Rect(g[2]) for g, z in zip(glyphs, gone) if not z and chr(g[0]).strip()]
-        crossed = any((o & a).width > 0.6 and (o & a).height > 0.6 for a in areas for o in others)
+        # (what removes them measures the letters by their font, higher and lower than they are)
+        others = [fitz.Rect(g[2]) + (0, -g[3] * 0.35, 0, g[3] * 0.35) for g, z in zip(glyphs, gone) if not z and chr(g[0]).strip()]
+        crossed = any((o & a).width > 0.1 and (o & a).height > 0.1 for a in areas for o in others)
         if crossed and any(gone):
             if _take(page, glyphs, gone) or form(page, todo, [], flags):
                 return

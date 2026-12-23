@@ -804,8 +804,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         last, first = la[-1], lb[0]
         sa, sb = last["spans"][-1], first["spans"][0]
         text, size = last["text"].rstrip(), sa["size"]
-        if not text or text[-1] in ".:;!?" or abs(size - sb["size"]) > 0.1 \
-                or F.family_key(sa["font"]) != F.family_key(sb["font"]):
+        if not text or text[-1] in ".:;!?" or abs(size - sb["size"]) > 0.1:
+            return False
+        # a line that Calamo wrote again can have a font that is only like the others
+        if F.family_key(sa["font"]) != F.family_key(sb["font"]) and (len(la) + len(lb) < 3 or not first["text"][:1].islower()):
             return False
         # the same distance from line to line
         y = lambda l: l["spans"][0]["origin"][1]
@@ -845,8 +847,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 break
             txt = l["text"].rstrip()
             full = l["bbox"].width >= block_rect.width * 0.82 or l["flows"]
-            if LIST_MARK.match(lines[j + 1]["text"]) and LIST_MARK.match(lines[0]["text"]):
-                full = False                        # the next item of a list
+            if LIST_MARK.match(lines[0]["text"]):
+                if LIST_MARK.match(lines[j + 1]["text"]):
+                    full = False                    # the next item of a list
+                elif lines[j + 1]["bbox"].x0 - min(q["bbox"].x0 for q in lines if LIST_MARK.match(q["text"])) > 4:
+                    full = True                     # the item goes on, further in than its number
             # drop trailing spaces of the visual line
             while chars and chars[-1] == " ":
                 chars.pop()
@@ -1115,23 +1120,68 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                              default=page.rect.x1 - 18)
                 edge = max([edge] + [r.x1 for r, n in boxes if n > 1 and abs(r.x0 - brect.x0) < 2 and r.x1 < beside])
 
+            # where the lines of each paragraph (or item of a list) begin, and against which edge
+            parts = []                                          # (first character, x of each line, edge)
+            for k, l in enumerate(lines):
+                if k == 0 or old[starts[k] - 1] == "\n" or not style.get("align") and not common and self._align(l["ink"], brect) != "left" \
+                        and not LIST_MARK.match(lines[0]["text"]):
+                    parts.append((starts[k], [], self._align(l["ink"], brect), l))
+                parts[-1][1].append(l["spans"][0]["origin"][0])
+
+            # pieces side by side, on the same row: each stays where it is, however long
+            cells = any(abs(b - a) < first["size"] * 0.5 for a, b in zip(rows, rows[1:]))
+            if cells:
+                lh = min([b - a for a, b in zip(rows, rows[1:]) if b - a > first["size"]], default=first["size"] * 1.22) * size_ratio
+            pieces = [0] + [k + 1 for k, c in enumerate(new_text) if c == "\n"]
+            below = {}                                          # lines added under each piece
+
+            def part_of(at):
+                if len(pieces) == len(parts):
+                    return parts[pieces.index(at)] if at in pieces else parts[0]
+                was = next((o for o in trace.origin[at:] if o is not None), len(old))
+                return max((q for q in parts if q[0] <= was), key=lambda q: q[0])
+
+            def begin(at, nth):
+                """x and edge of the nth line of the paragraph that begins at this character."""
+                part = part_of(at)
+                xs, x = part[1], part[1][0]
+                if nth and len(xs) > 1:
+                    x = xs[min(nth, len(xs) - 1)]
+                elif nth and LIST_MARK.match(part[3]["text"]):
+                    # under the words of the item, as the others do
+                    x += next((q[1][1] - q[1][0] for q in parts if len(q[1]) > 1), 0)
+                if nth and size_ratio != 1 and LIST_MARK.match(part[3]["text"]):
+                    x = xs[0] + (x - xs[0]) * size_ratio
+                return x, part[2]
+
             writers, redact = [], []
             pos = starts[first_dirty]
             j = first_dirty
+            top = new_text.rfind("\n", 0, pos) + 1               # the paragraph it is in, and which line of it
+            nth = sum(top <= st < pos for st in starts)
+            if cells and nth:
+                below[part_of(top)[0]] = nth - 1
             while pos < len(new_text) or j == first_dirty:
                 if j < len(lines):
                     L = lines[j]
                     y = first["origin"][1] + (L["spans"][0]["origin"][1] - first["origin"][1]) * size_ratio
-                    x = L["spans"][0]["origin"][0]
-                    align = style.get("align") or common or self._align(L["ink"], brect)
                 else:
                     y = first["origin"][1] + (lines[-1]["spans"][0]["origin"][1] - first["origin"][1]) * size_ratio \
                         + lh * (j - len(lines) + 1)
-                    x = brect.x0
-                    align = style.get("align") or common or "left"
+                if pos == 0 or new_text[pos - 1] == "\n":
+                    top, nth = pos, 0
+                x, align = begin(top, nth)
+                nth += 1
+                if cells:
+                    part = part_of(top)
+                    # an amount keeps its end in place, words their beginning
+                    align = align if align == "right" and re.fullmatch(r"[\s\d.,%€$£+-]+", part[3]["text"]) else "left"
+                    low = below[part[0]] = below.get(part[0], -1) + 1
+                    y = first["origin"][1] + (part[3]["spans"][0]["origin"][1] - first["origin"][1]) * size_ratio + lh * low
+                align = style.get("align") or common or align
                 if align != "left":
                     x = brect.x0
-                limit = max(page.rect.x1 - 36 - x, brect.x1 - x + 1.5) if loose else (edge - x + 1.5)
+                limit = max(page.rect.x1 - 36 - x, brect.x1 - x + 1.5) if loose or cells else (edge - x + 1.5)
                 limit = max(limit, 30)
                 end, nxt = self._take_line(page, new_text, styles, pos, limit, style)
                 # re-synchronised with the original layout? keep the rest untouched
@@ -1196,6 +1246,14 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             grown = len(writers) + first_dirty > len(lines)
             res["warning"] = "Il paragrafo è più lungo dell'originale: controlla che non si sovrapponga al testo sotto." \
                 if grown and not single else None
+            if not res["warning"]:
+                near = [_shown(page, o["bbox"]) for o in self._text_blocks(page) if o.get("type") == 0]
+                over = lambda a, b: (a & b).width > 1 and (a & b).height > min(a.height, b.height) * 0.3      # noqa: E731
+                line = [fitz.Rect(x, y - first["size"] * size_ratio * 0.7, x + self._measure(page, runs, style), y) for x, y, runs, _, _ in writers]
+                beside = any(over(a, b) for k, a in enumerate(line) for b in line[k + 1:] + [l["ink"] for l in lines if l not in gone]) if cells else False
+                line = [r for r in line if r.x1 > brect.x1 + 1]
+                if beside or any(over(r, q) and not over(brect, q) and not q.contains(r) for r in line for q in near):
+                    res["warning"] = "Il testo è più lungo dell'originale e finisce sopra quello accanto."
             return res
 
     @staticmethod

@@ -1469,6 +1469,64 @@ def t_centred():
         ok(f"parole una sull'altra spostate intere ({family})", "Sopra per sbaglio" in text and "Altre parole qui e poi ancora" in text, text)
 
 
+def t_lists():
+    """A list written larger, or with a longer item, keeps its numbers and its indents."""
+    html = ("<ol>" + "".join(f"<li>{t}</li>" for t in ("Primo punto con molte parole che continuano nella riga sotto senza problemi", "Secondo corto", "Terzo punto, lungo anche lui abbastanza da avere una seconda riga")) + "</ol>")
+    for what in ("ingrandito", "allungato"):
+        d = fitz.open()
+        d.new_page(width=600, height=800).insert_htmlbox((60, 60, 300, 400), f'<div style="font-size:11px;font-family:sans-serif">{html}</div>')
+        s = Session()
+        s.open_bytes(d.tobytes(), "x.pdf")
+        b = max(s.blocks(0)["blocks"], key=lambda x: len(x["text"]))
+        if what == "ingrandito":
+            s.edit_block(0, b["bbox"], b["text"], {"size": 15, "bold": True})
+        else:
+            s.edit_block(0, b["bbox"], b["text"].replace("Secondo corto", "Secondo non più corto, anzi tanto lungo che deve continuare anche lui sotto"))
+        rows = sorted((round(w[1]), w[0], w[4]) for w in s.doc[0].get_text("words"))
+        starts = {}
+        for y, x, w in rows:
+            k = next((q for q in starts if abs(q - y) < 4), y)
+            starts[k] = min(starts.get(k, (x, w)), (x, w))
+        numbers = [x for x, w in starts.values() if w in ("1.", "2.", "3.")]
+        others = [x for x, w in starts.values() if w not in ("1.", "2.", "3.")]
+        ok(f"elenco {what}: numeri e rientri al loro posto", len(numbers) == 3 and max(numbers) - min(numbers) < 1 and max(others) - min(others) < 1
+           and min(others) - max(numbers) > 6, starts)
+
+
+def t_side_by_side():
+    """Two texts on the same row are one block: a longer one goes on along the row, never over
+    itself, and the other does not move; what is written very close to a text is not lost with it."""
+    d = fitz.open()
+    p = d.new_page()
+    for y, a, b in ((100, "Nome del cliente", "Mario Rossi"), (130, "Indirizzo", "Via Roma 1"), (160, "Totale", "10,00")):
+        p.insert_text((60, y), a, fontsize=11)
+        p.insert_text((180, y), b, fontsize=11)
+    where = lambda s: {"".join(q["text"] for q in l["spans"]).strip(): [round(v) for v in l["spans"][0]["origin"]]      # noqa: E731
+                       for b in s.doc[0].get_text("dict")["blocks"] for l in b["lines"]}
+    for old, new, at, warns in (("Mario Rossi", "Mario Rossi e Anna Bianchi", [180, 100], False), ("Via Roma 1", "Piazza lunga del Duomo 15", [180, 130], False),
+                                ("Indirizzo", "Residenza", [60, 130], False), ("Nome del cliente", "Nome del cliente e di chi lo rappresenta", [60, 100], True)):
+        s = Session()
+        s.open_bytes(d.tobytes(), "x.pdf")
+        was = where(s)
+        b = next(x for x in s.blocks(0)["blocks"] if old in x["text"])
+        r = s.edit_block(0, b["bbox"], b["text"].replace(old, new))
+        now = where(s)
+        if warns:
+            ok(f"testo affiancato più lungo: avviso, e niente uno sull'altro ({new})", "accanto" in (r["warning"] or "") and "Nome del cliente e" in " ".join(now), (r["warning"], now))
+        else:
+            ok(f"testo affiancato: gli altri fermi ({new})", now.pop(new, None) == at and was.pop(old) and now == was and not r["warning"], (now, was, r["warning"]))
+    d = fitz.open()
+    p = d.new_page()
+    p.insert_htmlbox((60, 60, 540, 200), '<p style="font-size:9px;font-family:serif">Una riga piccola che sta subito sotto</p>')
+    base = p.get_text("dict")["blocks"][0]["lines"][0]
+    p.insert_text((55, base["bbox"][1] + 0.5), "Titolo in grande", fontsize=14, fontname="tibo")
+    s = Session()
+    s.open_bytes(d.tobytes(), "x.pdf")
+    b = next(x for x in s.blocks(0)["blocks"] if "Titolo" in x["text"])
+    s.edit_block(0, b["bbox"], b["text"].replace("Titolo in grande", "Titolo"), {"size": 16})
+    ok("testo vicinissimo resta", "Una riga piccola che sta subito sotto" in " ".join(s.doc[0].get_text().split()), s.doc[0].get_text())
+
+
 def t_as_drawn():
     """Text that cannot be written again the same is moved as it is drawn, and not changed."""
     d = fitz.open()
@@ -1606,7 +1664,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

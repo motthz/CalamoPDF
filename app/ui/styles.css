@@ -504,6 +504,7 @@ kbd { font: 600 10px/1 var(--font); padding: 3px 5px; border-radius: 4px; backgr
 .bar { height: 3px; background: var(--line); border-radius: 4px; margin-top: 8px; overflow: hidden; width: 220px; }
 .bar i { display: block; height: 100%; width: 0; background: var(--text); transition: width .25s; }
 .toasts { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); z-index: 100; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
+body:has(.menu:not([hidden])) .toasts, body:has(.popover:not([hidden])) .toasts { z-index: 40; }     /* an open menu is read whole */
 .toast { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 8px; background: var(--glass); border: 1px solid var(--line-2); box-shadow: var(--shadow); animation: toastIn .3s var(--ease); max-width: 560px; }
 .toast i { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); flex: none; }
 .toast.ok i { background: var(--ok); } .toast.err i { background: var(--danger); } .toast.warn i { background: var(--warn); }
