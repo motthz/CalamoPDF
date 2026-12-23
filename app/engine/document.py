@@ -581,7 +581,14 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         return out
 
     def _checkpoint(self, page=None):
+        turned = self.__dict__.get("_seen")            # (see _on_table: kept as it is seen)
+        if turned:
+            p = self.doc[turned[0]]
+            now = p.rotation
+            p.set_rotation(turned[1])
         self.undo_stack.append(self._snapshot(page))
+        if turned:
+            p.set_rotation(now)
         if len(self.undo_stack) > self.MAX_UNDO:
             self.undo_stack.pop(0)
         self.redo_stack.clear()
@@ -1215,7 +1222,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             changes.append({"r": at[1], "c": at[2], "text": b})
         if not changes:
             return False
-        return self.edit_table(index, tid, changes, checkpoint)
+        return self._edit_table(index, tid, changes, checkpoint)
 
     def edit_block(self, index, block_ref, new_text, style=None, checkpoint=True):
         """Replace the text of a block like a word processor: only the lines that

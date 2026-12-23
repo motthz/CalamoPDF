@@ -115,6 +115,10 @@ class ExtrasMixin:
         top to bottom; two columns are read one after the other."""
         with self.lock:
             page = self.doc[index]
+            other = LK.as_read(self, [index])
+            if other is not self:                       # a page lying on its side
+                back = ~other.doc[0].rotation_matrix * page.rotation_matrix
+                return [{**o, "bbox": list((fitz.Rect(o["bbox"]) * back).normalize())} for o in other.reading_order(0)]
             W = page.rect.width
             from .export import _hidden_rects
             hidden = [_shown(page, r) for r in _hidden_rects(page)]       # the OCR layer: read from the ink lines
@@ -191,8 +195,67 @@ class ExtrasMixin:
             page_rows.append([{"bbox": list(c) if c else None} for c in cells])
         return {"id": k, "bbox": list(t["bbox"]), "rows": page_rows}
 
+    def _table_turn(self, index, tid):
+        """How far the page must be turned for the text of a table to read straight (a table
+        lying on its side), and the number the table has then."""
+        page = self.doc[index]
+        box = self._table(index, tid)["bbox"]
+        turn = LK.reading_turn(page, box)
+        if not turn:
+            return 0, tid
+        was, plain = page.rotation, ~page.rotation_matrix
+        try:
+            page.set_rotation((was + turn) % 360)
+            there = (box * plain * page.rotation_matrix).normalize()
+            for k, t in enumerate(self._find_tables(index)):
+                if all(abs(v - w) < 3 for v, w in zip(t["bbox"], there)):
+                    return turn, k
+        finally:
+            page.set_rotation(was)
+        return 0, tid
+
+    def _on_table(self, index, tid, work):
+        """work(tid) on a table as its text reads: when it lies on its side the page is turned
+        meanwhile. What comes back is for the page as it is seen."""
+        turn, k = self._table_turn(index, tid)
+        if not turn:
+            return work(tid)
+        page = self.doc[index]
+        was = page.rotation
+        page.set_rotation((was + turn) % 360)
+        self._seen = index, was
+        try:
+            res = work(k)
+            turned = self.doc[index].rotation_matrix
+        finally:
+            self._seen = None
+            self.doc[index].set_rotation(was)
+        if res.get("bbox"):
+            box = (fitz.Rect(res["bbox"]) * ~turned * self.doc[index].rotation_matrix).normalize()
+            ts = self._find_tables(index)
+            res = {**res, "bbox": list(box)}
+            if ts:
+                res["id"] = min(range(len(ts)), key=lambda j: sum(abs(v - w) for v, w in zip(ts[j]["bbox"], box)))
+        return res
+
     def table_cells(self, index, tid):
         """Text of every cell of a table, for the table editor."""
+        with self.lock:
+            return self._on_table(index, tid, lambda k: self._table_cells(index, k))
+
+    def edit_table(self, index, tid, changes, checkpoint=True):
+        """changes: [{r, c, text}] - new text of some cells, written with the cell's style."""
+        with self.lock:
+            return self._on_table(index, tid, lambda k: self._edit_table(index, k, changes, checkpoint))
+
+    def table_row(self, index, tid, r, op):
+        """Add a row under row r ('add') or delete row r ('delete'). The rows below keep
+        their text (moved one row down or up); the table grows or shrinks at the bottom and
+        the text under the table follows."""
+        with self.lock:
+            return self._on_table(index, tid, lambda k: self._table_row(index, k, r, op))
+
+    def _table_cells(self, index, tid):
         with self.lock:
             t = self._table(index, tid)
             page = self.doc[index]
@@ -442,8 +505,7 @@ class ExtrasMixin:
             _write_upright(page, tw)
         return put
 
-    def edit_table(self, index, tid, changes, checkpoint=True):
-        """changes: [{r, c, text}] - new text of some cells, written with the cell's style."""
+    def _edit_table(self, index, tid, changes, checkpoint=True):
         from .document import REDACT_KW, _redact
         with self.lock:
             page = self.doc[index]
@@ -459,7 +521,7 @@ class ExtrasMixin:
                     continue
                 todo.append((cell, ch.get("text") or "", self._cell_style(spans, cell, t)))
             if not todo:
-                return self.table_cells(index, tid)
+                return self._table_cells(index, tid)
             if checkpoint:
                 self._checkpoint(index)
             writers = [self._change_cell(page, spans, cell, text, st) for cell, text, st in todo]
@@ -469,7 +531,7 @@ class ExtrasMixin:
             for write in writers:
                 write()
             self._touch(index)
-            return {**self.table_cells(index, tid), "warning": self.cell_warning}
+            return {**self._table_cells(index, tid), "warning": self.cell_warning}
 
     def _table_lines(self, page, t):
         """Colour and width of the table's borders (from the drawing of its lines)."""
@@ -638,25 +700,34 @@ class ExtrasMixin:
         from .graphics import image_role
         box = t["bbox"]
         stop, what = page.rect.y1 - 6, None
+        # what is beside the table, and beside the text under it, stays
+        under = sorted((b for b in self.blocks(index)["blocks"] if b["bbox"][1] >= box.y1 - 1), key=lambda b: b["bbox"][1])
+        x0, x1, mine = box.x0, box.x1, []
+        while True:
+            more = [b for b in under if b not in mine and b["bbox"][0] < x1 and b["bbox"][2] > x0]
+            if not more:
+                break
+            mine += more
+            x0, x1 = min([x0] + [b["bbox"][0] for b in more]), max([x1] + [b["bbox"][2] for b in more])
         for d in PG.drawings(page):
             r = _shown(page, d["rect"])
-            if r.y0 >= box.y1 + 1 and r.y0 < stop:
+            if r.y0 >= box.y1 + 1 and r.y0 < stop and r.x0 < x1 and r.x1 > x0:
                 stop, what = r.y0, "un disegno"
         for img in page.get_image_info(xrefs=True):
             r = _shown(page, img["bbox"])
             # the paper laid over a row taken away is not a picture
-            if r.y0 >= box.y1 - 1 and r.y0 < stop and abs(r) < abs(page.rect) * 0.6 \
+            if r.y0 >= box.y1 - 1 and r.y0 < stop and r.x0 < x1 and r.x1 > x0 and abs(r) < abs(page.rect) * 0.6 \
                     and image_role(self.doc, img["xref"]) != "Cover":
                 stop, what = r.y0, "un'immagine"
         below = []
-        for b in sorted((b for b in self.blocks(index)["blocks"] if b["bbox"][1] >= box.y1 - 1), key=lambda b: -b["bbox"][3]):
+        for b in sorted(mine, key=lambda b: -b["bbox"][3]):
             if b["bbox"][1] >= stop:
                 continue
             if what and b["bbox"][3] > stop - 3:       # on a line, against a picture: it stays with it
                 stop = b["bbox"][1]
                 continue
             below.append(b)
-        notes = [t for t in self._things(page) if t[2] != "image" and t[0].y0 >= box.y1 - 1]
+        notes = [t for t in self._things(page) if t[2] != "image" and t[0].y0 >= box.y1 - 1 and t[0].x0 < x1 and t[0].x1 > x0]
         if dy > 0 and max([box.y1] + [b["bbox"][3] for b in below] + [r.y1 for r, _, kind in notes if kind == "solid" and r.y1 <= stop + 1]) + dy > stop:
             raise RuntimeError(f"Sotto la tabella c'è {what}: non c'è spazio per una riga in più." if what
                                else "Sotto la tabella non c'è spazio per una riga in più.")
@@ -688,10 +759,7 @@ class ExtrasMixin:
         shape.finish(color=color, width=lw)
         shape.commit(overlay=True)
 
-    def table_row(self, index, tid, r, op):
-        """Add a row under row r ('add') or delete row r ('delete'). The rows below keep
-        their text (moved one row down or up); the table grows or shrinks at the bottom and
-        the text under the table follows."""
+    def _table_row(self, index, tid, r, op):
         from .document import REDACT_KW, _redact, _to_text, _unrot, _view_matrix
         with self.lock:
             page = self.doc[index]
@@ -789,7 +857,7 @@ class ExtrasMixin:
             # the same table, found again (its id may change if tables moved)
             best = min(range(len(ts)), key=lambda k: abs(ts[k]["bbox"].x0 - box.x0) + abs(ts[k]["bbox"].y0 - box.y0)) \
                 if ts else None
-            res = self.table_cells(index, best) if best is not None else {"id": None, "cells": []}
+            res = self._table_cells(index, best) if best is not None else {"id": None, "cells": []}
             return {**res, "version": self.page_versions.get(index, 0)}
 
     def _paper_colour(self, page, rect):

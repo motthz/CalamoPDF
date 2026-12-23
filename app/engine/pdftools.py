@@ -1445,8 +1445,8 @@ class PdfToolsMixin:
 
     def export_text(self, path):
         with self.lock:
-            parts = []
-            for i, page in enumerate(self.doc):
+            parts, seen = [], LK.as_read(self)
+            for i, page in enumerate(seen.doc):
                 if self.ink.get(i):
                     # a read scan: its tables as rows (cells separated by tabs), the rest in order
                     from .layout import page_items

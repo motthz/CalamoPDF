@@ -292,6 +292,7 @@ def to_docx(session, path, progress=None):
     become text, its ruled tables Word tables, its drawings pictures: never the page as
     one picture (unless there is nothing to read on it, like a photo)."""
     from .layout import page_items
+    session = LK.as_read(session)
     doc = session.doc
     word = Document()
     st = word.styles["Normal"]
@@ -520,6 +521,7 @@ def to_xlsx(session, path, progress=None):
             ws.freeze_panes = "A2"
 
     from .layout import page_items
+    session = LK.as_read(session)
     doc, ink = session.doc, session.ink
     for pi in range(len(doc)):
         page = doc[pi]

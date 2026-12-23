@@ -1,7 +1,9 @@
 """The text of a page with what it looks like, for the exports: every character with its font
 and colour, the line under or through it and the colour behind it (which in a PDF are drawings),
 the cells of the tables, the order in which the page is read."""
+import copy
 import re
+from collections import Counter
 
 import numpy as np
 import pymupdf as fitz
@@ -265,6 +267,42 @@ def reading_order(items, box, tall):
                 i += 1
         return out
     return order(items)
+
+
+def reading_turn(page, box=None):
+    """How far the page (or what is in box, as displayed) must be turned for its text to read
+    straight: 0 unless nearly all of it goes another way. (A line or two may just be a title
+    written upwards.)"""
+    m, ways, lines = page.rotation_matrix, Counter(), 0
+    for b in PG.text(page, "dict", 0)["blocks"]:
+        for l in b.get("lines", []):
+            r, n = _shown(page, l["bbox"]), sum(len(s["text"].strip()) for s in l["spans"])
+            if n and (box is None or fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2) in box):
+                x, y = l["dir"]
+                lines += 1
+                ways[round(x * m.a + y * m.c), round(x * m.b + y * m.d)] += n
+    way, n = ways.most_common(1)[0] if ways else ((1, 0), 0)
+    return {(0, 1): 270, (0, -1): 90, (-1, 0): 180}.get(way, 0) if n > 0.8 * ways.total() and (box is not None or lines > 2) else 0
+
+
+def as_read(session, pages=None):
+    """The document with the pages whose text lies on its side turned to read straight: a copy,
+    if there are any. pages: only these."""
+    turns = {i: reading_turn(session.doc[i]) for i in (range(len(session.doc)) if pages is None else pages) if not session.ink.get(i)}
+    if not any(turns.values()):
+        return session
+    other = copy.copy(session)
+    if pages is None:
+        other.doc = fitz.open(stream=session.doc.tobytes(encryption=fitz.PDF_ENCRYPT_NONE), filetype="pdf")
+    else:
+        other.doc = PG.take(session.doc, list(pages))
+        turns, other.ink = {k: turns[i] for k, i in enumerate(pages)}, {}
+    other.resolver = type(session.resolver)(other.doc)
+    other.__dict__.pop("_gfx_cache", None)
+    for i, turn in turns.items():
+        if turn:
+            other.doc[i].set_rotation((other.doc[i].rotation + turn) % 360)
+    return other
 
 
 def page_text(page):
