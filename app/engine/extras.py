@@ -1,6 +1,7 @@
 """More editing for a Session: a searchable text layer for scans, pages copied between open
 documents, tables (cells, rows), several elements moved at once (align / distribute), the
 text of a page in reading order (read aloud) and the translation of a document."""
+import functools
 import json
 import re
 import urllib.parse
@@ -166,6 +167,46 @@ class ExtrasMixin:
                 out.append({"text": s["text"], "bbox": fitz.Rect(s["bbox"]), "kind": s["kind"], "col": col(s),
                             "block": s["key"][0] if s["key"] else None, "last": s["bbox"]})
         return [{"text": o["text"], "bbox": list(o["bbox"]), "kind": o["kind"]} for o in out]
+
+    def page_words(self, index):
+        """The words of a page in the order they are read, to be chosen with the mouse and copied:
+        [x0, y0, x1, y1, text, line]. What Calamo read of a scan too, fields and text boxes."""
+        with self.lock:
+            page = self.doc[index]
+            other = LK.as_read(self, [index])
+            if other is not self:                       # a page lying on its side
+                back = ~other.doc[0].rotation_matrix * page.rotation_matrix
+                return [[*(round(v, 2) for v in (fitz.Rect(w[:4]) * back).normalize()), *w[4:]] for w in other.page_words(0)]
+            from .export import _hidden_rects
+            ink = [l for l in self.ink.get(index, []) if l.get("source") != "unread" and (l.get("text") or "").strip()]
+            hidden = [_shown(page, r) for r in _hidden_rects(page)] if ink else []        # (the OCR layer of the same words)
+            blocks = []                                 # (box, lines), a line being its words
+            for b in PG.together(page.get_text("rawdict", flags=LK.FLAGS))["blocks"]:
+                lines = []
+                for l in b.get("lines", []):
+                    words = [[]]
+                    for c in (c for s in l["spans"] for c in s["chars"]):
+                        if c["c"].isspace():
+                            words.append([])
+                        else:
+                            words[-1].append(c)
+                    words = [(_shown(page, functools.reduce(lambda r, c: r | c["bbox"], w, fitz.Rect(w[0]["bbox"]))),
+                              LK.plain("".join(c["c"] for c in w))) for w in words if w]
+                    words = [(r, t) for r, t in words if t and not any(abs(r & h) > abs(r) * 0.5 for h in hidden)]
+                    if words:
+                        lines.append(words)
+                if lines:
+                    blocks.append((_shown(page, b["bbox"]), lines))
+            for l in ink:
+                own = [(fitz.Rect(w["bbox"]), w["text"]) for w in l.get("words") or [] if w.get("bbox") and (w.get("text") or "").strip()]
+                same = " ".join(t for _, t in own).split() == l["text"].split()          # (not after a correction)
+                blocks.append((fitz.Rect(l["bbox"]), [own if same else [(fitz.Rect(l["bbox"]), l["text"].strip())]]))
+            out, n = [], 0
+            for _, lines in LK.reading_order(blocks, lambda b: b[0], lambda b: len(b[1]) > 2):
+                for words in lines:
+                    out += [[*(round(v, 2) for v in r), t, n] for r, t in words]
+                    n += 1
+            return out
 
     # ================================================================== tables
     def tables(self, index):

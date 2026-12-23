@@ -33,8 +33,8 @@ function openCtx(x, y, title, items, text) {
   m.className = "ctx-menu";
   m.innerHTML = title ? `<div class="ctx-title">${esc(title)}</div>` : "";
   m.addEventListener("mousedown", e => e.preventDefault());        // the selection stays
-  const sel = text ? "" : String(window.getSelection() || "").trim();
-  if (sel) items = [["Copia", "i-files", "Ctrl+C", () => navigator.clipboard.writeText(sel).catch(() => document.execCommand("copy"))], "-", ...items];
+  const sel = text ? "" : chosenText() || String(window.getSelection() || "").trim();
+  if (sel) items = [["Copia", "i-files", "Ctrl+C", () => copyText(sel)], "-", ...items];
   items.forEach(it => {
     if (it === "-") { m.insertAdjacentHTML("beforeend", '<div class="menu-sep"></div>'); return; }
     const [label, icon, key, run, kind] = it;

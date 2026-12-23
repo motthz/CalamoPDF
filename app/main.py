@@ -630,6 +630,10 @@ class Api:
         return self._s.arrange(index, moves)
 
     @safe
+    def page_words(self, index):
+        return self._s.page_words(index)
+
+    @safe
     def reading_order(self, index):
         return self._s.reading_order(index)
 

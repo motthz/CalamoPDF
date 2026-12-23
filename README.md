@@ -31,6 +31,7 @@
 | ✂️ **Ritaglia e cambia formato** | Ritaglia trascinando un riquadro, togliendo dei millimetri o solo i margini bianchi; porta le pagine in A4, A3, A5, Lettera o Legale; più pagine per foglio (2, 4, 6, 9) e opuscoli da piegare. |
 | 🔖 **Segnalibri e collegamenti** | Crea, rinomina e riordina i segnalibri, anche in automatico dai titoli; collegamenti a siti web o ad altre pagine, che si seguono con lo strumento Naviga. |
 | 🗂️ **Schede e documenti affiancati** | Più PDF aperti insieme in schede; affiancane due e trascina le pagine dall'uno all'altro. |
+| 📋 **Copia il testo** | Con lo strumento Naviga scegli le parole trascinando, anche su più pagine, e copiale con Ctrl+C; anche dalle scansioni già lette. |
 | 🔍 **Rendi cercabile (OCR)** | Le scansioni (anche scritte a mano) ricevono un testo invisibile: il PDF si può cercare e copiare ovunque. |
 | 🔁 **Converti** | Word, Excel, PowerPoint, immagini, pagine web e testo in PDF; PDF in Word, Excel, PowerPoint (testo modificabile), immagini PNG o JPG, pagina web e testo. |
 | ▦ **Tabelle modificabili** | Cambia le celle, aggiungi o togli righe mantenendo l'aspetto della tabella. |

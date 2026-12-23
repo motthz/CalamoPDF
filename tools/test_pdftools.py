@@ -1749,6 +1749,21 @@ def t_form_read_aloud():
     ok("lettura ad alta voce: anche le risposte di un modulo", "Mario Rossi" in " ".join(o["text"] for o in s.reading_order(0)))
 
 
+def t_words_to_copy():
+    """The words of a page as they are chosen with the mouse: in order, a number for each row."""
+    d = fitz.open()
+    p = d.new_page()
+    p.insert_text((60, 100), "Prima riga del testo")
+    p.insert_text((60, 116), "seconda riga")
+    p.set_rotation(90)
+    s = Session()
+    s.open_bytes(d.tobytes(), "parole")
+    w = s.page_words(0)
+    ok("parole da copiare: tutte, in ordine", [x[4] for x in w] == "Prima riga del testo seconda riga".split(), w)
+    ok("parole da copiare: una riga, un numero", [x[5] for x in w] == [0] * 4 + [1] * 2, w)
+    ok("parole da copiare: nella pagina girata", all(fitz.Rect(x[:4]) in s.doc[0].rect for x in w), w)
+
+
 def t_paper_form():
     """The names of the blanks, and the little boxes that take a letter each."""
     d = fitz.open()

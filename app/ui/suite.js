@@ -13,7 +13,7 @@ const MORE_TOOLS = ["select", "erase", "redact", "link", "crop", "field", "mark"
 
 // ---------------------------------------------------------------- a hint for every tool
 const HINTS = {
-  view: "Scorri il documento. Clicca un collegamento per seguirlo.",
+  view: "Trascina sul testo per copiarlo (Ctrl+C) · clicca un collegamento per seguirlo.",
   edit: "Clicca una frase per riscriverla · trascinala per spostarla · Ctrl+Invio applica",
   text: "Clicca un punto della pagina e scrivi il nuovo testo.",
   hand: "Clicca un punto vuoto e scrivi: Calamo usa la calligrafia della pagina.",
@@ -177,6 +177,7 @@ const HUB = [
     ["Commenti", "Tutti i commenti del documento", "i-note", 1, () => showPanel("comments"), "note"],
     ["Confronta due versioni", "Le differenze tra due PDF", "i-compare", 1, () => cmd("compare"), "differenze"],
     ["Traduci", "Una copia tradotta con la stessa impaginazione", "i-translate", 1, () => focusCard("trLang"), "lingua inglese"],
+    ["Copia il testo", "Sceglilo con il mouse, poi Ctrl+C", "i-files", 1, () => setTool("view"), "seleziona appunti"],
     ["Leggi la scrittura a mano", "Riconosce e corregge il testo a mano", "i-read", 1, () => cmd("analyze"), "calligrafia ocr"],
     ["Leggi ad alta voce", "Con le voci di Windows", "i-speak", 1, () => cmd("speak"), "audio"],
     ["Presenta", "A schermo intero", "i-present", 1, () => cmd("present"), "schermo"],
