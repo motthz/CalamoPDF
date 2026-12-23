@@ -573,30 +573,40 @@ def _layout_rows(page, ink_lines):
             cur, cy = [w], mid
     if cur:
         rows.append(cur)
-    # column anchors: cluster cell starting x positions
-    cells_per_row = []
     for row in rows:
         row.sort(key=lambda w: w[0])
-        cells, cell = [], [row[0]]
+
+    def divide(row, starts=()):
+        cells = [[row[0]]]
         for w in row[1:]:
-            h = max(w[3] - w[1], 4)
-            if w[0] - cell[-1][2] > h * 1.2:
-                cells.append(cell)
-                cell = [w]
+            h, gap = max(w[3] - w[1], 4), w[0] - cells[-1][-1][2]
+            # (a narrow gap too, where other rows begin a cell)
+            if gap > h * 1.2 or gap > h * 0.4 and sum(abs(x - w[0]) < 1.5 for x in starts) > 1:
+                cells.append([w])
             else:
-                cell.append(w)
-        cells.append(cell)
-        cells_per_row.append([(c[0][0], " ".join(x[4] for x in c)) for c in cells])
-    anchors = sorted({round(x / 12) * 12 for row in cells_per_row for x, _ in row})
-    merged = []
-    for a in anchors:
-        if not merged or a - merged[-1] > 24:
-            merged.append(a)
+                cells[-1].append(w)
+        return cells
+    starts = [c[0][0] for row in rows for c in divide(row)]
+    grid = [[(c[0][0], c[-1][2], " ".join(x[4] for x in c)) for c in divide(row, starts)] for row in rows]
+    # the columns, from the rows with more cells: what is over or under a cell, however it is lined
+    # up (12,50 under 1.212,50), is in its column
+    columns, place = [], {}
+    for k in sorted(range(len(grid)), key=lambda k: -len(grid[k])):
+        for j, (x0, x1, _) in enumerate(grid[k]):
+            over = [c for c in columns if min(x1, c[1]) - max(x0, c[0]) > 0 and c not in [place.get((k, i)) for i in range(j)]]
+            c = over[0] if over else None
+            if c is None:
+                c = [x0, x1]
+                columns.append(c)
+            elif len(over) == 1 and len(grid[k]) > 1:
+                c[0], c[1] = min(c[0], x0), max(c[1], x1)
+            place[k, j] = c
+        columns.sort()
     out = []
-    for row in cells_per_row:
-        line = [None] * len(merged)
-        for x, text in row:
-            ci = min(range(len(merged)), key=lambda k: abs(merged[k] - x))
+    for k, row in enumerate(grid):
+        line = [None] * len(columns)
+        for j, (_, _, text) in enumerate(row):
+            ci = next(i for i, c in enumerate(columns) if c is place[k, j])
             line[ci] = (line[ci] + " " + text) if line[ci] else text
         out.append(line)
     return out
