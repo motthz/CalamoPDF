@@ -1318,6 +1318,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                                                       and re.match(r"\s*[\u2013\u2014]\s?[^\W\d_]", lines[j + 1]["text"])):      # (who said it)
                 full = False
             bold = [{bool(s["flags"] & 16 or "bold" in s["font"].lower()) for s in q["spans"] if s["text"].strip()} for q in (l, lines[j + 1])]
+            if not l["flows"] and len(lines) < 5 and len(bold[0]) == 2 and bold[1] == {False} and heavy(dict(l, spans=[s for s in l["spans"] if s["text"].strip()][:1])) \
+                    and re.match(r"\s*\d+ [^\W\d_]", lines[j + 1]["text"]) and txt[-1:].isalpha():
+                full = False                        # a medicine, and under it how to take it ("1 tablet in the evening")
             if set(colour[0]).isdisjoint(colour[1]) and bold in ([{True}, {False}], [{False}, {True}]):
                 full = False                        # the chords over the words of a song
             q, r = l["bbox"], lines[j + 1]["bbox"]
@@ -1628,6 +1631,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         far = [r.x1 for r in texts] + [r.x1 for r in (_shown(page, d["rect"]) for d in PG.seen(page)) if W * 0.5 < r.width < W * 0.96]
         if q.x0 > W * 0.6 and any(by(r.x1, q.x1) for r in near) and q.x1 > max(far, default=0) - 1.2:
             return "right"
+        if any(r.height < 2.5 and 60 < r.width < W * 0.6 and -2.5 < q.y0 - r.y1 < q.height and mid(q, r.x0, r.x1) < 2 and q.x0 - r.x0 > 8 for r in (_shown(page, d["rect"]) for d in PG.seen(page))):
+            return "center"                                 # (who signs, under the line to sign on)
         around = [r for r in texts if max(r.y0 - q.y1, q.y0 - r.y1) < q.height * 5 and (r.y0 > q.y0 + 1 or r.y0 < q.y0 - 1)]
         begin = sum(by(r.x0, q.x0) for r in around)         # (one may begin there by chance, over a column of amounts)
         if q.x0 < min((r.x0 for r in texts), default=0) + 1 or begin and not (begin == 1 and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in around) > 1):
@@ -1976,7 +1981,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 ends = [(x, y, x + self._measure(page, runs, style)) for x, y, runs, _, _ in writers]
                 # the boxes to tick drawn between one word and the next
                 from .looks import drawn_bullets
-                ticks = [r for r, sign in drawn_bullets(page) if sign in "☐☑○●"] if cells else []
+                ticks = [r for r, sign in drawn_bullets(page) if sign in "☐☑○●■"] if cells else []
                 last = [x + self._measure(page, [(t.rstrip(), *more) if q == len(runs) - 1 else (t, *more) for q, (t, *more) in enumerate(runs)], style) for x, _, runs, _, _ in writers] if ticks else []
                 if any(x < r.x0 < e + 1.5 and y - first["size"] < (r.y0 + r.y1) / 2 < y for (x, y, _), e in zip(ends, last) for r in ticks):
                     raise NoRoom("Il testo non entra nel suo spazio.")

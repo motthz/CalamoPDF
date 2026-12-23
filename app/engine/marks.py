@@ -321,7 +321,7 @@ def tables(page):
                 found = again
                 break
     known = [_entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _rows_under(page, t, drawn))))))
-             for t in found if _closed(t, drawn + more) and not _plotted(page, t, drawn)]
+             for t in found if _closed(t, drawn + more) and not _plotted(page, t, drawn) and not _stuck_on(page, t, drawn)]
     more_ = _ruled(page, drawn, known)
     return sorted(known + more_, key=lambda t: (t.bbox[1], t.bbox[0])) if more_ else known
 
@@ -337,6 +337,19 @@ def _plotted(page, t, drawn):
             return True
     points = [d for d in inside if d.get("fill") and 1.5 < d["rect"].width < 12 and 1.5 < d["rect"].height < 12]
     return len(points) > 2 and len({(round(d["rect"].x0), round(d["rect"].y0)) for d in points}) > 2 and not page.get_text("text", clip=box + (2, 2, -2, -2)).strip()
+
+
+def _stuck_on(page, t, drawn):
+    """Is this only a coloured label over the corner of the ground of a picture (the discount in a leaflet)?"""
+    box = fitz.Rect(t.bbox) + (-3, -3, 3, 3)
+    near = [d for d in drawn if d["rect"].intersects(box) and max(d["rect"].width, d["rect"].height) > 5]
+    grounds = [d["rect"] for d in near if d.get("fill") and d["type"] == "f" and len(d["items"]) == 1 and d["items"][0][0] == "re" and d["rect"] in box and min(d["rect"].width, d["rect"].height) > 5]
+    big = max(grounds, key=abs, default=None)
+    if not big or any(d["type"] != "f" and d["rect"] in box and abs(d["rect"]) > abs(big) * 0.3 for d in near):
+        return False
+    out = [r for r in grounds if r.intersects(big) and r not in big + (-0.5, -0.5, 0.5, 0.5) and abs(r) < abs(big) * 0.35]
+    words = [fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) for w in page.get_text("words") if fitz.Rect(w[:4]).intersects(t.bbox)]
+    return len(out) == 1 and all(p in out[0] for p in words)
 
 
 def _closed(t, drawn):

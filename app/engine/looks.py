@@ -619,6 +619,8 @@ def drawn_bullets(page):
     out = []
     for d in PG.seen(page, True):
         r = _shown(page, d["rect"])
+        if d.get("fill") and len(d["fill"]) == 3:   # (the colours of a legend)
+            r.paint = sum(round(v * 255) << k for v, k in zip(d["fill"], (16, 8, 0)))
         square = abs(r.width - r.height) < 1 and d["items"] and d["items"][0][0] in ("re", "l")
         if d["type"] != "s" and 5.5 < r.width < 15 and square and d.get("fill"):
             if min(d["fill"]) < 0.9:
@@ -694,6 +696,12 @@ def combs(page, lines):
     return out
 
 
+def _painted(span, r, sign):
+    """A sign drawn before some words, in the colour it has on the page."""
+    paint = getattr(r, "paint", None)
+    return span if paint is None or sign not in "■•▪" or paint == span.get("color") else dict(span, color=paint)
+
+
 def with_bullets(lines, dots):
     """The lines of a block, each one with a dot drawn before it after a line that is that dot."""
     out = []
@@ -702,7 +710,7 @@ def with_bullets(lines, dots):
         high = q[3] - q[1]
         dot = next(((r, c) for r, c in dots if (0 if c in "•◦▪" else -0.6) < q[0] - r.x1 < high * 1.6 and q[1] + high * 0.2 < (r.y0 + r.y1) / 2 < q[3] - high * 0.1), None)
         if dot and l["dir"][0] > 0.99 and not MARK.match("".join(s["text"] for s in l["spans"])):
-            out.append(dict(l, spans=[dict(l["spans"][0], text=dot[1])], bbox=(dot[0].x0, q[1], dot[0].x1, q[3]), chars=None))
+            out.append(dict(l, spans=[_painted(dict(l["spans"][0], text=dot[1]), *dot)], bbox=(dot[0].x0, q[1], dot[0].x1, q[3]), chars=None))
         out.append(l)
     return out
 
@@ -719,7 +727,7 @@ def with_signs(lines, dots):
                                                     and d[0].x1 > last), None)
             if dot:
                 r = fitz.Rect(dot[0].x0, q.y0, dot[0].x1, q.y1)
-                chars += [(dot[1], r, *c[2:]), (" ", fitz.Rect(r.x1, q.y0, q.x0, q.y1), *c[2:])]
+                chars += [(dot[1], r, _painted(c[2], *dot), *c[3:]), (" ", fitz.Rect(r.x1, q.y0, q.x0, q.y1), *c[2:])]
             chars.append(c)
         out.append(dict(l, chars=chars, bbox=l["bbox"] | chars[0][1]))
     return out if dots else lines
@@ -1342,7 +1350,8 @@ def page_text(page):
         bars = PG.bars(page) if bars is None else bars
         mid = (max(a.y0, b.y0) + min(a.y1, b.y1)) / 2
         return any(a.x1 - 1 < x < b.x0 + 1 and y0 < mid < y1 for x, y0, y1 in bars)
-    for _, lines in blocks:
+    aslant = lambda b: not page.rotation and all(not l[2] and l[0].height < page.rect.height * 0.3 and l[0].width > l[0].height for l in b[1])      # noqa: E731
+    for _, lines in sorted(blocks, key=aslant):      # (what a stamp says, after the text it is on)
         for r, text, straight in lines:
             if last is not None and straight and r.x0 >= last.x1 - 2 and \
                     min(r.y1, last.y1) - max(r.y0, last.y0) >= 0.5 * min(r.height, last.height) \

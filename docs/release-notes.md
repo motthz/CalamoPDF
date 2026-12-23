@@ -97,6 +97,7 @@
 - **Tabelle con sole righe orizzontali**: riconosciute come tabelle in Excel, in Word e nella modifica (righe da aggiungere e togliere, anche con un timbro di traverso nella pagina); i segni colorati accanto ai nomi restano al loro posto.
 - **Inviti e indirizzi in Word**: le righe centrate e gli indirizzi nei riquadri vanno a capo dove andavano a capo nella pagina.
 - **Testi accanto a una figura**: quando si allungano, anche con la traduzione, non finiscono più sulla figura; il numero di una riga e il suo testo restano due celle.
+- **Volantini, certificati e organigrammi in Word**: i bollini degli sconti restano nell'angolo della figura, i timbri di traverso hanno la loro cornice, le legende i loro colori, e la pagina comincia dallo stemma con gli spazi che ha nel PDF.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

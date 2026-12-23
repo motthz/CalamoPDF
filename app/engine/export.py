@@ -1195,10 +1195,11 @@ def _abreast(items):
     return items
 
 
-def _write_items(word, items, W, left, usable, top, inside=False):
+def _write_items(word, items, W, left, usable, top, inside=False, placed=None, roomy=False):
     """The things of a page one after the other, in a document or in a cell (inside) of a table:
     left and usable are the side and the width of the text, top is where it begins. Where on the
-    page the last one ends is what it gives back."""
+    page the last one ends is what it gives back. placed: gets the paragraph and the box of each text.
+    roomy: the page is not full, and the spaces can be as large as they are."""
     from .zones import _rows
     items = _one_row(_side_by_side(items))
     tall = [it["bbox"] for it in items if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"]))]
@@ -1227,7 +1228,7 @@ def _write_items(word, items, W, left, usable, top, inside=False):
             late = max(late, real - last_bottom)
         wrapped = wrapped or bb[1] < last_bottom - 30
         late, space = max(late - space, 0), max(space - late, 0)            # (a little less where it is wide: the page must not spill over)
-        gap = Pt(max(0, min(space, 40), space - 12 - bb[1] * 0.06))
+        gap = Pt(space if roomy else max(0, min(space, 40), space - 12 - bb[1] * 0.06))
         done = gap.pt + bb[3] - bb[1]
         ruled = ruled if kind == "rule" else 0
         if kind == "text":
@@ -1235,6 +1236,8 @@ def _write_items(word, items, W, left, usable, top, inside=False):
             k = 0 if inside else len(word.element.body) - 1      # (the last thing of the body is the section)
             goes_on = before is not None and not inside and _goes_on(before, it)
             tall_ = _write_text(word, it["block"], bb, gap, W, max((a for a, b in columns if a - 3 <= bb[0] < b), default=left), usable, edges)
+            if placed is not None and word.element.body[k].tag == qn("w:p"):
+                placed.append((word.element.body[k], bb))
             late = max(late + tall_ - bb[3] + bb[1], 0) if not goes_on else 0.0
             said, share = [len(q) for q in _paragraphs(it["block"], True)], min((bb[2] - bb[0]) / usable, 1)       # (its lines are as long as the page)
             done = (0 if goes_on else gap.pt) + tall_ * sum(math.ceil(n * share) for n in said) / max(sum(said), 1)
@@ -1416,6 +1419,43 @@ _SLANTING = """<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/
  fillcolor="#{color}" stroked="f"><v:textpath style="{style}" string="{text}"/></v:shape></w:pict></w:r>"""
 
 
+def _round_it(page, across, items):
+    """[(box, png, lines)] of what is written on a slant with a frame round it (the stamp of an office, "PAID" in a box),
+    each with the lines of `across` it is of. A picture: Word has no frame that turns with its words."""
+    out, slant = [], [l for l, _ in across if min(abs(l["dir"][0]), abs(l["dir"][1])) > 0.01]
+    for d in PG.seen(page) if slant else ():
+        r = LK._shown(page, d["rect"])
+        mine = [l for l in slant if fitz.Rect(l["bbox"]) in r + (-3, -3, 3, 3)]
+        if not mine or "s" not in d["type"] or not d.get("color") or d["type"] != "s" and min(d.get("fill") or (1,)) < 0.98 or not d.get("items"):
+            continue
+        words = fitz.Rect(mine[0]["bbox"])
+        for l in mine:
+            words |= l["bbox"]
+        if abs(r) > max(abs(words) * 12, 900) or r.width > page.rect.width * 0.6 or any(it["kind"] in ("text", "table") and fitz.Rect(it["bbox"]).intersects(r + (6, 6, -6, -6)) for it in items):
+            continue
+        box = r + (-2, -2, 2, 2)
+        clip = box * page.derotation_matrix if page.rotation else box
+        out.append((box, page.get_pixmap(clip=clip, dpi=200, alpha=True, annots=False).tobytes("png"), mine))
+    return out
+
+
+def _float_picture(word, p, box, png, there, said):
+    """A picture over the text, beside the paragraph p as it was on the page, where p had the box `there`. said: its words."""
+    run = Paragraph(p, None).add_run()
+    rid, _ = word.part.get_or_add_image(io.BytesIO(png))
+    n = word.part.next_id
+    emu = lambda v: round(v * 12700)                                            # noqa: E731
+    run._r.append(parse_xml(f"""<w:drawing xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+ xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+ xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{n}" behindDoc="0"
+ locked="0" layoutInCell="0" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>{emu(box.x0)}</wp:posOffset></wp:positionH>
+<wp:positionV relativeFrom="line"><wp:posOffset>{emu(box.y0 - there[1])}</wp:posOffset></wp:positionV><wp:extent cx="{emu(box.width)}" cy="{emu(box.height)}"/>
+<wp:wrapNone/><wp:docPr id="{n}" name="Timbro {n}" descr="{escape(said, {'"': '&quot;'})}"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic>
+<pic:nvPicPr><pic:cNvPr id="{n}" name="Timbro {n}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{emu(box.width)}" cy="{emu(box.height)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>
+</a:graphicData></a:graphic></wp:anchor></w:drawing>"""))
+
+
 def _float_text(p, l, under):
     """A line written upwards or across the page, where it was, in a box of its own held by the paragraph p."""
     r, (dx, dy) = fitz.Rect(l["bbox"]), l["dir"]
@@ -1510,8 +1550,8 @@ def to_docx(session, path, progress=None):
             if grid and not running:
                 high = max(grid[1], 0)
                 sec.top_margin = Pt(high)
-            over = min((it["bbox"][1] for it in items if it["kind"] == "rule"), default=high)
-            if "top" not in running and not around and 15 < over < high - 5:        # (a line over the title)
+            over = min((it["bbox"][1] for it in items if it["kind"] in ("rule", "image")), default=high)
+            if "top" not in running and not around and 15 < over < high - 5:        # (a line over the title, a drawn emblem)
                 high = over
                 sec.top_margin = Pt(high)
             if around:
@@ -1533,9 +1573,17 @@ def to_docx(session, path, progress=None):
                 if pi == page and (part == which or v["all"] and sec.different_first_page_header_footer):
                     _write_running(getattr(sec, part), copy.deepcopy(_one_row(_side_by_side(away.get(side, [])))), v, pi, W, left, W - left - right)
         written = len(word.element.body)
-        _write_items(word, arrange(items, info["panels"]) if not info["scan"] else items, W, left, W - left - right, high)
+        placed = []
+        _write_items(word, arrange(items, info["panels"]) if not info["scan"] else items, W, left, W - left - right, high, placed=placed,
+                     roomy=max((it["bbox"][3] for it in items), default=H) < H * 0.75)
         if across and len(word.element.body) == written:
             _space(word, Pt(1))
+        for box, png, own in _round_it(doc[pi], across, items):         # beside the text it was beside: Word may write that a little higher
+            p, there = min(placed, key=lambda q: abs((q[1][1] + q[1][3]) / 2 - (box.y0 + box.y1) / 2), default=(None, None))
+            if p is None or abs(there[1] - box.y0) > 200:
+                continue
+            _float_picture(word, p, box, png, there, " ".join("".join(sp["text"] for sp in l["spans"]).strip() for l in own))
+            across = [q for q in across if not any(q[0] is l for l in own)]
         for l, under in across:                     # (held by the first paragraph of the page)
             new = word.element.body[written - 1]
             while new.tag != qn("w:p"):
