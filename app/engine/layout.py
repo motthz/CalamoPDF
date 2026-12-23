@@ -205,7 +205,7 @@ def page_items(session, index, with_background=False):
         written = LK.page_lines(page)
         for t, tr in zip(dtables, trects):
             cells = LK.cells_of(written, [row.cells for row in t.rows])
-            items.append({"kind": "table", "bbox": list(tr), "cells": cells, "rows": [[c["text"] if c else "" for c in r] for r in cells]})
+            items.append({"kind": "table", "bbox": list(tr), "cells": cells, "line": LK.table_line(page, tr), "rows": [[c["text"] if c else "" for c in r] for r in cells]})
         if not scan:
             for r, t, color in LK.rules_apart(page, written, trects):
                 items.append({"kind": "rule", "bbox": list(r), "width": t, "color": color})
@@ -228,6 +228,8 @@ def page_items(session, index, with_background=False):
                                           chars=looks.get(tuple(round(v, 1) for v in lb))))
             if not lines:
                 continue
+            if all(l["dir"][0] > 0.99 for l in lines):
+                lines = LK.stretched(lines, lambda l: l["bbox"], LK.one_line)
             lines = LK.with_bullets(lines, dots)
             for part in LK.apart(lines) if all(l["dir"][0] > 0.99 for l in lines) else [lines]:
                 r = fitz.Rect(part[0]["bbox"])

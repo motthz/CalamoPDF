@@ -131,6 +131,8 @@ class ExtrasMixin:
                 rows = []
                 for b in self._text_blocks(page, LK.FLAGS, comments=True):     # (the answers of a form too)
                     lines = [(_shown(page, r), t) for r, t in LK.said(b.get("lines", [])) if t]
+                    if b.get("lines") and b["lines"][0]["dir"][0] > 0.99:
+                        lines = LK.stretched(lines, lambda l: l[0], lambda row: (row[0][0] | row[-1][0], " ".join(l[1] for l in row)))
                     for part in LK.apart(lines, lambda l: l[0], lambda l: l[1]) if b.get("lines") and b["lines"][0]["dir"][0] > 0.99 and not page.rotation else [lines]:
                         if part:
                             rows.append((functools.reduce(lambda r, l: r | l[0], part, fitz.Rect(part[0][0])), part))
@@ -197,6 +199,8 @@ class ExtrasMixin:
                     if words:
                         lines.append(words)
                 around = lambda w: functools.reduce(lambda r, z: r | z[0], w, fitz.Rect(w[0][0]))       # noqa: E731
+                if lines and b["lines"][0]["dir"][0] > 0.99:
+                    lines = LK.stretched(lines, around, lambda row: [w for l in row for w in l])
                 for part in LK.apart(lines, around, lambda w: " ".join(t for _, t in w)) if lines and b["lines"][0]["dir"][0] > 0.99 and not page.rotation else [lines]:
                     if part:
                         blocks.append((around([q for w in part for q in w]), part))

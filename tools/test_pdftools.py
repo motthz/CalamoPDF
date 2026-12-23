@@ -2747,6 +2747,87 @@ def t_rows_over_totals():
         ok("celle unite una sopra l'altra: rifiutata", "unite" in str(e), e)
 
 
+def t_word_running_heads():
+    """What is written on every page becomes the head and the foot of the pages in Word, with a
+    number that counts by itself; the cover has none; the first line of a paragraph stays set in."""
+    import docx
+    from engine import export
+    d = fitz.open()
+    for k in range(5):
+        page = d.new_page(width=595, height=842 if k < 4 else 700)
+        if k and k < 4:
+            page.insert_text((60, 40), "Relazione annuale", fontsize=9)
+            page.insert_text((270, 815), f"Pagina {k + 10} di 13", fontsize=9)
+            page.draw_line((60, 46), (535, 46), width=0.7)
+        page.insert_textbox((60, 100, 535, 400), f"Capitolo {k}. " + "Le parole di questo capitolo vanno avanti per molte righe. " * 8, fontsize=11, align=3)
+        page.insert_text((82, 500), "La prima riga di questo paragrafo comincia un poco dentro, come nei libri", fontsize=11)
+        page.insert_text((60, 515), "e la seconda torna al margine della pagina.", fontsize=11)
+    s = Session()
+    s.open_bytes(d.tobytes(), "relazione.pdf")
+    path = P("relazione.docx")
+    export.to_docx(s, path)
+    w = docx.Document(path)
+    a, b = w.sections[0], w.sections[1]
+    text = lambda part: "".join(q.text for q in part.paragraphs).strip()
+    ok("Word: intestazione della pagina", text(a.header) == "Relazione annuale" and a.different_first_page_header_footer and text(a.first_page_header) == "", text(a.header))
+    ok("e la riga sotto", "w:pBdr" in a.header._element.xml)
+    ok("numero di pagina che conta da solo", " PAGE " in a.footer._element.xml and 'w:start="10"' in a._sectPr.xml and "di 13" in text(a.footer), text(a.footer))
+    ok("niente di questo nel testo", not any("Relazione" in q.text or "di 13" in q.text for q in w.paragraphs))
+    ok("la sezione dopo non le ha", len(w.sections) == 2 and text(b.header) == text(b.footer) == "" and not b.different_first_page_header_footer and "pgNumType" not in b._sectPr.xml)
+    ok("prima riga rientrata", [round(q.paragraph_format.first_line_indent.pt) for q in w.paragraphs if q.text.startswith("La prima riga")] == [22] * 5,
+       [q.text[:60] for q in w.paragraphs])
+
+
+def t_word_columns_of_a_report():
+    """A justified column with wide spaces is read word after word, its sentence goes on in the next
+    column, the rows of a table without inner lines keep their cells, an index its numbers."""
+    import docx
+    from engine import export
+    d = fitz.open()
+    page = d.new_page()
+    font = fitz.Font("helv")
+    rows = ["Il ponte attraversa il fiume Basento con", "progressivo scalzamento dovuto", "muratura di pietra bianca, e le tre pile", "poggiano su plinti larghi e profondi di"]
+    for x0, first in ((50, 0), (320, 1)):
+        tw = fitz.TextWriter(page.rect)
+        for r, row in enumerate(rows if not first else ["calcestruzzo non armato, come negli anni", *rows[1:3], "fino alla riva."]):
+            words = row.split()
+            wide = sum(font.text_length(w, 10) for w in words)
+            step = (200 - wide) / (len(words) - 1) if row != "fino alla riva." else 3
+            x = x0
+            for w in words:
+                tw.append((x, 700 + r * 13 if not first else 100 + r * 13), w, font, 10)
+                x += font.text_length(w, 10) + step
+        tw.write_text(page)
+    page.insert_text((50, 60), "1. Premessa " + "." * 60 + " 12", fontsize=10)
+    s = Session()
+    s.open_bytes(d.tobytes(), "colonne.pdf")
+    export.to_docx(s, P("colonne.docx"))
+    w = [q.text for q in docx.Document(P("colonne.docx")).paragraphs]
+    ok("Word: la frase va avanti nella colonna dopo", any("con progressivo scalzamento dovuto muratura" in q and "profondi di calcestruzzo non armato" in q for q in w), w)
+    ok("indice con il numero al margine", "1. Premessa\t12" in w, w)
+    s.export_text(P("colonne.txt"))
+    ok("testo: la riga larga resta una riga", open(P("colonne.txt"), encoding="utf-8").read().count("progressivo scalzamento dovuto") == 2)
+    ok("lettura: le parole in ordine", sum("con progressivo scalzamento dovuto muratura" in o["text"] for o in s.reading_order(0)) == 1, [o["text"] for o in s.reading_order(0)])
+    d = fitz.open()
+    page = d.new_page()
+    for r in range(5):
+        page.draw_line((50, 100 + r * 20), (410, 100 + r * 20))
+        for x, t in zip((55, 175, 295), (("Mezzo", "Volte", "Prezzo") if not r else (f"Autocarro {r}", str(r), f"{r}50,00")) if r < 4 else ()):
+            page.insert_text((x, 114 + r * 20), t, fontsize=10)
+    for x in (50, 410):
+        page.draw_line((x, 100), (x, 180))
+    for x in (170, 290):
+        for y in (100, 120, 160):
+            page.draw_line((x, y), (x, y + 20))
+    s = Session()
+    s.open_bytes(d.tobytes(), "righe.pdf")
+    export.to_docx(s, P("righe.docx"))
+    t = docx.Document(P("righe.docx")).tables
+    ok("tabella: riga senza linee interne", len(t) == 1 and [c.text for c in t[0].rows[2].cells] == ["Autocarro 2", "2", "250,00"], [[c.text for c in r.cells] for q in t for r in q.rows])
+    s.table_row(0, 0, 2, "delete")
+    ok("e si toglie come le altre", "Autocarro 2" not in s.doc[0].get_text() and "Autocarro 3" in s.doc[0].get_text())
+
+
 def t_form_born_and_notes():
     """In a paper form: the two letters of the province between brackets, and a tall box for the
     notes, that takes more lines."""
@@ -3126,7 +3207,7 @@ def t_second_audit():
 make_form()
 _listed = re.findall(r"\bt_\w+", open(__file__, encoding="utf-8").read().rsplit("\nmake_form()", 1)[1])
 ok("tutte le prove sono in elenco", {n for n in globals() if n.startswith("t_")} <= set(_listed), {n for n in globals() if n.startswith("t_")} - set(_listed))
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo letto ad alta voce", t_form_read_aloud), ("parole da copiare", t_words_to_copy), ("lavori fermati", t_stopped), ("file cambiato da altri", t_changed_outside), ("parole sui certificati", t_certificate_words), ("da un indirizzo", t_from_an_address), ("lettura lasciata com'è", t_reading_left_right), ("etichette e valori", t_small_label_big_value), ("Word: pagine piene", t_word_full_pages), ("niente da leggere", t_nothing_to_read), ("Word: fattura", t_word_invoice), ("Excel: estratto conto", t_excel_bank_statement), ("pagina stampata da un browser", t_page_with_its_own_scale), ("righe sopra i totali", t_rows_over_totals), ("modulo di carta: provincia e note", t_form_born_and_notes), ("file con password e CSV", t_locked_office), ("copie protette", t_copies_stay_locked), ("PDF/A: nascosti", t_pdfa_hidden), ("modulo di carta", t_paper_form), ("modulo di carta: posti", t_paper_form_places), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("Word senza Office", t_word_without_office), ("testo, Markdown e collegamenti", t_text_and_links), ("pagina web intera", t_web_page_whole), ("immagine quadrata", t_square_picture), ("ritaglio di un'immagine", t_crop_picture), ("testo nuovo nella pagina", t_new_text_in_the_page), ("password lunga", t_long_password), ("cartella che non c'è più", t_folder_gone), ("copia tradotta", t_translated_copy), ("immagini uguali", t_same_picture_twice), ("firma di un PDF protetto", t_sign_protected), ("dove arrivano i segnalibri", t_bookmark_places), ("scritte sulla pagina", t_stamps_on_the_page), ("tabella girata", t_table_on_its_side), ("gruppo dopo eliminazione", t_group_after_delete), ("PDF/A uguale", t_pdfa_same_look), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo letto ad alta voce", t_form_read_aloud), ("parole da copiare", t_words_to_copy), ("lavori fermati", t_stopped), ("file cambiato da altri", t_changed_outside), ("parole sui certificati", t_certificate_words), ("da un indirizzo", t_from_an_address), ("lettura lasciata com'è", t_reading_left_right), ("etichette e valori", t_small_label_big_value), ("Word: pagine piene", t_word_full_pages), ("niente da leggere", t_nothing_to_read), ("Word: fattura", t_word_invoice), ("Excel: estratto conto", t_excel_bank_statement), ("pagina stampata da un browser", t_page_with_its_own_scale), ("righe sopra i totali", t_rows_over_totals), ("Word: intestazioni e piè di pagina", t_word_running_heads), ("Word: colonne, indice e tabelle di una relazione", t_word_columns_of_a_report), ("modulo di carta: provincia e note", t_form_born_and_notes), ("file con password e CSV", t_locked_office), ("copie protette", t_copies_stay_locked), ("PDF/A: nascosti", t_pdfa_hidden), ("modulo di carta", t_paper_form), ("modulo di carta: posti", t_paper_form_places), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("Word senza Office", t_word_without_office), ("testo, Markdown e collegamenti", t_text_and_links), ("pagina web intera", t_web_page_whole), ("immagine quadrata", t_square_picture), ("ritaglio di un'immagine", t_crop_picture), ("testo nuovo nella pagina", t_new_text_in_the_page), ("password lunga", t_long_password), ("cartella che non c'è più", t_folder_gone), ("copia tradotta", t_translated_copy), ("immagini uguali", t_same_picture_twice), ("firma di un PDF protetto", t_sign_protected), ("dove arrivano i segnalibri", t_bookmark_places), ("scritte sulla pagina", t_stamps_on_the_page), ("tabella girata", t_table_on_its_side), ("gruppo dopo eliminazione", t_group_after_delete), ("PDF/A uguale", t_pdfa_same_look), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

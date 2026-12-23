@@ -334,10 +334,11 @@ def _apart(b):
 def _other_side(page, b):
     """The parts of a text block that are in different places of the page (the number of an invoice
     and the address on the other side: MuPDF puts together what follows in the file)."""
-    from .looks import apart
+    from .looks import apart, one_line, stretched
     if b.get("type") != 0 or len(b["lines"]) < 2 or any(l["dir"][0] < 0.99 for l in b["lines"]) or page.rotation:
         return [b]
-    parts = apart(b["lines"])
+    rows = stretched(b["lines"], lambda l: l["bbox"], lambda row: dict(one_line(row), row=row))
+    parts = [[q for l in g for q in l.get("row", [l])] for g in apart(rows)]
     out = []
     for g in parts if len(parts) > 1 else []:
         r = fitz.Rect(g[0]["bbox"])
@@ -924,7 +925,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             spans = []
             for k, l in enumerate(row):
                 spans += l["spans"]
-                if k < len(row) - 1 and not l["text"].endswith(" "):
+                if l["text"].endswith(" ") and k < len(row) - 1 and row[k + 1]["text"].startswith(" "):
+                    spans[-1] = dict(spans[-1], text=spans[-1]["text"].rstrip(" "), own=spans[-1]["text"])
+                elif k < len(row) - 1 and not l["text"].endswith(" ") and not row[k + 1]["text"].startswith(" "):
                     spans[-1] = dict(spans[-1], text=spans[-1]["text"] + " ", own=spans[-1]["text"])
             out.append({"bbox": row[0]["bbox"] | row[-1]["bbox"], "spans": spans, "text": "".join(s["text"] for s in spans),
                         "parts": [l["bbox"] for l in row], "flows": row[-1]["flows"]})

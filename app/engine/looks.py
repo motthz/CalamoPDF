@@ -261,6 +261,39 @@ def cells_of(lines, rows):
     return out
 
 
+def table_line(page, box):
+    """(thickness, colour) of most of the lines a table is drawn with, or None."""
+    found = {}
+    for d in PG.drawings(page):
+        r = _shown(page, d["rect"])
+        if r.x0 < box.x0 - 4 or r.y0 < box.y0 - 4 or r.x1 > box.x1 + 4 or r.y1 > box.y1 + 4:
+            continue
+        if d.get("color") and d["type"] != "f":
+            key, much = (round(d.get("width") or 0.5, 1), tuple(d["color"])), sum(abs(i[2].x - i[1].x) + abs(i[2].y - i[1].y) if i[0] == "l" else r.width + r.height for i in d["items"])
+        elif d.get("fill") and min(r.width, r.height) < 3:
+            key, much = (round(min(r.width, r.height), 1), tuple(d["fill"])), r.width + r.height
+        else:
+            continue
+        found[key] = found.get(key, 0) + much
+    return max(found, key=found.get) if found else None
+
+
+def one_line(row):
+    """The line made by these pieces of a row (get_text "dict", with their "chars" or None)."""
+    spans, chars = [], []
+    for l in row:
+        if spans and not spans[-1]["text"].endswith(" ") and not l["spans"][0]["text"].startswith(" "):
+            spans[-1] = dict(spans[-1], text=spans[-1]["text"] + " ")
+            if chars:
+                c = chars[-1]
+                chars.append((" ", fitz.Rect(c[1].x1, c[1].y0, c[1].x1, c[1].y1), *c[2:]))
+        spans += l["spans"]
+        chars += l.get("chars") or ()
+    a, b = row[0]["bbox"], row[-1]["bbox"]
+    return dict(row[0], spans=spans, bbox=(a[0], min(l["bbox"][1] for l in row), b[2], max(l["bbox"][3] for l in row)),
+                chars=chars if all(l.get("chars") for l in row) else None)
+
+
 def drawn_bullets(page):
     """The dots and little squares that a browser draws before the items of a list (they are not letters)."""
     out = []
@@ -310,6 +343,31 @@ def apart(lines, box=lambda l: l["bbox"], text=lambda l: "".join(s["text"] for s
         else:
             rows.append(part)
     return rows
+
+
+def stretched(lines, box, one):
+    """The lines of a block with the words of a justified row, that MuPDF gives as a line each where
+    the spaces are wide, put together again. one([lines of a row]) -> the line they make."""
+    rows = []
+    for l in lines:
+        if rows and _same_row(box(rows[-1][-1]), box(l)) and box(l)[0] > box(rows[-1][-1])[2]:
+            rows[-1].append(l)
+        else:
+            rows.append([l])
+    if len(rows) < 2 or len(rows) == len(lines):
+        return lines
+    out = []
+    for k, row in enumerate(rows):
+        high = box(row[0])[3] - box(row[0])[1]
+        gaps = [box(b)[0] - box(a)[2] for a, b in zip(row, row[1:])]
+        x0, x1 = box(row[0])[0], box(row[-1])[2]
+        near = [(box(r[0])[0], box(r[-1])[2]) for r in rows[max(k - 1, 0):k + 2] if r is not row and len(r) == 1]
+        if gaps and max(gaps) - min(gaps) < high * 0.35 and max(gaps) < high * (4 if len(gaps) > 1 else 2.5) \
+                and any(abs(x1 - b) < 1.5 and -1.5 < x0 - a < high * 4 for a, b in near):
+            out.append(one(row))
+        else:
+            out += row
+    return out
 
 
 def _same_row(p, q):
@@ -441,6 +499,8 @@ def page_text(page):
             text = plain("".join(s["text"] for s in l["spans"])).strip()
             if text:
                 lines.append((_shown(page, l["bbox"]), text, (fitz.Point(l["dir"]) * turn).x > 0.99))
+        if all(l[2] for l in lines):
+            lines = stretched(lines, lambda l: l[0], lambda row: (row[0][0] | row[-1][0], " ".join(l[1] for l in row), True))
         for part in apart(lines, lambda l: l[0], lambda l: l[1]) if all(l[2] for l in lines) else [lines]:
             box = fitz.Rect(part[0][0])
             for r, _, _ in part:

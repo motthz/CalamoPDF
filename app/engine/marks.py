@@ -3,6 +3,7 @@ the browsers and LibreOffice draw it as a thin rectangle) and the area of a link
 words are moved, written again or deleted, these follow them."""
 import difflib
 import re
+from types import SimpleNamespace
 
 import pymupdf as fitz
 
@@ -311,8 +312,43 @@ def tables(page):
         for snap in (4.5, 6):
             again = page.find_tables(snap_tolerance=snap, **kw).tables
             if again and not odd(again):
-                return again
-    return found
+                found = again
+                break
+    return [_columns_again(page, t) for t in found]
+
+
+def _columns_again(page, t):
+    """A table drawn without the lines between the cells of some rows (as the styles of Word do on
+    alternate rows): such a row has its cells too, if what is written in it is lined up with the
+    columns of the others."""
+    n = t.col_count
+    full = [row.cells for row in t.rows if all(row.cells)]
+    if n < 2 or len(full) < 2 or len(full) == len(t.rows):
+        return t
+    words = [w for w in page.get_text("words") if w[4].strip()]
+
+    def ends(cell):
+        """Where the text of a cell begins and ends, if it does not cross its sides."""
+        own = [w for w in words if cell[0] < (w[0] + w[2]) / 2 < cell[2] and cell[1] < (w[1] + w[3]) / 2 < cell[3]]
+        if any(w[0] < cell[0] - 1 or w[2] > cell[2] + 1 for w in own):
+            return None
+        return (min(w[0] for w in own), max(w[2] for w in own)) if own else ()
+    known = [[e for e in (ends(row[k]) for row in full) if e] for k in range(n)]
+    rows = []
+    for row in t.rows:
+        cells = list(row.cells)
+        for k, c in enumerate(row.cells):
+            last = k
+            while c and last + 1 < n and cells[last + 1] is None and full[0][last + 1][0] < c[2] - 3:
+                last += 1
+            if not c or last == k or abs(full[0][k][0] - c[0]) > 2 or abs(full[0][last][2] - c[2]) > 2:
+                continue
+            new = [(full[0][j][0], c[1], full[0][j][2], c[3]) for j in range(k, last + 1)]
+            said = [ends(q) for q in new]
+            if None not in said and all(said) and all(any(abs(e[0] - o[0]) < 2 or abs(e[1] - o[1]) < 2 for o in known[k + j]) for j, e in enumerate(said)):
+                cells[k:last + 1] = new
+        rows.append(SimpleNamespace(cells=cells))
+    return SimpleNamespace(bbox=t.bbox, rows=rows, row_count=t.row_count, col_count=n)
 
 
 def find(page, lines, flags):
