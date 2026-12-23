@@ -341,7 +341,11 @@ function drawFill(P, frag, s) {
       el.onchange = () => fillField(f, el.checked);
     } else if (f.kind === "combo" || f.kind === "list") {
       el = document.createElement("select");
-      el.innerHTML = f.options.map(o => `<option${o === f.value ? " selected" : ""}>${esc(o)}</option>`).join("");
+      // nothing chosen yet, or something written that is not among the choices: it is seen so (a
+      // menu alone would show its first choice as if it were chosen, and that one could not be)
+      const now = f.value == null ? "" : String(f.value), all = f.kind === "combo" ? [...new Set(["", ...(f.options.includes(now) ? [] : [now]), ...f.options])] : f.options;
+      el.innerHTML = all.map(o => `<option value="${esc(o)}"${o === now ? " selected" : ""}>${esc(o)}</option>`).join("");
+      if (!all.includes(now)) el.selectedIndex = -1;
       if (f.kind === "list") el.size = Math.max(2, Math.min(f.options.length, Math.floor(h / 16)));
       el.onchange = () => fillField(f, el.value);
     } else if (f.kind === "signature") {
@@ -427,7 +431,7 @@ async function renameField(f) {
   let options = null;
   if (f.kind === "combo" || f.kind === "list") {
     const v = await modal("Opzioni", "Le scelte, separate da virgole.", [["Lascia così", false, "ghost"], ["Cambia", true, "primary"]], f.options.join(", "));
-    if (v) options = v.split(",").map(x => x.trim()).filter(Boolean);
+    if (v && v !== f.options.join(", ")) options = v.split(",").map(x => x.trim()).filter(Boolean);
   }
   await guarded(async () => fieldsChanged(await call("edit_field", f.page, f.id, name, options, null, null)));
 }

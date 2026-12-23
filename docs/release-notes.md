@@ -60,6 +60,7 @@
 - **Ctrl + rotellina** sulle miniature e sui pannelli non ingrandisce più tutta la finestra.
 - **Note su più righe**: scrivendo o correggendo un commento gli a capo restano (*Maiusc+Invio*); prima correggere una nota di più righe le incollava in una sola.
 - **Firma disegnata**: un tocco lascia un punto, quello della “i”.
+- **Menu a tendina dei moduli**: un menu non ancora scelto si vede vuoto (prima mostrava la prima voce come se fosse scelta, e quella non si poteva scegliere) e una scelta si può togliere.
 - **Interrompi**: i lavori lunghi (rendere cercabile, esportare, tradurre, stampare, elaborare più file) si possono fermare con un pulsante o con Esc; prima la finestra restava bloccata fino alla fine.
 - **Lettura ad alta voce**: legge anche le risposte scritte nei campi di un modulo e le caselle di testo; cambiando velocità o voce ripete il paragrafo invece di saltarne uno; dopo una pausa seguita da stop non resta muta.
 - **Lettura ad alta voce ed esportazione del testo**: con tre colonne la lettura saltava da una all'altra a ogni riga, e una colonna di paragrafi corti si mescolava a quella accanto. Ora le colonne si leggono una dopo l'altra.
