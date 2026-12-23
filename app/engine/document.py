@@ -1023,7 +1023,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                      for s in l["spans"] if s["text"] and s.get("alpha", 255) > 0]
             if spans:
                 box = _shown(page, l["bbox"])
-                lines.append({"bbox": box, "spans": spans, "text": "".join(s["text"] for s in spans), "parts": [box],
+                lines.append({"bbox": box, "spans": spans, "text": "".join(s["text"] for s in spans), "parts": [_shown(page, l.get("whole", l["bbox"]))],
                               "slope": fitz.Point(d) * fitz.Matrix(page.rotation), "flows": l.get("flows", False), "item": l.get("item", False)})
         return Session._rows(lines, _shown(page, b["bbox"]))
 
@@ -1079,6 +1079,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         dots = [r for r, _ in drawn_bullets(page)]
         for b in some if dots else ():
             for l in b["lines"]:
+                # the spaces that a browser writes inside a box to tick are not of the words after it
+                n = next((n for n, s in enumerate(l["spans"]) if s["text"].strip()), 0)
+                if n and any(r.width > 5.5 and r.x0 - 1 < l["bbox"][0] < r.x1 < l["spans"][n]["bbox"][0] and l["bbox"][1] < (r.y0 + r.y1) / 2 < l["bbox"][3] for r in dots):
+                    l["whole"], l["spans"] = l["bbox"], l["spans"][n:]             # (they go away with it)
+                    l["bbox"] = (l["spans"][0]["bbox"][0], *l["bbox"][1:])
                 q = l["bbox"]
                 high = q[3] - q[1]
                 if any(0 < q[0] - r.x1 < high * 1.6 and q[1] + high * 0.2 < (r.y0 + r.y1) / 2 < q[3] - high * 0.1 for r in dots):
@@ -1296,6 +1301,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             # (a full line that stops half way, "oltre / IVA", "dell'ing. di / Rocco", says it alone)
             half = A.width > size * 30 and abs(A.x0 - B.x0) < 1.5 and re.search(r"\s[^\W\d_A-Z]+$", text) and (
                 re.fullmatch(r"[A-Z]{2,6}\W*", word) or re.search(r"\s(d[aei]|del|dell[aeo]|dal|dalla|al|alla|nel|nella|il|lo|la|gli|le|un|una|e|con|per|tra|fra|su|sul|sulla)$", text))
+            half = half or A.width > size * 20 and abs(A.x0 - B.x0) < 1.5 and re.search(r"(?i)\s(c\.da|via|viale|piazza|p\.za|corso|largo|contrada|vico)$", text)
             # (so do words in bold that begin at the end of a line and go on in the next: "la sig.ra <Irene / Montemurro>, nata")
             other = lambda l, s: any(x["font"] != s["font"] and re.search(r"[^\W\d_]{2}", x["text"]) for x in l["spans"])       # noqa: E731
             half = half or A.width > size * 30 and abs(A.x0 - B.x0) < 1.5 and sa["font"] == sb["font"] and sa.get("color") == sb.get("color") and other(last, sa) and other(first, sb)

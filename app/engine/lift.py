@@ -98,9 +98,16 @@ def _marked(page, glyphs, boxes, shown, flags):
     for b in page.get_text("rawdict", flags=flags)["blocks"]:
         for l in b.get("lines", []):
             r = shown(page, l["bbox"])
-            if any(all(abs(u - v) < 0.5 for u, v in zip(r, q)) for q in boxes):
+            whole = any(all(abs(u - v) < 0.5 for u, v in zip(r, q)) for q in boxes)
+            # (or a piece of it: a line cut in two where a cell, or what is beside a box to tick, begins)
+            cut = [] if whole else [q for q in boxes if abs(r.y0 - q[1]) < 0.5 and abs(r.y1 - q[3]) < 0.5 and r.x0 - 0.5 < q[0] and q[2] < r.x1 + 0.5]
+            if whole or cut:
                 for s in l["spans"]:
                     for c in s["chars"]:
+                        if cut:
+                            b = shown(page, c["bbox"])
+                            if not any(q[0] - 0.1 < (b.x0 + b.x1) / 2 < q[2] + 0.1 for q in cut):
+                                continue
                         where.setdefault((round(c["origin"][0]), round(c["origin"][1])), []).append((c["c"], c["origin"]))
 
     def mine(g):
@@ -175,7 +182,7 @@ def lines(page, todo, flags):
     if not todo:
         return
     # (text that goes up or down the screen is narrowed the other way)
-    thin = lambda l: Session._shrink(l["bbox"]) if not l.get("turned") else fitz.Rect(l["bbox"]) + (l["bbox"].width * 0.18, 0, -l["bbox"].width * 0.18, 0)      # noqa: E731
+    thin = lambda l: Session._shrink(l["bbox"] | l["parts"][0]) if not l.get("turned") else fitz.Rect(l["bbox"]) + (l["bbox"].width * 0.18, 0, -l["bbox"].width * 0.18, 0)      # noqa: E731
     areas = [fitz.Rect(_to_text(page, thin(l))) for l in todo]
     try:
         glyphs = _glyphs(page)

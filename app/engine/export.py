@@ -1748,7 +1748,8 @@ def _layout_rows(page, ink_lines):
 
     def divide(row, starts=(), cuts=()):
         gaps = [q[0] - p[2] for p, q in zip(row, row[1:])]
-        if len(row) > 4 and max(gaps) < min(gaps) * 1.15 and sum(w[4].islower() for w in row) > len(row) * 0.6:
+        if len(row) > 4 and max(gaps) < min(gaps) * 1.15 and (sum(w[4].islower() for w in row) > len(row) * 0.6
+                                                              or len(row) > 9 and sum(bool(re.search(r"[a-zà-ÿ]{4}", w[4])) for w in row) > 2):
             return [row]                            # (a line of a justified paragraph, its spaces wide)
         cells = [[row[0]]]
         prose = len(row) > 6 and sum(w[4].islower() for w in row) > len(row) * 0.5          # (two columns of an article)

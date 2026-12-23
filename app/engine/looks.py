@@ -294,7 +294,8 @@ def blanks(page, lines, taken):
         far = 30 if any(q is not r and max(abs(q.x0 - r.x0), abs(q.x1 - r.x1)) < 1 and 8 < abs(q.y0 - r.y0) < 40 for q, _, _ in rules) else 12
         asks = any(-1 < r.x0 - c[1].x1 < far and c[0].strip() for l in row for c in l["chars"])
         # (the line under a row of a table comes cell by cell, each piece touching the next)
-        if on and asks and not any(q is not r and abs(q.y0 - r.y0) < 1 and min(abs(q.x0 - r.x1), abs(q.x1 - r.x0)) < 2 for q, _, _ in rules):
+        cell = any(q is not r and abs(q.y0 - r.y0) < 1 and min(abs(q.x0 - r.x1), abs(q.x1 - r.x0)) < 2 for q, _, _ in rules)
+        if on and asks and not cell:
             size = max(l["chars"][k][2]["size"] for l, k in on)
             a, b = min(l["chars"][k][1].x0 for l, k in on), max(l["chars"][k][1].x1 for l, k in on)
             at = sorted((l["chars"][k][1] for l, k in on), key=lambda q: q.x0)
@@ -312,7 +313,8 @@ def blanks(page, lines, taken):
                 if a - r.x0 <= size * 1.1 >= r.x1 - b:      # (all of it is under the words)
                     out.append((fitz.Rect(r), {"text": "", "rule": fitz.Rect(r)}))
                 continue
-        row = [l for l in lines if l["bbox"].y0 + l["bbox"].height * 0.6 < r.y0 < l["bbox"].y1 + 2 and any(c[0].strip() for c in l["chars"][:3])]
+        # (nor is it one after the words of the panel beside)
+        row = [l for l in lines if not (cell and r.x0 - l["bbox"].x1 > 14) and l["bbox"].y0 + l["bbox"].height * 0.6 < r.y0 < l["bbox"].y1 + 2 and any(c[0].strip() for c in l["chars"][:3])]
         words = [[c[1] for c in l["chars"] if not c[0].isspace()] for l in row]
         if any(q.x0 < r.x1 - 1 and q.x1 > r.x0 + 1 for some in words for q in some):
             continue
@@ -754,6 +756,33 @@ def with_bullets(lines, dots):
             out.append(dict(l, spans=[_painted(dict(l["spans"][0], text=dot[1]), *dot)], bbox=(dot[0].x0, q[1], dot[0].x1, q[3]), chars=None))
         out.append(l)
     return out
+
+
+def out_of_boxes(lines, dots):
+    """(lines, dots) where what a browser writes inside a box to tick, a space or the letter that ticks it ("X"), is no
+    longer at the head of the line: the box is an empty or a ticked one."""
+    out, dots = [], list(dots)
+    for l in lines:
+        n, box = 0, next((k for k, (r, sign) in enumerate(dots) if sign in "☐○" and l["dir"][0] > 0.99 and r.width > 5.5 and r.x0 - 1 < l["bbox"][0] < r.x1
+                          and l["bbox"][1] < (r.y0 + r.y1) / 2 < l["bbox"][3]), None)
+        if box is not None and l.get("chars"):
+            r, sign = dots[box]
+            while n < len(l["chars"]) and (l["chars"][n][0].isspace() or (l["chars"][n][1].x0 + l["chars"][n][1].x1) / 2 < r.x1):
+                n += 1
+            mark = "".join(c[0] for c in l["chars"][:n]).strip()
+            if mark in ("", "X", "x", "✓", "✔", "✗", "✘"):
+                if mark:
+                    dots[box] = (r, "●" if sign == "○" else "☑")
+                if n == len(l["chars"]):
+                    continue
+                spans, left = [], n
+                for sp in l["spans"]:
+                    text, left = sp["text"][left:], max(left - len(sp["text"]), 0)
+                    if text:
+                        spans.append(dict(sp, text=text))
+                l = dict(l, chars=l["chars"][n:], spans=spans, bbox=(l["chars"][n][1].x0, *tuple(l["bbox"])[1:]))
+        out.append(l)
+    return out, dots
 
 
 def with_signs(lines, dots):
@@ -1429,6 +1458,19 @@ def page_text(page):
                         and all(s and abs(p.y0 - q.y0) < 1.2 for (p, _, _), (q, _, s) in zip(labels, two[1])):
                     blocks = [(b[0] | two[0], [l for pair in zip(labels, two[1]) for l in pair]) if b is one else b for b in blocks if b is not two]
                     break
+    for one in list(blocks):                        # the last of some amounts under their names, in one text with its name: a row of names, a row of amounts
+        alone = [b for b in blocks if b is not one and len(b[1]) == 1 and b[1][0][2]]
+        if 1 < len(one[1]) < 4 and all(l[2] and sum(abs(b[0].y0 - l[0].y0) < 1 and abs(b[0].y1 - l[0].y1) < 1 for b in alone) > 1 for l in one[1]):
+            blocks = [b for b in blocks if b is not one] + [(l[0], [l]) for l in one[1]]
+    for one in list(blocks):                        # a value on two lines, and its name half way between them on the left
+        r, ls = one
+        if not 1 < len(ls) < 4 or not all(s and len(t) < 28 and re.match(r"[\d€$£]", t) for _, t, s in ls):
+            continue
+        beside = [b for b in blocks if b is not one and b[0].y0 < (r.y0 + r.y1) / 2 < b[0].y1 and b[0].x1 < r.x0]
+        name = max(beside, key=lambda b: b[0].x1, default=None)
+        if name and len(name[1]) == 1 and name[1][0][2] and name[0].y0 > r.y0 + 3 and abs(name[0].y0 + name[0].y1 - r.y0 - r.y1) < 3 and abs(name[0].height - ls[0][0].height) < 2:
+            first = (fitz.Rect(name[0].x0, ls[0][0].y0, ls[0][0].x1, ls[0][0].y1), name[1][0][1] + "\t" + ls[0][1], True)
+            blocks = [(r | name[0], [first, *ls[1:]]) if b is one else b for b in blocks if b is not name]
     down = _numbered_down(blocks)
     blocks = by_cards(page, blocks, lambda b: b[0], lambda b: tall([l[:2] for l in b[1]]) or any(b is o for o in down))
     out, last, bars, met, over = [], None, None, [], None       # (over: the line above the last one, in the same text)

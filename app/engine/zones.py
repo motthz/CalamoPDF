@@ -428,6 +428,8 @@ def arrange(items, boxes, lines=()):
     """The items of a page (layout.page_items) with the ones that stand side by side, or in a box, put
     together: {"kind": "zone", "bbox", "cells": [{"bbox", "items", "fill", "line"}]}. lines: uprights()."""
     items, boxes = _in_boxes(items, boxes), list(boxes)
+    within = lambda q: next((p for p in boxes if (p["bbox"] + (-1, -1, 1, 1)).contains(q[0])), None)       # noqa: E731
+    inlaid, lines = [q for q in lines if within(q)], [q for q in lines if not within(q)]
 
     def sides(q):
         """Is this rule the upper or the lower side of some boxes side by side?"""
@@ -452,7 +454,8 @@ def arrange(items, boxes, lines=()):
             if it["kind"] == "text" and p["fill"]:
                 it["block"] = dict(it["block"], lines=[dict(l, chars=[(c, q, s, (k[0], k[1], None if k[2] and (p.get("faded") or _near(k[2], p["fill"])) else k[2])) for c, q, s, k in l["chars"]]) if l.get("chars") else l
                                                        for l in it["block"]["lines"]])
-        items.append({"kind": "zone", "bbox": list(r), "cells": [dict(p, items=arrange(_order(inside), inner))]})
+        own = [q for q in inlaid if (r + (-1, -1, 1, 1)).contains(q[0])]
+        items.append({"kind": "zone", "bbox": list(r), "cells": [dict(p, items=divided(arrange(_order(inside), inner, own), own))]})
         made = True
     items = _two_sides(items, lines)
     rows = len(items)
@@ -521,14 +524,16 @@ def _lined(bands, k, lines):
     return n if all(between(a, b) for a, b in zip(cols, cols[1:])) else None
 
 
-def uprights(page, taken):
-    """The lines down the page, on their own, that divide two columns: [(box, thickness, colour)]. taken: tables and boxes."""
+def uprights(page, taken, boxes=()):
+    """The lines down the page, on their own, that divide two columns: [(box, thickness, colour)]. taken: the tables.
+    boxes: panels(), whose sides are not such lines."""
     from .document import _shown
     out = []
     for d in PG.seen(page, True):
         r, color = _shown(page, d["rect"]), d.get("fill") or d.get("color")
         thick = max(r.width, (d.get("width") or 0) if d.get("color") else 0)
-        if color and thick < 3 and r.height > 20 and min(color) < 0.95 and not any((fitz.Rect(t) + (-3, -3, 3, 3)).contains(r) for t in taken):
+        if color and thick < 3 and r.height > 20 and min(color) < 0.95 and not any((fitz.Rect(t) + (-3, -3, 3, 3)).contains(r) for t in taken) \
+                and not any((q + (-3, -3, 3, 3)).contains(r) and min(r.x0 - q.x0, q.x1 - r.x1) < 8 for q in (p["bbox"] for p in boxes)):
             out.append((r, thick, color))
     # (a short one, only with another just as long beside it)
     out = [o for o in out if o[0].height > 40 or any(q[0].x0 > o[0].x1 + 40 or q[0].x1 < o[0].x0 - 40 for q in out if abs(q[0].y0 - o[0].y0) < 0.5 and abs(q[0].y1 - o[0].y1) < 0.5)]
