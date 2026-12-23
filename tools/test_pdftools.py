@@ -1869,6 +1869,74 @@ def t_group_after_delete():
     ok("campo tolto e collegamento aggiunto", [len(s.links(k)) for k in range(3)] == [1, 1, 1])
 
 
+def t_word_without_office():
+    """The conversion of Calamo itself: numbers of the lists, header, notes, page breaks and looks of
+    a Word file; nothing hidden from Excel, formulas without a result written as they are."""
+    import docx
+    import openpyxl
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+    from docx.shared import Pt, RGBColor
+    from engine import convert as C
+    d = docx.Document()
+    d.sections[0].header.paragraphs[0].text = "Intestazione"
+    d.sections[0].footer.paragraphs[0].text = "Fondo"
+    for t in ("uno", "due"):
+        d.add_paragraph(t, style="List Number")
+    d.add_paragraph("punto", style="List Bullet")
+    d.add_paragraph("tre", style="List Number")
+    q = d.add_paragraph("prima")
+    q.paragraph_format.element.get_or_add_pPr().append(parse_xml(f'<w:jc {nsdecls("w")} w:val="start"/>'))
+    q.add_run().add_break(docx.enum.text.WD_BREAK.PAGE)
+    r = q.add_run("dopo")
+    r.font.size, r.font.color.rgb = Pt(20), RGBColor(200, 0, 0)
+    q.add_run("nascosto").font.hidden = True
+    path = P("elenchi.docx")
+    d.save(path)
+    media = P("elenchi")
+    os.makedirs(media, exist_ok=True)
+    out = C.html_to_pdf(C.docx_to_html(path, media), base=media)
+    text = [p.get_text().split("\n") for p in out]
+    ok("elenchi di Word con i loro numeri", len(out) == 2 and [x for x in text[0] if x] == ["Intestazione", "1. uno", "2. due", "• punto", "3. tre", "prima"], text)
+    ok("interruzione di pagina in un paragrafo, niente testo nascosto", [x for x in text[1] if x] == ["dopo", "Fondo"], text)
+    span = out[1].get_text("dict")["blocks"][0]["lines"][0]["spans"][0]
+    ok("colore e dimensione di Word", span["size"] == 20 and span["color"] == 0xC80000, span)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    for row in (["A", "B", "C"], [1, 2, "=A2+B2"], ["segreta", 0, 0]):
+        ws.append(row)
+    ws.row_dimensions[3].hidden = ws.column_dimensions["B"].hidden = True
+    path = P("nascoste.xlsx")
+    wb.save(path)
+    text = C.html_to_pdf(C.xlsx_to_html(path))[0].get_text().split()
+    ok("celle nascoste di Excel, formula senza risultato", text == ["Sheet", "A", "C", "1", "=A2+B2"], text)
+
+
+def t_web_page_whole():
+    """Every word of a web page is on its sheets, whatever its style, and the conversion ends."""
+    from engine import convert as C
+    many = " ".join(f"w{i}" for i in range(2500))
+    some = " ".join(f"w{i}" for i in range(80))
+    new = "page-break-before:always"
+    for name, page, sheets in (
+            ("riga più alta del foglio", f"<p>a</p><table><tr><td>{many}</td><td>z</td></tr></table><p>fine</p>", None),
+            ("tabella dentro una tabella", f"<table><tr><td><table><tr><td>{many}</td></tr></table></td></tr></table>", 3),
+            ("interruzione all'inizio", f'<div style="{new}"><p>uno</p></div><p style="{new}">due</p>', 2),
+            ("interruzione in una tabella", f'<table><tr><td><p style="{new}">uno</p></td><td>due</td></tr></table><p>tre</p>', 1),
+            ("riga senza fine", f'<p style="white-space:nowrap">{some}</p>', 1),
+            ("più larga del foglio", f'<div style="width:1500px"><p style="margin-left:-60px">{some}</p></div>', 1),
+            ("testi uno sull'altro", '<p style="position:absolute;top:5px">uno</p><p style="position:absolute;top:5px">due</p>', 1),
+            ("margine enorme", '<p style="margin-top:900pt">uno</p><p>due</p>', None),
+            ("lettere enormi", '<p style="font-size:900pt">AB</p><p>due</p>', None),
+            ("contenuto più alto del foglio", '<p>uno</p><div style="height:3000pt">due</div><p>tre</p>', None)):
+        out = C.html_to_pdf(C._strip_scripts(page))
+        words = re.sub(r"<[^>]*>", " ", page).split()
+        got = " ".join(p.get_text() for p in out).replace("\ufb01", "fi").split()
+        ok("pagina web: " + name, sorted(words) == sorted(got) and (sheets is None or len(out) == sheets), (len(out), len(words), len(got)))
+        boxes = [w[:4] for p in out for w in p.get_text("words") if not p.rect.contains(fitz.Rect(w[:4]) & p.rect) or w[2] > p.rect.x1 or w[0] < 0]
+        ok("pagina web nel foglio: " + name, not boxes, boxes[:3])
+
+
 def t_table_on_its_side():
     """A table on a page seen sideways: its rows are the ones of its text, for the table editor
     and in Excel, and what is written there lies as the rest. A picture beside is not under it."""
@@ -2173,7 +2241,7 @@ def t_second_audit():
 
 
 make_form()
-for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo di carta", t_paper_form), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("tabella girata", t_table_on_its_side), ("gruppo dopo eliminazione", t_group_after_delete), ("PDF/A uguale", t_pdfa_same_look), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
+for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conversioni", t_conversions), ("esportazioni", t_exports), ("pagine ruotate e ritagliate", t_frames), ("cancellature", t_erase), ("documento intero", t_whole), ("aspetto dei campi", t_field_looks), ("titoli", t_titles), ("ciò che segue il testo", t_follow), ("paragrafi", t_paragraphs), ("aspetto delle esportazioni", t_looks), ("moduli dopo una copia", t_forms_stay), ("pagine senza le loro risorse", t_loose), ("testo come disegnato", t_as_drawn), ("sostituisci ovunque", t_replace_everywhere), ("righe con campi e immagini", t_rows_with_things), ("righe: disegno", t_rows_drawn), ("celle: stile delle parole", t_cell_looks), ("caselle di testo", t_text_boxes), ("segni spostati", t_marks_move), ("evidenziazione che segue", t_highlight_follows), ("riquadro con note", t_box_with_notes), ("paragrafi centrati", t_centred), ("due righe", t_two_lines), ("elenchi", t_lists), ("testi affiancati", t_side_by_side), ("fuori dalla cella", t_out_of_the_cell), ("evidenziatore disegnato", t_drawn_highlight), ("parole larghe", t_wide_letters), ("riga di tabella", t_row_of_a_table), ("celle con il loro bordo", t_cells_with_borders), ("celle ritagliate", t_clipped_cells), ("lettere nuove", t_new_letters), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo di carta", t_paper_form), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("Word senza Office", t_word_without_office), ("pagina web intera", t_web_page_whole), ("tabella girata", t_table_on_its_side), ("gruppo dopo eliminazione", t_group_after_delete), ("PDF/A uguale", t_pdfa_same_look), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
     check(name, fn)

@@ -1,6 +1,7 @@
 """Other files to PDF (Word, Excel, PowerPoint, images, web pages, text) and PDF pages to
 images. Office files go through Microsoft Office when it is installed (exact layout), else
 LibreOffice, else a simple built-in conversion of their text and tables."""
+import collections
 import datetime
 import html
 import io
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import traceback
+import unicodedata
 import urllib.parse
 import urllib.request
 
@@ -106,8 +108,212 @@ h1 { font-size: 18pt; } h2 { font-size: 15pt; } h3 { font-size: 12.5pt; }
 table { border-collapse: collapse; margin: 6pt 0; }
 td, th { border: 0.6pt solid #888; padding: 2pt 4pt; font-size: 9pt; vertical-align: top; }
 td p { margin: 0; } th { background: #eee; } pre { font-family: monospace; font-size: 9pt; white-space: pre-wrap; }
-img { max-width: 100%; }
+img { max-width: 100%; } sup { vertical-align: super; font-size: 70%; } sub { vertical-align: sub; font-size: 70%; }
 """
+
+
+def _tame(text):
+    """HTML made for a screen, for a sheet: what is written on one endless line, wider than the
+    sheet, beyond its margins, or on a new page from inside a table, would be cut away."""
+    def css(m):
+        """One style: its rules, without the ones that take the text off the sheet."""
+        out = []
+        for rule in re.split(r";(?![^(]*\))", html.unescape(m.group(3))):
+            name, _, value = (x.strip().lower() for x in rule.partition(":"))
+            sizes = [float(n) * {"px": 1, "pt": 4 / 3, "cm": 37.8, "mm": 3.78, "in": 96, "em": 16, "rem": 16, "vw": 8}[u]
+                     for n, u in re.findall(r"(-?\d*\.?\d+)\s*(px|pt|cm|mm|in|rem|em|vw)\b", value)]
+            if (name in ("position", "top", "left", "right", "bottom")      # (it would be written over the rest)
+                    or name == "white-space" and value.startswith("nowrap")
+                    or name in ("width", "min-width") and any(n > 680 for n in sizes)
+                    or name.startswith(("margin", "padding", "text-indent")) and any(n < 0 or n > 400 for n in sizes)
+                    or inside and "break-" in name):
+                continue
+            out.append(rule.strip())
+        return m.group(1) + m.group(2) + html.escape("; ".join(x for x in out if x)) + m.group(2)
+
+    out, inside = [], 0                             # (inside: how many tables it is in)
+    for part in re.split(r"(<[a-zA-Z/][^>]*>)", text):
+        if part[:1] == "<":
+            if re.match(r"(?i)</table\b", part):
+                inside = max(inside - 1, 0)
+            part = re.sub(r"""(?is)(\bstyle\s*=\s*)(["'])(.*?)\2""", css, part)
+            part = re.sub(r"""(?i)(<(?:table|t[dhr]|div|col)\b[^>]*?)\swidth\s*=\s*["']?(\d+)(?:px)?["']?(?=[\s>/])""",
+                          lambda m: m.group(1) if int(m.group(2)) > 680 else m.group(0), part)
+            if re.match(r"(?i)<table\b", part):
+                inside += 1
+        out.append(part)
+    return "".join(out)
+
+
+def _one_table(text):
+    """No table inside another (MuPDF draws it over its neighbours, a word on each line): the one
+    around becomes plain blocks, when what it holds is mostly the one inside; else the one inside does."""
+    parts = re.split(r"(?i)(</?(?:table|t[rdh]|thead|tbody|tfoot|caption|colgroup|col)\b[^>]*>)", text)
+    tables, open_, of = [], [], {}                 # tables: [the one around, letters, letters in tables inside]
+    for k, part in enumerate(parts):
+        if k % 2 == 0:
+            if open_:
+                n = len(re.sub(r"<[^>]*>|\s", "", part))
+                tables[open_[-1]][1] += n
+                for t in open_[:-1]:
+                    tables[t][2] += n
+        elif re.match(r"(?i)<table\b", part):
+            tables.append([open_[-1] if open_ else None, 0, 0])
+            open_.append(len(tables) - 1)
+            of[k] = open_[-1]
+        elif open_:
+            of[k] = open_[-1]
+            if re.match(r"(?i)</table\b", part):
+                open_.pop()
+    around = {t[0] for t in tables if t[0] is not None}
+    if not around:
+        return text
+    plain = set()
+    for n, (up, own, inside) in enumerate(tables):    # (from the outside)
+        if up is not None and up not in plain or n in around and inside >= own:
+            plain.add(n)
+    for k, n in of.items():
+        if n in plain:
+            m = re.match(r"(?i)<(/?)(\w+)", parts[k])
+            block = m.group(2).lower() in ("table", "tr", "td", "th", "caption")
+            parts[k] = f"<{m.group(1)}div>" if block else ""
+    return "".join(parts)
+
+
+def _letters(text):
+    """How many of each letter, written in whatever way."""
+    return collections.Counter(re.sub(r"[\W_]", "", unicodedata.normalize("NFKC", text)))
+
+
+def _width(doc, area):
+    """How wide the text really is: a long word goes beyond its cell, and the filled area doesn't say it."""
+    return max([b[2] - area.x0 for p in doc for kind, b in p.get_bboxlog() if "image" not in kind and b[3] > 10] + [0])
+
+
+def _flow(text, sheet, area, base, want):
+    """The document written by MuPDF page after page, or None when
+    it goes wrong. It never ends when a page break comes first, and goes back to the beginning
+    after something that does not fit."""
+    story, most = fitz.Story(html=text, user_css=CSS, archive=base), 1.05 * sum(want.values()) + 100
+    doc, buf, writer = fitz.open(), io.BytesIO(), None
+    more, pages, now = 1, 0, 0
+    while more:
+        writer = writer or fitz.DocumentWriter(buf)
+        dev = writer.begin_page(sheet)
+        more, filled = story.place(area)
+        story.draw(dev)
+        writer.end_page()
+        pages += 1
+        if filled[3] > area.y1 + 60:                  # a row of a table taller than the sheet: it would be cut
+            return None
+        if not more or pages > 3 and not pages & (pages - 1):
+            writer.close()
+            doc.insert_pdf(fitz.open(stream=buf.getvalue(), filetype="pdf"))
+            buf, writer = io.BytesIO(), None
+            before, now = now, sum(sum(_letters(p.get_text()).values()) for p in doc)
+            if more and (now == before or now > most):
+                return None
+    return doc
+
+
+def _whole(text, sheet, area, base):
+    """The document written on a single endless page, then cut into sheets."""
+    ids = []
+
+    def mark(m):
+        """A page break: it is taken away, and its place remembered."""
+        tag = m.group(0)
+        found = {w for w, v in re.findall(r"(?i)break-(before|after)\s*:\s*([\w-]+)", tag) if v.lower() not in ("avoid", "auto", "inherit")}
+        if not found:
+            return tag
+        ids.append(found)
+        tag = re.sub(r"""(?i)\sid\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)""", "", re.sub(r"(?i)(page-)?break-(before|after)", "x-none", tag))
+        return re.sub(r"^<\w+", lambda t: f'{t.group(0)} id="cut-{len(ids) - 1}"', tag)
+
+    text = re.sub(r"<[a-zA-Z][^>]*\bstyle\s*=[^>]*>", mark, text)
+    story, doc, buf = fitz.Story(html=text, user_css=CSS, archive=base), fitz.open(), io.BytesIO()
+    writer, more, cuts = fitz.DocumentWriter(buf), 1, []
+    while more and len(cuts) < 3:
+        more, filled = story.place(fitz.Rect(area.tl, area.x1, 1_000_000))
+        filled, here = fitz.Rect(filled), []
+
+        def place(pos):
+            m = re.fullmatch(r"cut-(\d+)", str(getattr(pos, "id", None) or ""))
+            if m and ("before" in ids[int(m.group(1))] and pos.open_close & 1 or "after" in ids[int(m.group(1))] and pos.open_close & 2):
+                here.append(fitz.Rect(pos.rect).y0 if pos.open_close & 1 and "before" in ids[int(m.group(1))] else fitz.Rect(pos.rect).y1)
+
+        story.element_positions(place)
+        cuts.append(here)
+        story.draw(writer.begin_page(fitz.Rect(sheet.tl, sheet.x1, filled.y1 + 1000)))      # (some text may go lower)
+        writer.end_page()
+    writer.close()
+    tall = fitz.open(stream=buf.getvalue(), filetype="pdf")
+    for n, here in enumerate(cuts):
+        _slice(doc, tall, n, sheet, area, here)
+    if not len(doc):
+        doc.new_page(width=sheet.width, height=sheet.height)
+    return doc
+
+
+def _slice(doc, tall, n, sheet, area, breaks):
+    """Divide a page taller than the sheet into sheets: at its page breaks, and between one line
+    of text (or image) and the next."""
+    page = tall[n]
+    lines = [fitz.Rect(ln["bbox"]) for t in page.get_text("dict", flags=0)["blocks"] for ln in t["lines"]]
+    solid = [(b[1] + (b[3] - b[1]) * 0.15, b[3] - (b[3] - b[1]) * 0.15) for b in
+             lines + [b for kind, b in page.get_bboxlog() if "image" in kind]]
+    solid = sorted(x for x in solid if x[1] - x[0] < area.height)
+    top, end, parts, k = area.y0, max([b[3] for _, b in page.get_bboxlog()] + [area.y0 + 2]), [], 0
+    breaks = sorted(breaks)
+    while top < end - 1:
+        cut = min([b for b in breaks if b > top + 2] + [top + area.height])
+        while k < len(solid) and solid[k][1] < top - area.height:
+            k += 1
+        if cut < end:
+            up, near = cut, [x for x in solid[k:k + 5000] if x[1] > top and x[0] < cut]
+            while any(a < up < b for a, b in near):
+                up = min(a for a, b in near if a < up < b)
+            if up > top + area.height / 3 or cut in breaks and up > top + 2:
+                cut = up
+            else:                                     # texts side by side, never a gap for all: where the least is crossed
+                cut = min({cut, *(a for a, b in near if a > top + area.height / 2)},
+                          key=lambda y: (round(max([min(y - a, b - y) for a, b in near if a < y < b] + [0])), -y))
+        parts.append((top, min(cut, end)))
+        top = cut
+
+    def middle(b):
+        return (b.y0 + b.y1) / 2
+
+    def divide(one, parts):
+        """Halve it again and again: each half has less to look through."""
+        if len(parts) > 1:
+            half = len(parts) // 2
+            cut = parts[half][0]
+            for some, above in ((parts[:half], True), (parts[half:], False)):
+                # a line across the cut (side by side with others, there may be no better place) stays
+                # whole, on the side where most of it is
+                other = fitz.open()
+                other.insert_pdf(one)
+                p = other[0]
+                across = [b for b in lines if b.y0 < cut < b.y1]
+                far = max([b.y1 for b in across] + [cut + 4]) if above else min([b.y0 for b in across] + [cut - 4])
+                p.add_redact_annot(fitz.Rect(p.rect.x0, far, p.rect.x1, p.rect.y1) if above else fitz.Rect(p.rect.x0, 0, p.rect.x1, far), fill=False)
+                for b in lines:
+                    if (middle(b) >= cut and b.y0 <= far) if above else (middle(b) < cut and b.y1 >= far):
+                        p.add_redact_annot(fitz.Rect(b.x0, middle(b) - 0.5, b.x1, middle(b) + 0.5), fill=False)
+                p.apply_redactions(images=0, graphics=0)
+                divide(other, some)
+            return
+        top, cut = parts[0]
+        if any(b[3] > top + 2 and b[1] < cut - 2 for _, b in one[0].get_bboxlog()):
+            new = doc.new_page(width=sheet.width, height=sheet.height)
+            mine = [b for b in lines if top <= middle(b) < cut]
+            clip = fitz.Rect(sheet.x0, min([b.y0 for b in mine if b.y0 > top - 40] + [top]), sheet.x1, max([b.y1 for b in mine if b.y1 < cut + 40] + [cut]))
+            new.show_pdf_page(clip + (0, area.y0 - top, 0, area.y0 - top), one, 0, clip=clip)
+
+    one = fitz.open()
+    one.insert_pdf(tall, from_page=n, to_page=n)
+    divide(one, parts)
 
 
 def html_to_pdf(text, out_path=None, base=None):
@@ -115,30 +321,38 @@ def html_to_pdf(text, out_path=None, base=None):
     A table wider than the sheet goes on sheets turned sideways, and smaller if it still
     does not fit: its columns on the right would be cut away."""
     margin = (40, 46, -40, -46)
+    text = _one_table(text)
+    want = _letters(html.unescape(re.sub(r"(?is)<head\b.*?</head>|<!--.*?-->|<[^>]*>", " ", text)))
 
     def lay(sheet):
-        """The document on pages of this size, and how wide its content really is."""
-        story = fitz.Story(html=text, user_css=CSS, archive=base)
-        buf = io.BytesIO()
-        writer = fitz.DocumentWriter(buf)
-        more, wide = 1, 0
-        while more:
-            dev = writer.begin_page(sheet)
-            more, filled = story.place(sheet + margin)
-            wide = max(wide, fitz.Rect(filled).x1 - margin[0])
-            story.draw(dev)
-            writer.end_page()
-        writer.close()
-        return fitz.open(stream=buf.getvalue(), filetype="pdf"), wide
+        """The document on pages of this size, how much of its content is beyond the right margin,
+        and how many letters are not there."""
+        def lost(doc):
+            return sum((want - _letters("".join(p.get_text() for p in doc))).values())
+        area = sheet + margin
+        doc = _flow(text, sheet, area, base, want)
+        gone = doc and lost(doc)
+        if doc is None or gone:
+            whole = _whole(text, sheet, area, base)
+            less = lost(whole)
+            if doc is None or less < gone:
+                doc, gone = whole, less
+        return doc, _width(doc, area) - area.width - 6, gone
 
-    doc, wide = lay(A4)
+    doc, over, gone = lay(A4)
     side = fitz.Rect(0, 0, A4.height, A4.width)
-    if wide > A4.width - 80 + 1 and re.search(r"<table\b", text, re.I):
-        doc, wide = lay(side)
-        if wide > side.width - 80 + 1:
-            k = (wide + 80 + 2) / side.width                 # laid out on a bigger sheet, then brought back to A4
-            big, _ = lay(fitz.Rect(0, 0, side.width * k, side.height * k))
-            doc = fitz.open()
+    # (MuPDF doesn't write the letters beyond the margin: if on a much larger sheet they are there, that's why)
+    if over > 0 or gone and lay(side * 3)[2] < gone:
+        best, k = (gone, 1, doc), 1
+        for n in range(7):                             # turned sideways, then laid out on bigger and bigger sheets
+            doc, over, gone = lay(fitz.Rect(0, 0, side.width * k, side.height * k))
+            best = min(best, (gone, 0 if over <= 0 else 1, doc), key=lambda b: b[:2])
+            if over <= 0 and not gone:
+                break
+            k = max((side.width * k + over + 8) / side.width, k * (1 if not gone and n < 2 else 1.15 if n < 4 else 1.4))
+        doc = best[2]
+        if doc[0].rect.width > side.width + 1:         # brought back to A4
+            big, doc = doc, fitz.open()
             for p in big:
                 doc.new_page(width=side.width, height=side.height).show_pdf_page(side, big, p.number)
     if out_path:
@@ -148,7 +362,7 @@ def html_to_pdf(text, out_path=None, base=None):
 
 def _strip_scripts(text):
     text = re.sub(r"(?is)<(script|style|noscript|iframe|svg)\b.*?</\1>", "", text)
-    return re.sub(r"(?is)<link\b[^>]*>", "", text)
+    return _tame(re.sub(r"(?is)<link\b[^>]*>", "", text))
 
 
 def ascii_url(url):
@@ -307,15 +521,60 @@ def docx_to_html(path, media):
     from docx.oxml.ns import qn
     from docx.table import Table
     from docx.text.paragraph import Paragraph
-    from docx.text.run import Run
+    from .looks import SIGNS
     d = docx.Document(path)
 
+    new = '<div style="page-break-before:always"></div>'
+    notes = {}                                 # {number in the file: number shown}
+
+    def has(props, tag):
+        """A switch of the format (bold, italic...): there, and not turned off."""
+        x = props.find(qn(tag)) if props is not None else None
+        return x is not None and x.get(qn("w:val")) not in ("0", "false", "off", "none")
+
+    named = {x.get(qn("w:styleId")): x.find(qn("w:rPr")) for x in d.styles.element.iterchildren(qn("w:style"))}
+
+    def on(look, tag):
+        """The same for a run: its own format, else the one of its named style (Strong, Emphasis)."""
+        style = look.find(qn("w:rStyle"))
+        return has(look if look.find(qn(tag)) is not None or style is None else named.get(style.get(qn("w:val"))), tag)
+
+    def words(el):
+        out = ""
+        for x in el.iterchildren():
+            tag, kind = x.tag.rpartition("}")[2], x.get(qn("w:type"))
+            if tag == "t":
+                out += html.escape(x.text or "")
+            elif tag in ("tab", "ptab"):
+                out += "&emsp;"
+            elif tag in ("br", "cr"):
+                out += "\f" if kind == "page" else "<br>"
+            elif tag == "noBreakHyphen":
+                out += "-"
+            elif tag == "sym":
+                c = chr(int(x.get(qn("w:char")) or "2022", 16))
+                out += SIGNS.get(c) or (c if ord(c) < 0xE000 else "•")
+            elif tag == "footnoteReference":
+                out += f"<sup>{notes.setdefault(x.get(qn('w:id')), len(notes) + 1)}</sup>"
+        return out
+
     def run(el):
-        r = Run(el, d)
-        t = html.escape(r.text).replace("\t", "&emsp;").replace("\n", "<br>")
-        for on, tag in ((r.bold, "b"), (r.italic, "i"), (r.underline, "u")):
-            if on and t:
-                t = f"<{tag}>{t}</{tag}>"
+        t, look = words(el), el.rPr
+        if t and has(look, "w:vanish"):
+            return ""
+        if t.strip("\f") and look is not None:
+            css = ""
+            for tag, key, form in (("w:color", "color", lambda v: "#" + v if re.fullmatch("[0-9A-Fa-f]{6}", v) else ""),
+                                   ("w:sz", "font-size", lambda v: f"{float(v) / 2:g}pt")):
+                x = look.find(qn(tag))
+                v = form(x.get(qn("w:val")) or "0") if x is not None else ""
+                css += f"{key}:{v};" if v and v != "0pt" else ""
+            low = look.find(qn("w:vertAlign"))
+            low = low.get(qn("w:val")) if low is not None else ""
+            tags = [t_ for t_, yes in (("b", on(look, "w:b")), ("i", on(look, "w:i")), ("u", on(look, "w:u")), ("s", on(look, "w:strike")),
+                                      ("sup", low == "superscript"), ("sub", low == "subscript")) if yes]
+            t = "\f".join("".join(f"<{x}>" for x in tags) + (f'<span style="{css}">{part}</span>' if css else part)
+                          + "".join(f"</{x}>" for x in reversed(tags)) if part else "" for part in t.split("\f"))
         for blip in el.iter(qn("a:blip")):
             part = d.part.related_parts.get(blip.get(qn("r:embed")))
             if part is not None and any(blip.iterancestors(qn("w:r"))) and next(blip.iterancestors(qn("w:r"))) is el:
@@ -332,22 +591,95 @@ def docx_to_html(path, media):
                 t += f'<img src="{name}" style="width:{wide:.0f}pt">'
         return t
 
+    counts = {}                                 # {list: (how many at each level, the ones already begun)}
+
+    def mark(p):
+        """(sign or number, level, format of the level) of a paragraph of a list, as Word would write it."""
+        own = p._p.pPr.numPr if p._p.pPr is not None else None
+        style = p.style
+        while own is None and style is not None:       # the list may come with the style
+            own = style.element.pPr.numPr if style.element.pPr is not None else None
+            style = style.base_style
+        if own is None or own.numId is None or not own.numId.val:
+            return None
+        num, level = own.numId.val, own.ilvl.val if own.ilvl is not None else 0
+        try:
+            root = d.part.numbering_part.element
+        except (KeyError, NotImplementedError):
+            return None
+        val = lambda el, tag: next((x.get(qn("w:val")) for x in el.iterchildren(qn(tag))), None) if el is not None else None      # noqa: E731
+        this = next((n for n in root.iterchildren(qn("w:num")) if n.get(qn("w:numId")) == str(num)), None)
+        base = next((a for a in root.iterchildren(qn("w:abstractNum")) if a.get(qn("w:abstractNumId")) == val(this, "w:abstractNumId")), None)
+        if base is None:
+            return None
+        levels = {int(x.get(qn("w:ilvl"))): x for x in base.iterchildren(qn("w:lvl"))}
+        first = {k: int(val(x, "w:start") or 1) for k, x in levels.items()}
+        over = set()                               # the levels that start again
+        for o in this.iterchildren(qn("w:lvlOverride")):
+            k = int(o.get(qn("w:ilvl")))
+            levels.update({k: x for x in o.iterchildren(qn("w:lvl"))})
+            start = val(o, "w:startOverride")
+            if start is not None:
+                first[k], over = int(start), over | {k}
+        kind = val(levels.get(level), "w:numFmt")
+        if kind == "none" or level not in levels:
+            return None
+        # lists made from the same one go on counting together; one that starts again does it once
+        count, used = counts.setdefault(val(this, "w:abstractNumId"), ({}, set()))
+        if level in over and (num, level) not in used:
+            count.pop(level, None)
+        used.add((num, level))
+        count[level] = count.get(level, first.get(level, 1) - 1) + 1
+        for k in [k for k in count if k > level]:
+            del count[k]
+        if kind == "bullet":
+            return "•", level, levels[level].find(qn("w:pPr"))
+        sign = re.sub(r"%(\d)", lambda m: _number(count.get(int(m.group(1)) - 1, first.get(int(m.group(1)) - 1, 1)),
+                                                  val(levels.get(int(m.group(1)) - 1), "w:numFmt")), val(levels[level], "w:lvlText") or "")
+        return sign, level, levels[level].find(qn("w:pPr"))
+
     def paragraph(el):
         p = Paragraph(el, d)
         # every run: also those of links, content controls and text boxes; not what was deleted under review
         text = "".join(run(r) for r in el.iter(qn("w:r"))
                        if not any(a.tag.endswith(("}del", "}moveFrom", "}Fallback")) for a in r.iterancestors()))
+        # a page break inside it: what follows is on the next page
+        pages, props = text.split("\f"), el.pPr
         style = (p.style.name or "").lower() if p.style is not None else ""
+        first = new if has(props, "w:pageBreakBefore") else ""
+        if len(pages) > 1 and not "".join(pages).strip():
+            return first + new * (len(pages) - 1)
+        sign = mark(p)
+        out = [_paragraph(p, props, style, sign if k == 0 else None, t) for k, t in enumerate(pages) if t.strip() or len(pages) == 1 or 0 < k < len(pages) - 1]
+        return first + (new.join(out) if len(out) == len(pages) else (new if not pages[0].strip() else "") + new.join(out) + (new if not pages[-1].strip() else ""))
+
+    def far(p, sign):
+        """How far from the margin a paragraph begins, in points."""
+        chain, style = [p._p.pPr, sign[2] if sign else None], p.style
+        while style is not None:
+            chain.append(style.element.pPr)
+            style = style.base_style
+        for props in chain:
+            ind = props.find(qn("w:ind")) if props is not None else None
+            v = ind is not None and (ind.get(qn("w:left")) or ind.get(qn("w:start")))
+            if v and re.fullmatch(r"-?\d+", v):
+                return max(min(int(v) / 20, 250), 0)
+        return 36 * (sign[1] + 1) if sign else 0
+
+    def _paragraph(p, props, style, sign, text):
         m = re.search(r"(heading|titolo)\s*(\d)", style)
-        if m:
-            n = max(min(int(m.group(2)), 3), 1)
-            return f"<h{n}>{text}</h{n}>"
-        if style.startswith("title"):
-            return f"<h1>{text}</h1>"
-        if "list" in style or "elenco" in style:
-            return f"<p>• {text}</p>"
-        align = {1: "center", 2: "right", 3: "justify"}.get(int(p.alignment) if p.alignment is not None else 0, "left")
-        return f'<p style="text-align:{align}">{text or "&nbsp;"}</p>'
+        if m or style.startswith("title"):
+            n = max(min(int(m.group(2)), 3), 1) if m else 1
+            return f"<h{n}>{html.escape(sign[0]) + ' ' if sign and sign[0] != '•' else ''}{text}</h{n}>"
+        if not sign and re.search(r"(list|elenco) (bullet|puntato)|punto elenco", style):
+            sign = "•", 0, None
+        if sign:
+            return f'<p style="margin:2pt 0 2pt {max(far(p, sign) - 18, 0):.0f}pt">{html.escape(sign[0])} {text}</p>'
+        jc = props.find(qn("w:jc")) if props is not None else None
+        align = {"center": "center", "right": "right", "end": "right", "both": "justify", "distribute": "justify"}.get(
+            jc.get(qn("w:val")) if jc is not None else "", "left")
+        left = far(p, None)
+        return f'<p style="text-align:{align}{f";margin-left:{left:.0f}pt" if left else ""}">{text or "&nbsp;"}</p>'
 
     def table(el):
         rows, seen = [], set()
@@ -375,17 +707,67 @@ def docx_to_html(path, media):
             elif child.tag in (qn("w:sdt"), qn("w:sdtContent"), qn("w:ins")):      # index, fields to fill in
                 out.append(blocks(child))
         return "\n".join(out)
-    return blocks(d.element.body)
+    def around(which):
+        """The header or the footer of the document, once: a web page has none."""
+        part = getattr(d.sections[0], which)
+        text = "" if part.is_linked_to_previous else blocks(part._element)
+        return text if re.sub(r"<(?!img)[^>]+>|&nbsp;|\s", "", text) else ""
+
+    def footnotes():
+        """The footnotes, at the end."""
+        part = next((r.target_part for r in d.part.rels.values() if r.reltype.endswith("/footnotes")), None)
+        if part is None:
+            return ""
+        from docx.oxml import parse_xml
+        out = []
+        for n in parse_xml(part.blob).iterchildren(qn("w:footnote")):
+            text, shown = " ".join("".join(t.text or "" for t in q.iter(qn("w:t"))) for q in n.iter(qn("w:p"))), notes.get(n.get(qn("w:id")))
+            if text.strip() and shown:
+                out.append((shown, f'<p style="font-size:9pt">{shown}. {html.escape(text.strip())}</p>'))
+        out = [t for _, t in sorted(out)]
+        return "<hr>" + "".join(out) if out else ""
+    return "\n".join(x for x in (around("header"), blocks(d.element.body), footnotes(), around("footer")) if x).replace(
+        new + "\n" + new, new + "<p>&nbsp;</p>" + new)
+
+
+def _number(n, kind):
+    """A number as the lists of Word write it."""
+    if kind in ("lowerLetter", "upperLetter"):
+        t = chr(97 + (n - 1) % 26) * ((n - 1) // 26 + 1)
+    elif kind in ("lowerRoman", "upperRoman"):
+        t = ""
+        for v, r in ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")):
+            t += r * (n // v)
+            n %= v
+    else:
+        return f"{n:02d}" if kind == "decimalZero" else str(n)
+    return t.upper() if kind.startswith("upper") else t
 
 
 def xlsx_to_html(path):
     import openpyxl
-    wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    from openpyxl.utils import column_index_from_string
+    big = os.path.getsize(path) > 3_000_000       # (reading it all, to know what is hidden, would take minutes)
+    wb = openpyxl.load_workbook(path, data_only=True, read_only=big)
+    plain = None
     out = []
     for ws in wb.worksheets:
         if ws.sheet_state != "visible":
             continue
         rows = [[(c.value, c.number_format if c.value is not None else "") for c in r] for r in ws.iter_rows()]
+        if not big:
+            # a formula whose result is not in the file (written by a program) is shown as it is
+            plain = plain or openpyxl.load_workbook(path)
+            for r, line in enumerate(plain[ws.title].iter_rows()):
+                for c, x in enumerate(line):
+                    if x.data_type == "f" and rows[r][c][0] is None:
+                        rows[r][c] = (x.value if isinstance(x.value, str) else getattr(x.value, "text", ""), "")
+            away = set()
+            for key, dim in ws.column_dimensions.items():
+                if dim.hidden:
+                    a = dim.min or column_index_from_string(key)
+                    away.update(range(a, (dim.max or a) + 1))
+            rows = [[x for c, x in enumerate(r, 1) if c not in away] for k, r in enumerate(rows, 1) if not ws.row_dimensions[k].hidden]
         rows = [r for r in rows if any(v is not None and str(v).strip() for v, _ in r)]
         if not rows:
             continue
