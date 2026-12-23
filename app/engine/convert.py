@@ -95,7 +95,10 @@ def images_to_pdf(paths, out_path=None, fit="a4"):
                 dpi = (im.info.get("dpi") or (150, 150))[0] or 150
                 page = out.new_page(width=w * 72 / dpi, height=h * 72 / dpi)
                 box = page.rect
-            page.insert_image(box, stream=buf.getvalue(), keep_proportion=True)
+            # (its shape is kept here: PyMuPDF stretches square pictures)
+            k = min(box.width / w, box.height / h)
+            x, y = box.x0 + (box.width - w * k) / 2, box.y0 + (box.height - h * k) / 2
+            page.insert_image(fitz.Rect(x, y, x + w * k, y + h * k), stream=buf.getvalue(), keep_proportion=False)
     if out_path:
         out.save(out_path, garbage=gc(out, 3), deflate=True)
     return out
