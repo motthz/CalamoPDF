@@ -306,6 +306,7 @@ def page_items(session, index, with_background=False):
                     break
             else:
                 blocks.append((r, {"type": 0, "bbox": tuple(r), "lines": [line]}))
+        blocks = LK.after_blanks(blocks) if any(g[1]["text"] for g in gaps) else blocks
         mono = lambda b: all(LK.even(sp) for l in b["lines"] for sp in l["spans"] if sp["text"].strip())        # noqa: E731
         if sum(len(b["lines"]) for _, b in blocks if mono(b)) * 5 < 3 * sum(len(b["lines"]) for _, b in blocks):
             for _, b in blocks:                     # some code in a manual: every line is one (not so in a letter all typed)

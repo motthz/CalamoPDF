@@ -4970,12 +4970,12 @@ def t_phone_book_and_time_sheet():
     d = fitz.open()
     page = d.new_page()
     tw = fitz.TextWriter(page.rect)
-    for x, y, t in ((43, 80, "Il giorno "), (95, 80, "12/12/2026 "), (155, 80, "alle ore "), (217, 80, "10:30"), (264, 80, ", in Potenza, via Pretoria n. 118, interno 7, si sono incontrati il"), (43, 96.5, "locatore sig. Donato Lopez e la conduttrice sig.ra Miriam Sabia per la consegna dell'immobile locato"),
+    for x, y, t in ((43, 80, "Il giorno "), (95, 80, "12/12/2026 "), (155, 80, "alle ore "), (209, 80, "10:30"), (249, 80, ", in Potenza, via Pretoria n. 118, interno 7, si sono incontrati il"), (43, 96.5, "locatore sig. Donato Lopez e la conduttrice sig.ra Miriam Sabia per la consegna dell'immobile locato"),
                     (43, 111.5, "registrato il 04/12/2026 al n. 2231 serie 3T.")):
         tw.append((x, y), t, fontsize=11, font=fitz.Font("tiro"))
     tw.write_text(page)
     page.draw_line((86, 82), (152, 82), width=0.7)
-    page.draw_line((196, 82), (262, 82), width=0.7)
+    page.draw_line((194, 82), (248, 82), width=0.7)
     s = Session()
     s.open_bytes(d.tobytes(), "verbale.pdf")
     export.to_docx(s, P("verbale.docx"))

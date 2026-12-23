@@ -794,6 +794,26 @@ def apart(lines, box=lambda l: l["bbox"], text=lambda l: "".join(s["text"] for s
                                                          for a, b in zip(part, part[1:])) else part for part in rows]
 
 
+def after_blanks(blocks):
+    """[(box, block)] with a full row that has some blanks to fill in ("Il giorno ____, in Potenza, ... incontrati il")
+    and the lines it goes on with, that stand a little further down, as one text."""
+    out = list(blocks)
+    for a in blocks:
+        row = a[1]["lines"]
+        if len(row) < 2 or any(l["dir"][0] < 0.99 or not _same_row(row[0]["bbox"], l["bbox"]) for l in row) or not any(re.fullmatch("_+", s["text"].strip()) for l in row for s in l["spans"]):
+            continue
+        said, size = "".join(s["text"] for s in row[-1]["spans"]).strip(), row[0]["spans"][0]["size"]
+        for b in blocks:
+            text = "".join(s["text"] for s in b[1]["lines"][0]["spans"]).strip()
+            if b is not a and a[0].width > size * 30 and said and said[-1] not in ".:;!?_" and text[:1].islower() and -size * 0.3 < b[0].y0 - a[0].y1 < size * 0.8 \
+                    and abs(a[0].x0 - b[0].x0) < 1.5 and abs(a[0].x1 - b[0].x1) < size * 6 and abs(b[1]["lines"][0]["spans"][0]["size"] - size) < 0.3 and all(l["dir"][0] > 0.99 for l in b[1]["lines"]):
+                k = next(k for k, o in enumerate(out) if o is a)
+                out[k] = (a[0] | b[0], dict(a[1], lines=row[:-1] + [dict(row[-1], flows=True)] + b[1]["lines"]))
+                out = [o for o in out if o is not b]
+                break
+    return out
+
+
 def divided(parts, rules):
     """The parts of a block (apart) cut also where a line is drawn between two of their rows. rules: its boxes."""
     out = []
