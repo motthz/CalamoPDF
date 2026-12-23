@@ -1158,6 +1158,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             # (a full line that stops half way, "oltre / IVA", "dell'ing. di / Rocco", says it alone)
             half = A.width > size * 30 and abs(A.x0 - B.x0) < 1.5 and re.search(r"\s[^\W\d_A-Z]+$", text) and (
                 re.fullmatch(r"[A-Z]{2,6}\W*", word) or re.search(r"\s(d[aei]|del|dell[aeo]|dal|dalla|al|alla|nel|nella|il|lo|la|gli|le|un|una|e|con|per|tra|fra|su|sul|sulla)$", text))
+            # (so do words in bold that begin at the end of a line and go on in the next: "la sig.ra <Irene / Montemurro>, nata")
+            other = lambda l, s: any(x["font"] != s["font"] and re.search(r"[^\W\d_]{2}", x["text"]) for x in l["spans"])       # noqa: E731
+            half = half or A.width > size * 30 and abs(A.x0 - B.x0) < 1.5 and sa["font"] == sb["font"] and sa.get("color") == sb.get("color") and other(last, sa) and other(first, sb)
             if len(la) < 2 and not half or not word[:1].isalpha() or A.width + B.width * (len(word) + 1) / len(first["text"]) < wide:
                 return False
         if A.width < size * (8 if len(la) > 1 or cut_word(text, first["text"]) else 15) or A.width < wide * 0.75:

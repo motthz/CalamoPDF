@@ -3,6 +3,7 @@ Calamo read on a scan, tables (also drawn by hand on a scan), pictures and the g
 scan cut out on their own. A scanned page is NOT exported as one picture of the page: its
 text becomes text, its tables tables, and only its drawings (a stamp, a logo) pictures."""
 import io
+import re
 
 import numpy as np
 import pymupdf as fitz
@@ -314,7 +315,7 @@ def page_items(session, index, with_background=False):
         fades = [r for r in PG.shades(page) if r.width > 12 and r.height > 12 and abs(r) < area * 0.5 and sum(abs(r & b) for b, _ in blocks) < abs(r) * 0.2
                  and not any(LK.in_table(r, t) for t in trects)]
         if not scan:
-            fades += LK.fractions(page, written, trects) + _schemes(s, page, index, [fitz.Rect(l["bbox"]) for _, b in blocks for l in b["lines"]], trects)
+            fades += LK.fractions(page, written, trects) + (schemes := _schemes(s, page, index, [fitz.Rect(l["bbox"]) for _, b in blocks for l in b["lines"]], trects))
         pictures += [(r, _shot(page, r)) for r in fades]
         if not scan:
             pictures += [(r, _shot(page, r)) for r in LK.gauges(page, [b for b, _ in blocks] + trects)]
@@ -325,6 +326,7 @@ def page_items(session, index, with_background=False):
                         and not any((r & tr).is_valid and not (r & tr).is_empty for tr in trects)
                         and not any((r & b).is_valid and (abs(r & b) > abs(b) * 0.4 or abs(r & b) > abs(r) * 0.6) for b in said)):      # (a caption may touch it)
                     drawings.append((r + (-0.7, -0.7, 0.7, 0.7)) & R)          # (its outline is drawn half outside)
+            drawings = [r for r in drawings if not any((q + (-1, -1, 1, 1)).contains(r) for q in schemes)]
             k = 0
             while k < len(drawings):                 # the line of a chart and its axes, one over the other
                 j = next((j for j in range(k + 1, len(drawings)) if (drawings[j] & drawings[k]).is_valid and not (drawings[j] & drawings[k]).is_empty), None)
@@ -449,15 +451,40 @@ def _schemes(s, page, index, lines, tables):
         if g["kind"] != "vector" or r.width < 40 or r.height < 30 or abs(r) > abs(page.rect) * 0.8 or any(r.intersects(t) for t in tables):
             continue
         inside = [q for q in lines if abs(q & r) > abs(q) * 0.4]
+        if inside and len(inside) < 12 and _measured(page, r, inside):
+            out.append(r + (-1, -1, 1, 1))
+            continue
         if not inside or sum(map(abs, inside)) > abs(r) * 0.35 or any(q.width > r.width * 0.75 and q.width > 200 for q in inside) or not LK.is_diagram(page, r):
             continue
         box = r + (-1, -1, 1, 1)
         for q in lines:
             near = r + (-q.height * 1.2, -q.height * 1.2, q.height * 1.2, q.height * 1.2)
-            if near.contains(q) and q.width < r.width * 0.2:
+            mid = fitz.Point((q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2)
+            axis = q.width < 40 and (0 <= r.x0 - q.x1 + 2 < q.height * 2.2 and r.y0 - q.height < mid.y < r.y1 + q.height        # the numbers along a chart
+                                     or 0 <= q.y0 - r.y1 + q.height * 0.4 < q.height * 1.5 and r.x0 - q.height < mid.x < r.x1 + q.height)
+            if (near.contains(q) or axis) and q.width < r.width * 0.2:
                 box |= q
         out.append(box)
     return out
+
+
+def _measured(page, r, inside):
+    """Is this the drawing of a thing with its measures, a number beside a thin line as long as it?"""
+    held = _held(page, r, inside)
+    if not held or any(q.width > r.width * 0.5 for q in inside):
+        return False
+    said = [(q, page.get_text("text", clip=q * page.derotation_matrix if page.rotation else q).strip()) for q in inside]
+    thin = [q for q in (_shown_rect(page, d) for d in page.get_drawings() if d.get("color") and len(d["items"]) == 1 and d["items"][0][0] == "l") if r.contains(q)]
+    return all(len(t) < 16 for _, t in said) and any(
+        re.match(r"[^\W\d]?\s?[=:]?\s?\d[\d.,]*\s?(mm|cm|m|\"|\u2033)?$", t) and any(
+            q.width < 2 and abs(q.height - h.height) < h.height * 0.2 and h.y0 - 9 < q.y0 and q.y0 < b.y0 and b.y1 < q.y1 and min(abs(b.x0 - q.x1), abs(b.x1 - q.x0)) < 14
+            or q.height < 2 and abs(q.width - h.width) < h.width * 0.2 and h.x0 - 9 < q.x0 and q.x0 < b.x0 and b.x1 < q.x1 and min(abs(b.y0 - q.y1), abs(b.y1 - q.y0)) < 14
+            for q in thin for h in held) for b, t in said)
+
+
+def _shown_rect(page, d):
+    from .document import _shown
+    return _shown(page, d["rect"])
 
 
 def _shot(page, r):

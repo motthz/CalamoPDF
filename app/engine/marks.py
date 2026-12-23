@@ -315,7 +315,7 @@ def tables(page):
             if again and not odd(again):
                 found = again
                 break
-    return [_entries(page, _columns_again(page, t)) for t in found if _closed(t, drawn + more)]
+    return [_entries(page, _columns_again(page, _rows_under(page, t, drawn))) for t in found if _closed(t, drawn + more)]
 
 
 def _closed(t, drawn):
@@ -391,6 +391,38 @@ def _stripes(page, fills, drawn):
             for k, box in row:
                 out.append(dict(drawn[k], rect=box, items=[("re", box, 1)]))
     return out
+
+
+def _rows_under(page, t, drawn):
+    """A table where only the header has its cells coloured, and each row under it just a line at its foot
+    (as style sheets draw them, a piece for each cell): those rows are of the table too."""
+    last = t.rows[-1].cells
+    x0, _, x1, y = t.bbox
+    # the columns: of the last row of the header, with what goes down to it from above
+    cols = sorted({(round(c[0], 1), round(c[2], 1)) for row in t.rows for c in row.cells if c and abs(c[3] - y) < 1.5})
+    if len(cols) < 2 or abs(cols[0][0] - x0) > 1.5 or abs(cols[-1][1] - x1) > 1.5 or any(abs(a[1] - b[0]) > 1.5 for a, b in zip(cols, cols[1:])) or len(last) != len(cols):
+        return t
+    feet = {}
+    for d in drawn:
+        r = d["rect"]
+        if r.y0 > y + 6 and r.height < 1.6 and x0 - 1.5 < r.x0 and r.x1 < x1 + 1.5 and r.width > 5:
+            feet.setdefault(round(r.y0 * 2), []).append(r)
+    steps = []
+    for _, rs in sorted(feet.items()):
+        if all(any(abs(r.x0 - a) < 1.5 and abs(r.x1 - b) < 1.5 for r in rs) for a, b in cols):
+            steps.append(min(r.y0 for r in rs))
+    words = [w for w in page.get_text("words") if w[4].strip()]
+    rows, top = list(t.rows), y
+    for low in steps:
+        own = [w for w in words if top < (w[1] + w[3]) / 2 < low and x0 < (w[0] + w[2]) / 2 < x1]
+        if not own or low - top > max(90, 8 * (own[0][3] - own[0][1])) or any(w[0] < a[1] - 2 and w[2] > a[1] + 2 for w in own for a in cols[:-1]) \
+                or min(w[1] for w in own) - top > 3 * (own[0][3] - own[0][1]):
+            break
+        rows.append(SimpleNamespace(cells=[(a, top, b, low) for a, b in cols]))
+        top = low
+    if len(rows) == len(t.rows):
+        return t
+    return SimpleNamespace(bbox=(x0, t.bbox[1], x1, top), rows=rows, row_count=len(rows), col_count=t.col_count)
 
 
 def _columns_again(page, t):

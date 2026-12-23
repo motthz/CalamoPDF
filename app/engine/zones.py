@@ -102,6 +102,9 @@ def _box(d):
     # every side is there, not only a corner or two lines
     if not all(sum(abs(v(p) - e) < 3.5 for p in pts) > 1 for v, e in ((lambda p: p.x, r.x0), (lambda p: p.x, r.x1), (lambda p: p.y, r.y0), (lambda p: p.y, r.y1))):
         return None, None
+    if not d.get("fill") and all(it[0] == "l" for it in d["items"]) and not (
+            any(abs(it[1].x - it[2].x) < 1 < abs(it[1].y - it[2].y) for it in d["items"]) and any(abs(it[1].y - it[2].y) < 1 < abs(it[1].x - it[2].x) for it in d["items"])):
+        return None, None                           # (the lines behind a chart, all going the same way)
     a = min(d.get("fill_opacity") or 1, 1)
     fill = d.get("fill") and tuple(1 - (1 - v) * a for v in d["fill"])
     ends = [(it[1].quad.ul, it[1].quad.ul) if it[0] == "re" else (it[1].ul, it[1].ul) if it[0] == "qu" else (it[1], it[-1]) for it in d["items"]]
@@ -132,6 +135,11 @@ def _with_names(bands):
             for n, reach in ((k + 1, 20), (k - 1, 60)):
                 if not 0 <= n < len(out) or any(it["kind"] != "text" for it in out[n]):
                     continue
+                if len(out[n]) == 1 and len(out[n][0]["block"]["lines"]) == len(out[k]) == len(_rows(out[n][0]["block"]["lines"])[0]):
+                    it = out[n][0]                  # the names, read as the words of one row
+                    alone = [dict(it, of=it, bbox=list(l["bbox"]), block=dict(it["block"], lines=[l])) for l in it["block"]["lines"]]
+                    if len(_columns(out[k] + alone)) == len(out[k]):
+                        out[n] = alone
                 far = min(it["bbox"][1] for it in out[max(n, k)]) - max(it["bbox"][3] for it in out[min(n, k)])
                 if far < reach and 1 < len(out[n]) and len(_columns(out[k] + out[n])) == len(out[k]) == len(_columns(out[n])):
                     out[min(n, k):max(n, k) + 1] = [out[min(n, k)] + out[max(n, k)]]
@@ -152,6 +160,17 @@ def _columns(items):
         else:
             out[-1].append(it)
         reach = b[2] if reach is None else max(reach, b[2])
+    return out
+
+
+def _siblings(cols):
+    """Boxes as high as each other in a row are together, also when what is over them is over some only."""
+    out = list(cols)
+    for k in range(len(out) - 1, 0, -1):
+        a, b = out[k - 1], out[k]
+        if len(out) > 2 and all(it["kind"] == "zone" for it in b) and any(it["kind"] != "zone" for it in a) and all(
+                any(o["kind"] == "zone" and max(abs(o["bbox"][1] - it["bbox"][1]), abs(o["bbox"][3] - it["bbox"][3])) < 1.5 for o in a) for it in b):
+            out[k - 1:k + 1] = [a + b]
     return out
 
 
@@ -275,6 +294,8 @@ def arrange(items, boxes):
         items.append({"kind": "zone", "bbox": list(r), "cells": [dict(p, items=arrange(_order(inside), inner))]})
         made = True
     bands, k = _with_names(_bands(items)), 0
+    now = [it for band in bands for it in band]
+    items = [p for it in items for p in ([it] if any(it is o for o in now) else [o for o in now if o.get("of") is it])]
     while k < len(bands):
         go = next((n for n in range(len(bands), k, -1) if _goes_on(_columns([it for b in bands[k:n] for it in b]))), None)
         if go:
@@ -298,7 +319,7 @@ def arrange(items, boxes):
         for it in part:                             # a few short words one under the other are lines ended by hand
             if it["kind"] == "text" and len(it["block"]["lines"]) < 5 and max(len(t) for _, t in LK.said(it["block"]["lines"])) < 26:
                 it["block"] = dict(it["block"], loose=True)
-        cols = _columns(part)
+        cols = _siblings(_columns(part))
         if len(cols) > 2:                           # a strip of colour down the side of a slide: the rest is one page beside it
             slim = lambda c: len(c) == 1 and c[0]["kind"] == "image" and _whole(c).width < 60 and _whole(c).height > _whole(part).height * 0.8     # noqa: E731
             cols = [cols[0], sum(cols[1:], [])] if slim(cols[0]) else [sum(cols[:-1], []), cols[-1]] if slim(cols[-1]) else cols

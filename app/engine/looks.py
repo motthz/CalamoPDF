@@ -721,7 +721,14 @@ def is_diagram(page, box):
     bars = []
     for d in page.get_drawings():
         r = _shown(page, d["rect"])
-        if not (box + (-2, -2, 2, 2)).contains(r) or len(d["items"]) > 6:
+        if not (box + (-2, -2, 2, 2)).contains(r):
+            continue
+        if d["type"] == "s" and min(r.width, r.height) > 4 and max(r.width, r.height) > 40:       # the line of a chart
+            ends = [(i[1], i[-1]) for i in d["items"] if i[0] in ("l", "c")]
+            steps = sum(min(abs(a.x - b.x), abs(a.y - b.y)) > 0.7 for a, b in ends)
+            if len(ends) == len(d["items"]) and abs(ends[0][0] - ends[-1][1]) > 40 and all(abs(a[1] - b[0]) < 0.5 for a, b in zip(ends, ends[1:])) and steps > len(ends) * 0.6:
+                return True
+        if len(d["items"]) > 6:
             continue
         if d.get("fill") and min(d["fill"]) < 0.95 and _solid(d) and min(r.width, r.height) > 3:
             bars.append(r)
