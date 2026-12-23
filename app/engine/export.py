@@ -124,9 +124,9 @@ def _paragraphs(b, upright):
             room = wide - (p[2] - p[0]) if middle else right - p[2]
             if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= p[2] - 2:       # the same row of the page
                 sign = l.get("sign") or bool(_mark.fullmatch(text.strip() + " "))          # (some boxes to tick on a row)
-                near = q[0] - p[2] <= h * (0.5 if sign or LK.odd(prev, l) else 0.9)
+                near = q[0] - (_ends([prev])[0][2] if sign else p[2]) <= h * (0.5 if sign or LK.odd(prev, l) else 0.9)
                 out[-1].append((" " if near and not (alone and len(out[-1]) == 1) else "\t", l))
-            elif own or l.get("item") or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
+            elif own or l.get("item") or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or LK.BLANK.search(_line_text(prev)) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
                 out[-1].append((" ", l))
@@ -287,17 +287,23 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             k, low = parts.index(lines), [_ends([l for _, l in q])[-1][3] for q in parts]
             step = low[k] - low[k - 1] if k else low[1] - low[0]
             size = max(sp["size"] for sp in lines[0][1]["spans"])
-            if size * (1.02 if size < 20 else 0.9) < step < size * 2 and all(len(q) == 1 for q in parts):
+            if size * (1.02 if size < 20 else 0.9) < step < size * (3 if any(LK.BLANK.search(_line_text(l)) for q in parts for _, l in q) else 2) and all(len(q) == 1 for q in parts):
                 pf.line_spacing = Pt(step)
         rows = sum(1 for k, (j, l) in enumerate(lines) if not k or j != "\t" and not (upright and abs(l["bbox"][3] - lines[k - 1][1]["bbox"][3]) < 3))
         tall_ += rows * (pf.line_spacing.pt if isinstance(pf.line_spacing, Pt) or hasattr(pf.line_spacing, "pt") else 1.2 * max(sp["size"] for _, l in lines for sp in l["spans"]))
         for li, (join, l) in enumerate(lines):
+            if l.get("chars") and len(lines) == 1 and upright and mode in ("left", "justify") and LK.BLANK.search(_line_text(l)):
+                l = dict(l, chars=_blanks(l["chars"], pf, left, usable))
+            if l.get("chars") and li + 1 < len(lines) and lines[li + 1][0] == "\t":
+                l = dict(l, chars=l["chars"][:next((n for n in range(len(l["chars"]), 0, -1) if not l["chars"][n - 1][0].isspace()), len(l["chars"]))])
             if join == "\t" and (not hang or li > 1) and l["bbox"][0] - left > 1:            # side by side: where it was
                 if all(j == " " for j, _ in lines[li + 1:]) and boxes[-1][2] - left > usable * 0.95 and abs(boxes[-1][3] - boxes[li][3]) < 4:       # up to the margin: it would not fit
                     pf.tab_stops.add_tab_stop(Pt(min(boxes[-1][2] - left, usable)), WD_TAB_ALIGNMENT.RIGHT)
                 else:
                     pf.tab_stops.add_tab_stop(Pt(l["bbox"][0] - left))
             pieces = LK.runs(l["chars"]) if l.get("chars") else [(LK.plain(sp["text"]), sp, (False, False, None)) for sp in l["spans"]]
+            if l.get("chars") and l["chars"][-1][0] == "\t" and pieces:           # (a blank up to the end of the line)
+                pieces[-1] = (pieces[-1][0].rstrip() + (" \t" if l["chars"][-2:][0][0].isspace() else "\t"), *pieces[-1][1:])
             if li:
                 if join == " ":
                     _join(para, pieces)
@@ -315,6 +321,19 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             _rule(para, b["bar"][0], b["bar"][1], "left", True)
             para._p.pPr.find(qn("w:pBdr"))[0].set(qn("w:space"), str(round(min(max(b["bar"][2], 1), 31))))
     return tall_
+
+
+def _blanks(chars, pf, left, usable):
+    """The blanks to fill in of a line ("nome ________ nato a ______"): each one a tab with a line, that ends where it did."""
+    text, out, last = "".join(c[0] for c in chars), [], 0
+    if len(text) != len(chars) or "\t" in text:
+        return chars
+    for m in re.finditer(r"_{6,}", text):
+        c, end = chars[m.start()], chars[m.end() - 1][1].x1
+        out += [*chars[last:m.start()], ("\t", fitz.Rect(c[1].x0, c[1].y0, end, c[1].y1), *c[2:])]
+        pf.tab_stops.add_tab_stop(Pt(min(end - left, usable - 1)), WD_TAB_ALIGNMENT.LEFT, WD_TAB_LEADER.LINES)
+        last = m.end()
+    return out + chars[last:]
 
 
 def _goes_on(one, two):
@@ -874,6 +893,10 @@ def _margins(session, first, run=None):
             if out_of and 3 < W - room[2] - inner < 9 and sum(abs(q[2] - inner) < 1 for q in boxes) + sum(
                     abs(_on_page(page, d["rect"])[2] - inner) < 1 for d in PG.drawings(page)) > 3:
                 room = (*room[:2], W - inner, room[3])
+            # a form with little text at the right: its boxes and lines say where the margin is
+            sides = [q[2] for q in (_on_page(page, d["rect"]) for d in PG.drawings(page)) if q.width > 40 and q[0] > room[0] - 3 and abs(W - q[2] - room[0]) < 3]
+            if room[2] > room[0] + 30 and len(sides) > 2:
+                room = (*room[:2], W - max(sides), room[3])
             if room[2] > room[0] + 4 and any(abs((q[0] + q[2]) / 2 - W / 2) < 1.5 and q[0] > room[0] + 4 for q in boxes):
                 room = (room[0], room[1], room[0], room[3])        # a title in the middle of the page: as much room on both sides
             out = [min(a, b) for a, b in zip(out, room)] if out else room
@@ -1215,9 +1238,14 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                 off = next((x0 - left for x0, x1 in columns if not inside and x0 - 12 < bb[0] and bb[2] < x1 + 12), 0)
                 bb = [bb[0] - off, bb[1], bb[2] - off, bb[3]]               # (in the second column of an article)
                 w = min(bb[2] - bb[0], usable)
-                if beside and min(beside[3], bb[3]) - max(beside[1], bb[1]) > (bb[3] - bb[1]) * 0.7 and bb[0] >= beside[2] - 1 and bb[2] - beside[0] < usable:
+                if beside and min(beside[3], bb[3]) - max(beside[1], bb[1]) > (bb[3] - bb[1]) * 0.7 and bb[0] >= beside[2] - 1 and bb[2] - beside[0] < usable + 4:
                     para = word.paragraphs[-1]          # one beside the other
-                    para.add_run(" " * max(round((bb[0] - beside[2]) / 6), 1)).font.size = Pt(11)
+                    if para.alignment == WD_ALIGN_PARAGRAPH.LEFT and bb[0] - beside[2] > 2:
+                        para.add_run("\t").font.size = Pt(4)
+                        para.paragraph_format.tab_stops.add_tab_stop(Pt(bb[0] - left))
+                        w = min(w, left + usable - bb[0] - 1)
+                    else:
+                        para.add_run(" " * max(round((bb[0] - beside[2]) / 6), 1)).font.size = Pt(11)
                     _picture(para.add_run(), it["png"], w)
                     beside = [beside[0], beside[1], bb[2], beside[3]]
                     last_bottom = max(last_bottom, bb[3])

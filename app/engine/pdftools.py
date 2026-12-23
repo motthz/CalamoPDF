@@ -1766,6 +1766,8 @@ class PdfToolsMixin:
             chars = looks.get(tuple(round(v, 1) for v in q)) or next((          # (one cell of a row that is a line)
                 [c for c in w["chars"] if q.x0 - 0.5 < (c[1].x0 + c[1].x1) / 2 < q.x1 + 0.5] for w in written if (w["bbox"] + (-1, -1, 1, 1)).contains(q)), None)
             l["runs"] = LK.runs(chars) if chars and not l["hidden"] else [(LK.plain(s["text"]), s, (False, False, None)) for s in l["spans"]]
+            while chars and chars[-1][0].isspace():     # (a web page may end its words with some spaces)
+                chars = chars[:-1]
             # where each run begins and ends along the line
             l["ends"], k = [], 0
             if chars and l["dir"][0] > 0.99 and not p1.rotation and not l["hidden"] and 0 <= len(chars) - sum(len(t) for t, _, _ in l["runs"]) < 4:
@@ -1791,6 +1793,8 @@ class PdfToolsMixin:
         out = []
         for l in lines:
             bb = self._shown(page, fitz.Rect(l["bbox"]))
+            if l["ends"] and l["ends"][-1] and bb.x0 < l["ends"][-1][1] < bb.x1:
+                bb.x1 = l["ends"][-1][1]
             angle = round(math.degrees(math.atan2(l["dir"][1], l["dir"][0])) + page.rotation) % 360
             w, h = bb.width, bb.height
             if angle % 180 == 90:

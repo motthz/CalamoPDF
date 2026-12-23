@@ -16,6 +16,7 @@ LIGATURES = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", 
 # the bullets of Word and LibreOffice are signs of the fonts Symbol and Wingdings
 SIGNS = {"\uf0b7": "•", "\uf0a7": "▪", "\uf0d8": "➢", "\uf0fc": "✓", "\uf0a8": "□", "\uf06f": "□", "\uf071": "□",
          "\uf076": "❖", "\uf0e0": "→", "\uf0e8": "➔", "\uf06e": "■", "\uf06c": "●", "\uf02d": "−", "\uf0fe": "☑", "\uf0fb": "✗"}
+BLANK = re.compile(r"[^\W_].*_{6,}\s*$")          # a line that ends with a blank to fill in
 LED = re.compile(r"[^\s.]\s*(\.{6,}|(\. ){5,})\s*(\w{1,5}|[€$]?\s*-?\d[\d.,]*\s*[€$%]?)\s*$")           # a line of an index, or of a price list: dots, and a number at the end
 MARK = re.compile(r"^\s*([☐•◦▪■●○‣∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
 _control = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
@@ -266,7 +267,11 @@ def blanks(page, lines, taken):
         if any(q.x0 < r.x1 - 1 and q.x1 > r.x0 + 1 for some in words for q in some):
             continue
         near = [(min(max(r.x0 - q.x1, q.x0 - r.x1) for q in some), l) for some, l in zip(words, row) if some]
-        if not near or min(near, key=lambda n: n[0])[0] > 12:
+        # (a word a little further away, if it is a label alone and not the line of a text beside it)
+        after = any(0 < r.x0 - some[-1].x1 < some[-1].height * 2.2 and len(some) < 45 and not any(
+            q is not l and abs(q["bbox"].x0 - l["bbox"].x0) < 3 and min(abs(q["bbox"].y0 - l["bbox"].y1), abs(l["bbox"].y0 - q["bbox"].y1)) < l["bbox"].height * 0.4
+            for q in lines) for some, l in zip(words, row) if some)
+        if not near or min(near, key=lambda n: n[0])[0] > (26 if after else 12):
             continue
         l = min(near, key=lambda n: n[0])[1]
         if r.width / (l["chars"][0][2]["size"] * 0.556) >= 2:

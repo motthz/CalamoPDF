@@ -1254,7 +1254,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _paragraph(lines, block_rect):
         """Join visual lines into paragraph text. Returns (text, styles, starts)
         where styles[i] is the span of char i and starts[j] the char offset of line j."""
-        from .looks import LED, by_hand, ended_by_hand, raised_number, set_right
+        from .looks import BLANK, LED, by_hand, ended_by_hand, raised_number, set_right
         chars, styles, starts = [], [], []
         # an address: its lines are near to the same length, but they do not go on
         own = len(lines) > 2 and not any(l["flows"] for l in lines) and by_hand([(l["bbox"], l["text"]) for l in lines])
@@ -1276,7 +1276,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             txt = l["text"].rstrip()
             full = not own and (l["bbox"].width >= block_rect.width * 0.82 or l["flows"])
             high, low = (max((s["size"] for s in q["spans"] if s["text"].strip()), default=1) for q in (l, lines[j + 1]))
-            if LED.search(txt):
+            if LED.search(txt) or BLANK.search(txt):
                 full = False                        # an entry of an index, a thing and its price
             if not l["flows"] and max(high, low) > min(high, low) * 1.25:
                 full = False                        # a title and what is under it
@@ -1622,11 +1622,17 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _dots_again(self, page, span, old, new):
         """The lines of an index or of a price list (new, old before) with fewer dots, or more, when what is
         before them changes: the number at their end stays under the others."""
-        from .looks import LED
+        from .looks import BLANK, LED
         rows, was = new.split("\n"), old.split("\n")
         if len(rows) != len(was):
             return new
         for k, (a, b) in enumerate(zip(was, rows)):
+            if a != b and BLANK.search(a) and BLANK.search(b):              # the same for the blanks to fill in: the longest one gives
+                font = self._font_for(page, span, a + b, {})
+                less = round((text_width(font, b, 10) - text_width(font, a, 10)) / text_width(font, "_", 10) + 0.4)
+                at = max(re.finditer("_+", b), key=lambda m: m.end() - m.start())
+                rows[k] = b[:at.start()] + "_" * max(at.end() - at.start() - less, 4) + b[at.end():]
+                continue
             p, q = LED.search(a), LED.search(b)
             if a == b or not p or not q or p[1] != q[1] or p[2]:
                 continue
@@ -1899,6 +1905,12 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     break
             if room:
                 ends = [(x, y, x + self._measure(page, runs, style)) for x, y, runs, _, _ in writers]
+                # the boxes to tick drawn between one word and the next
+                from .looks import drawn_bullets
+                ticks = [r for r, sign in drawn_bullets(page) if sign in "☐○"] if cells else []
+                last = [x + self._measure(page, [(t.rstrip(), *more) if q == len(runs) - 1 else (t, *more) for q, (t, *more) in enumerate(runs)], style) for x, _, runs, _, _ in writers] if ticks else []
+                if any(x < r.x0 < e + 1.5 and y - first["size"] < (r.y0 + r.y1) / 2 < y for (x, y, _), e in zip(ends, last) for r in ticks):
+                    raise NoRoom("Il testo non entra nel suo spazio.")
                 if any(e > room[0] or y + first["size"] * size_ratio * 0.2 > room[1] for _, y, e in ends) \
                         or any(a[1] == b[1] and a[0] < b[0] < a[2] + max(2, first["size"] * size_ratio * 0.45) for a in ends for b in ends if cells) \
                         or cells and any(l["bbox"] not in redact and abs(l["base"] - y) < 1 and x < l["ink"].x0 < e + max(2, first["size"] * size_ratio * 0.45) for x, y, e in ends for l in lines):

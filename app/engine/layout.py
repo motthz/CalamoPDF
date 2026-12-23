@@ -283,7 +283,7 @@ def page_items(session, index, with_background=False):
             line = {"bbox": tuple(r), "spans": [span], "dir": (1.0, 0.0), "chars": None}
             for n, (q, b) in enumerate(blocks):
                 at = [k for k, l in enumerate(b["lines"]) if abs(l["bbox"][3] - r.y1) < r.height * 0.4]
-                if at and at[-1] - at[0] == len(at) - 1 and all(l["dir"][0] > 0.99 for l in b["lines"]) and min(max(r.x0 - b["lines"][k]["bbox"][2], b["lines"][k]["bbox"][0] - r.x1) for k in at) < 14:
+                if at and at[-1] - at[0] == len(at) - 1 and all(l["dir"][0] > 0.99 for l in b["lines"]) and min(max(r.x0 - b["lines"][k]["bbox"][2], b["lines"][k]["bbox"][0] - r.x1) for k in at) < 26:
                     if any(r.x0 < b["lines"][k]["bbox"][2] - 3 and r.x1 > b["lines"][k]["bbox"][0] + 3 for k in at):
                         break                       # (between two words of one line)
                     row = sorted([b["lines"][k] for k in at] + [line], key=lambda l: l["bbox"][0])

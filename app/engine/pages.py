@@ -566,6 +566,7 @@ def ctm(page):
     return fitz.Matrix(m.a, m.b, m.c, m.d, m.e, m.f)
 
 
+_TICKS = {"☐", "☑", "☒", "□", "■", "❏", "❑", "❒", "◻", "○", "●", "◯"}
 _WIDE = re.compile(r"(?:[^\W\d_] ){4}")
 
 
@@ -574,6 +575,7 @@ def together(d, page=None, flags=None):
     with) where a word set wide is a word: MuPDF gives "T i t o l o" for one, with spaces of
     its own. The ones between the words stay. d itself, changed."""
     of = lambda s: s["text"] if "text" in s else "".join(c["c"] for c in s["chars"])       # noqa: E731
+    _boxes_in_line(d, page, flags)
 
     def wide(l):
         """Could this line be of words set wide?"""
@@ -627,6 +629,73 @@ def together(d, page=None, flags=None):
                     whole.append(s)
             l["spans"], l["wide"] = whole, usual
     return d
+
+
+def _boxes_in_line(d, page, flags):
+    """The boxes to tick written in a font of their own, all after (or before) the words they stand among, go back in
+    the line: "☐ originale ☐ copia". d itself, changed."""
+    of = lambda s: s["text"] if "text" in s else "".join(c["c"] for c in s["chars"])       # noqa: E731
+    alone = [(b, l) for b in d["blocks"] for l in b.get("lines", []) if l["dir"][0] > 0.99 and "".join(of(s) for s in l["spans"]).strip() in _TICKS]
+    if not alone:
+        return
+    raw, gone = None, set()
+    hosts = {}
+    for b, l in alone:
+        (x0, y0, x1, y1), s = l["bbox"], next(s for s in l["spans"] if of(s).strip())
+        for m in (m for c in d["blocks"] for m in c.get("lines", [])):
+            if m is not l and m["dir"][0] > 0.99 and m["bbox"][0] - s["size"] < x1 and m["bbox"][2] > x1 and y0 < (m["bbox"][1] + m["bbox"][3]) / 2 < y1 \
+                    and abs(m["spans"][0]["origin"][1] - s["origin"][1]) < s["size"] * 0.3 and "".join(of(q) for q in m["spans"]).strip() not in _TICKS:
+                hosts.setdefault(id(m), (m, []))[1].append((b, l, s))
+                break
+    for m, signs in hosts.values():
+        if not any(l["bbox"][0] > m["bbox"][0] + 1 for _, l, _ in signs):
+            continue                                    # (one before its words is seen well enough)
+        if "chars" in m["spans"][0]:
+            own = m["spans"]
+        else:
+            if raw is None:
+                there = page.get_text("rawdict", textpage=flags) if isinstance(flags, fitz.TextPage) else page.get_text("rawdict", flags=flags)
+                raw = {tuple(round(v, 1) for v in q["bbox"]): q for b in there["blocks"] for q in b.get("lines", [])}
+            own = raw.get(tuple(round(v, 1) for v in m["bbox"]), {"spans": []})["spans"]
+            if [len(s["chars"]) for s in own] != [len(s["text"]) for s in m["spans"]]:
+                continue
+        chars = [(k, c) for k, s in enumerate(own) for c in s["chars"]]
+        put = {}
+        for b, l, s in signs:
+            x0, x1 = l["bbox"][0], l["bbox"][2]
+            at = next((n for n, (_, c) in enumerate(chars) if (c["bbox"][0] + c["bbox"][2]) / 2 > x1 or c["c"].strip() and c["bbox"][0] > x0), None)
+            if at is None or any(c["c"].strip() and c["bbox"][2] > x0 + 1 for _, c in chars[:at]) or at in put:
+                continue
+            put[at] = s
+            gone.add(id(l))
+        spans, now, last = [], [], None
+
+        def close(now=now, spans=spans, m=m):           # what was read so far of a span
+            if now:
+                k, r = now[0][0], fitz.Rect(now[0][1]["bbox"])
+                for _, c in now:
+                    r |= c["bbox"]
+                s = m["spans"][k]
+                what = {"chars": [c for _, c in now]} if "chars" in s else {"text": "".join(c["c"] for _, c in now)}
+                spans.append(dict(s, origin=now[0][1]["origin"], bbox=tuple(r), **what))
+                now.clear()
+        for n, (k, c) in enumerate(chars):
+            if n in put or last not in (None, k):
+                close()
+            if n in put:
+                spans.append(put[n])
+            now.append((k, c))
+            last = k
+        close()
+        m["spans"] = spans
+        r = fitz.Rect(m["bbox"])
+        for s in put.values():
+            r |= s["bbox"]
+        m["bbox"] = tuple(r)
+    for b, _ in alone if gone else ():
+        b["lines"] = [l for l in b["lines"] if id(l) not in gone]
+    if gone:
+        d["blocks"] = [b for b in d["blocks"] if "lines" not in b or b["lines"]]
 
 
 def _closer(l, chars):
