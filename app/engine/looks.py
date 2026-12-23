@@ -113,7 +113,8 @@ def rules_apart(page, lines, taken):
             r = fitz.Rect(r.x0, top - 0.6 - r.height, r.x1, top - 0.6)
         if any(l["bbox"].y0 < r.y0 < l["bbox"].y1 + 3 and l["bbox"].x0 - 8 < r.x0 and r.x1 < l["bbox"].x1 + 8 for l in lines):
             continue
-        if not any(meet(r, q, 2.5) for q, _, _ in out):
+        # (a stronger piece of it is over a total)
+        if not any(meet(r, q, 2.5) and not (t > w * 1.8 and r.width < q.width - 30 and r.x0 > q.x0 + 30) for q, w, _ in out):
             out.append((r, t, color))
     return out
 
@@ -251,7 +252,9 @@ def blanks(page, lines, taken):
         if on and asks and not any(q is not r and abs(q.y0 - r.y0) < 1 and min(abs(q.x0 - r.x1), abs(q.x1 - r.x0)) < 2 for q, _, _ in rules):
             size = max(l["chars"][k][2]["size"] for l, k in on)
             a, b = min(l["chars"][k][1].x0 for l, k in on), max(l["chars"][k][1].x1 for l, k in on)
-            if b - r.x1 < 2 and a - r.x0 > -2:
+            at = sorted((l["chars"][k][1] for l, k in on), key=lambda q: q.x0)
+            # (two amounts far from each other: the line over their total)
+            if b - r.x1 < 2 and a - r.x0 > -2 and all(q.x0 - p.x1 < size * 3 for p, q in zip(at, at[1:])):
                 for l in {id(l): l for l, _ in on}.values():
                     own = [k for q, k in on if q is l]
                     for k in range(min(own), max(own) + 1):
@@ -799,6 +802,19 @@ def is_diagram(page, box):
             if len(row) > 2 and len({round(high(r) / 2) for r in row}) > 2 and len({(round(r.x0), round(r.y1)) for r in row}) == len(row):
                 return sum(map(abs, row)) > abs(box) * 0.3              # (not the skills of a curriculum in its strip)
     return False
+
+
+def is_pie(page, box):
+    """Is this drawing a pie chart: slices of more colours around one point?"""
+    tips = {}
+    for d in page.get_drawings():
+        lines = [i for i in d["items"] if i[0] == "l"]
+        if not d.get("fill") or not 0 < len(lines) < 4 or not any(i[0] == "c" for i in d["items"]) or len(lines) + sum(i[0] == "c" for i in d["items"]) < len(d["items"]) \
+                or not (box + (-2, -2, 2, 2)).contains(_shown(page, d["rect"])):
+            continue
+        for x, y in {(round(p.x), round(p.y)) for i in lines for p in i[1:3]}:
+            tips.setdefault((x, y), set()).add(tuple(round(v, 2) for v in d["fill"]))
+    return any(len(c) > 2 for c in tips.values())
 
 
 def even(span):

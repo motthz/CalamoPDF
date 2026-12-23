@@ -71,6 +71,10 @@
 - **Moduli da compilare**: in Word le righe da riempire restano al loro posto e non vanno a capo, le caselle da spuntare mantengono la distanza e i riquadri affiancati restano affiancati; le caselle scritte a parte dal testo tornano tra le parole. Traducendo o modificando un'etichetta, la riga da riempire si accorcia invece di uscire dal margine, e il testo non copre la casella dopo.
 - **Pagina web**: le parole seguite da più spazi non sono più allargate.
 - **Word**: le firme sotto un testo in colonne restano una accanto all'altra, e ogni riga di una tabella mantiene lo spessore e il colore della sua linea.
+- **Elenchi numerati tradotti o corretti**: nei PDF fatti da altri programmi (gestionali, siti) il numero di una voce
+  non si sposta più in mezzo al testo quando si cambia la riga prima.
+- **Word**: i grafici a torta restano con le loro scritte, le etichette con codice a barre stanno in una pagina, la
+  riga sopra un totale non diventa più uno spazio da compilare. **Excel**: «+20,9%» è un numero.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

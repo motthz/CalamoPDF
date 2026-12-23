@@ -322,7 +322,9 @@ def page_items(session, index, with_background=False):
         if not scan:
             pictures += [(r, _shot(page, r)) for r in LK.gauges(page, [b for b, _ in blocks] + trects)]
         said = [_shown(page, sp["bbox"]) for _, b in blocks for l in b["lines"] for sp in l["spans"] if sp["text"].strip()]
+        codes = [] if scan else _codes(page, trects, said)
         if not scan:
+            drawings += [(r + (-0.7, -0.7, 0.7, 0.7)) & R for r in codes if not any(r.intersects(t) for t in trects)]
             for r in [r for g in s.graphics(index) if g["kind"] == "vector" for r in [fitz.Rect(g["bbox"]) & R, *_held(page, fitz.Rect(g["bbox"]) & R, said)]]:
                 if (r.width >= 12 and r.height >= 12 and abs(r) < area * 0.5
                         and not any((r & tr).is_valid and not (r & tr).is_empty for tr in trects)
@@ -352,6 +354,10 @@ def page_items(session, index, with_background=False):
         for r in [] if scan else [fitz.Rect(g["bbox"]) for g in s.graphics(index) if g["kind"] == "vector"]:
             c = next((c for c in cells if not c["text"] and (fitz.Rect(c["bbox"]) + (0.4, 0.4, -0.4, -0.4)).contains(r)), None) if min(r.width, r.height) > 8 else None
             if c and abs(r) < abs(fitz.Rect(c["bbox"])) * 0.85 and not any(r.intersects(q) for q, _ in c.get("pictures", [])):
+                c.setdefault("pictures", []).append((r, _shot(page, r)))
+        for r in codes:
+            c = next((c for c in cells if (fitz.Rect(c["bbox"]) + (0.4, 0.4, -0.4, -0.4)).contains(r)), None)
+            if c and not any(r.intersects(q) for q, _ in c.get("pictures", [])):
                 c.setdefault("pictures", []).append((r, _shot(page, r)))
         pix = None
         if scan or with_background or drawings:
@@ -436,6 +442,25 @@ def _piece(written, box, spans):
     return None
 
 
+def _codes(page, tables, said):
+    """The bar codes drawn piece by piece, and the square ones in the cells of the tables: boxes."""
+    from .document import _shown
+    out = []
+    for d in PG.drawings(page):
+        r = _shown(page, d["rect"])
+        held = any(t.contains(r) and abs(r) < abs(t) * 0.2 for t in tables)
+        if not d.get("fill") or max(d["fill"]) > 0.4 or not held and not (r.height > 12 and r.width < r.height * 0.4):
+            continue
+        near, own = r + (-max(6, min(r.height * 0.2, 12)), -1, max(6, min(r.height * 0.2, 12)), 1), [r, len(d["items"]), abs(r), held]
+        if len(out) > 300:
+            return []
+        for q in [q for q in out if q[0].intersects(near) and (held or abs(q[0].y0 - r.y0) < 1 and abs(q[0].y1 - r.y1) < 1)]:
+            out.remove(q)
+            own = [own[0] | q[0], own[1] + q[1], own[2] + q[2], held]
+        out.append(own)
+    return [r for r, n, ink, _ in out if n > 14 and min(r.width, r.height) >= 12 and ink > abs(r) * 0.15 and not any(r.intersects(b) for b in said)]
+
+
 def _held(page, box, said):
     """The drawings in a frame that holds words too (the square code of a ticket, a little logo): their
     boxes, without the frame itself, the lines and the plain coloured parts. said: the boxes of the words."""
@@ -462,6 +487,12 @@ def _schemes(s, page, index, lines, tables):
     for g in s.graphics(index):
         r = fitz.Rect(g["bbox"]) & page.rect
         if g["kind"] != "vector" or r.width < 40 or r.height < 30 or abs(r) > abs(page.rect) * 0.8 or any(r.intersects(t) for t in tables):
+            continue
+        if any(q.intersects(r) for q in lines) and LK.is_pie(page, r):      # with what each slice is, written around it
+            box = r + (-1, -1, 1, 1)
+            for q in lines:
+                box |= q if q.width < r.width * 0.6 and q.intersects(r + (-q.height, -q.height, q.height, q.height)) else r
+            out.append(box)
             continue
         inside = [q for q in lines if abs(q & r) > abs(q) * 0.4]
         if inside and len(inside) < 12 and _measured(page, r, inside):

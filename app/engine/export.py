@@ -98,6 +98,14 @@ def _set(lines, W=None, left=0.0, right=None):
     return "right" if same(x1) else "left"
 
 
+def _bare_number(lines, sign, first):
+    """Is this the number of an item of a list, alone and without a dot, with the text of the item set in beside it?"""
+    left = first["bbox"][0]
+    return bool(re.fullmatch(r"\d{1,2}", _line_text(sign).strip())) and left - sign["bbox"][2] > first["spans"][0]["size"] * 0.4 and left - sign["bbox"][0] < 45 \
+        and re.match(r"\s*[^\W\d_]{2}", _line_text(first)) is not None \
+        and all(l is sign or abs(l["bbox"][0] - (left if l["spans"][0]["text"].strip()[:1].isalpha() else sign["bbox"][0])) < 1.5 for l in lines)
+
+
 def _paragraphs(b, upright):
     """The lines of a block of text as paragraphs: [[(what joins it to the one before, line)]].
     A new one starts at each item of a list, and where a line was ended before the margin
@@ -125,8 +133,9 @@ def _paragraphs(b, upright):
             if min(p[3], q[3]) - max(p[1], q[1]) >= 0.5 * h and q[0] >= p[2] - 2:       # the same row of the page
                 sign = l.get("sign") or bool(_mark.fullmatch(text.strip() + " "))          # (some boxes to tick on a row)
                 near = q[0] - (_ends([prev])[0][2] if sign else p[2]) <= h * (0.5 if sign or LK.odd(prev, l) else 0.9)
+                alone = alone or _bare_number(b["lines"], prev, l) and len(out[-1]) == 1
                 out[-1].append((" " if near and not (alone and len(out[-1]) == 1) else "\t", l))
-            elif own or l.get("item") or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or LK.BLANK.search(_line_text(prev)) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
+            elif own or l.get("item") or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or LK.BLANK.search(_line_text(prev)) or _mark.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) and not _bare_number(b["lines"], *(m for _, m in out[-1][:2])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
                 out[-1].append((" ", l))
@@ -240,7 +249,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         if mode == "left" and len(boxes) > 1 and any(all(abs(q[2] - e) < 0.7 for q in boxes[:-1]) for e in edges):
             mode = "justify"                        # two lines say little alone: as the other paragraphs of the page
         sign = _after_sign(lines[0][1]) if upright and mode in ("left", "justify") else None
-        hang = len(lines) > 1 and lines[1][0] == "\t" and (lines[0][1].get("sign") or _mark.match(_line_text(lines[0][1])))
+        hang = len(lines) > 1 and lines[1][0] == "\t" and (lines[0][1].get("sign") or _mark.match(_line_text(lines[0][1])) or _bare_number(b["lines"], lines[0][1], lines[1][1]))
         indent = x0 - left
         if mode in ALIGN:
             para.alignment = ALIGN[mode]
@@ -685,7 +694,16 @@ def _write_zone(word, zone, W, left, usable):
         if c is None:
             first.paragraph_format.line_spacing = Pt(1)
             continue
-        box, said = c["bbox"], [it["bbox"] for it in c["items"]]
+        box = c["bbox"]
+        # a line along the upper or lower side of a coloured strip (a row of a table) is its border
+        sides = {} if not c["fill"] or c["line"] or c.get("bar") else {
+            side: it for side, y in (("top", box.y0), ("bottom", box.y1)) for it in c["items"]
+            if it["kind"] == "rule" and not it.get("dots") and abs((it["bbox"][1] + it["bbox"][3]) / 2 - y) < 1.5 and it["bbox"][2] - it["bbox"][0] > box.width * 0.95}
+        if sides and any(it["kind"] == "text" for it in c["items"]):
+            c = dict(c, items=[it for it in c["items"] if not any(it is o for o in sides.values())])
+        else:
+            sides = {}
+        said = [it["bbox"] for it in c["items"]]
         x0, x1 = min(q[0] for q in said), max(q[2] for q in said)
         inner = 0 if c.get("right") else max(min(x0 - box.x0, 60), 0)
         part = cell._tc.get_or_add_tcPr()
@@ -694,6 +712,14 @@ def _write_zone(word, zone, W, left, usable):
             for side in ("top", "left", "bottom", "right"):
                 e, (thick, color) = OxmlElement("w:" + side), c.get("cap") if side == "top" and c.get("cap") else c["line"]
                 for n, v in (("val", "single"), ("sz", str(min(max(round(thick * 8), 2), 48))), ("space", "0"), ("color", _hex(color))):
+                    e.set(qn("w:" + n), v)
+                bdr.append(e)
+            part.append(bdr)
+        elif sides:
+            bdr = OxmlElement("w:tcBorders")
+            for side, it in sides.items():
+                e = OxmlElement("w:" + side)
+                for n, v in (("val", "single"), ("sz", str(min(max(round(it["width"] * 8), 2), 48))), ("space", "0"), ("color", _hex(it["color"]))):
                     e.set(qn("w:" + n), v)
                 bdr.append(e)
             part.append(bdr)
@@ -1109,6 +1135,19 @@ def _number_from(sec, start, pi):
         next(e for e in sec._sectPr if e.tag == qn("w:pgMar")).addnext(num)
 
 
+def _abreast(items):
+    """Pictures one beside the other, each a little higher or lower: from the left."""
+    items, k = list(items), 1
+    while k < len(items):
+        a, b = items[k - 1], items[k]
+        p, q = a["bbox"], b["bbox"]
+        if a["kind"] == b["kind"] == "image" and q[2] <= p[0] + 1 and min(p[3], q[3]) - max(p[1], q[1]) > min(p[3] - p[1], q[3] - q[1]) * 0.7:
+            items[k - 1], items[k] = b, a
+            k = max(k - 2, 0)
+        k += 1
+    return items
+
+
 def _write_items(word, items, W, left, usable, top, inside=False):
     """The things of a page one after the other, in a document or in a cell (inside) of a table:
     left and usable are the side and the width of the text, top is where it begins. Where on the
@@ -1126,7 +1165,7 @@ def _write_items(word, items, W, left, usable, top, inside=False):
     before = None                               # the text just written, if the last thing is text
     ruled = 0                                   # how many lines to write on, one after the other
     text_below, text_to = None, 0               # where the text just written ends, if the last thing is text
-    for it in items:
+    for it in _abreast(items):
         kind, bb = it["kind"], it["bbox"]
         space = max(bb[1] - last_bottom, 0)
         if kind == "text" and (before is None or len(it["block"]["lines"]) == 1) and bb[1] < last_bottom - 30 and it is not items[0]:
@@ -1199,7 +1238,9 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                 para.add_run(" ").font.size = Pt(1)
                 if gap is not None:
                     para.paragraph_format.space_before = gap
-                if bb[2] - bb[0] < usable * 0.9 or bb[0] - left > 5:
+                if not inside and bb[2] > left + usable + 12:       # longer than what is written (a label)
+                    para.paragraph_format.left_indent, para.paragraph_format.right_indent = Pt(max(bb[0] - left, -40)), Pt(max(left + usable - bb[2], -150))
+                elif bb[2] - bb[0] < usable * 0.9 or bb[0] - left > 5:
                     para.paragraph_format.left_indent = Pt(max(bb[0] - left, 0))
                     para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0 if inside else -60))
                 pf = para.paragraph_format          # (alike lines one after the other would be drawn together, as a frame)
@@ -1247,7 +1288,7 @@ def _write_items(word, items, W, left, usable, top, inside=False):
                 w = min(bb[2] - bb[0], usable)
                 if beside and min(beside[3], bb[3]) - max(beside[1], bb[1]) > (bb[3] - bb[1]) * 0.7 and bb[0] >= beside[2] - 1 and bb[2] - beside[0] < usable + 4:
                     para = word.paragraphs[-1]          # one beside the other
-                    if para.alignment == WD_ALIGN_PARAGRAPH.LEFT and bb[0] - beside[2] > 2:
+                    if para.alignment in (None, WD_ALIGN_PARAGRAPH.LEFT) and bb[0] - beside[2] > 2:
                         para.add_run("\t").font.size = Pt(4)
                         para.paragraph_format.tab_stops.add_tab_stop(Pt(bb[0] - left))
                         w = min(w, left + usable - bb[0] - 1)
@@ -1406,6 +1447,13 @@ def to_docx(session, path, progress=None):
             sec.top_margin, sec.bottom_margin = Pt(high), Pt(min(max(low * 0.5, 14), 40) if low >= 0 else 0)
             sec.left_margin, sec.right_margin, known = Pt(left), Pt(right), sec
             around = frame(doc[pi]) if not info["scan"] else None
+            grid = next((it["bbox"] for it in items if it["kind"] == "table" and it.get("cells") and it["bbox"][1] < high - 5), None)
+            if around and grid and max(abs(u - v) for u, v in zip(around[0], grid)) < 3:
+                around = None                       # (it is the border of a table as large as the page: a label)
+                sec.bottom_margin = Pt(max(min(sec.bottom_margin.pt, H - grid[3] - 6), 0))
+            if grid and not running:
+                high = max(grid[1], 0)
+                sec.top_margin = Pt(high)
             if around:
                 _page_frame(sec, around, size, (high, left, sec.bottom_margin.pt, right), pi + 1 < n and not frame(doc[pi + 1]))
             _number_from(sec, next((pi + v["number"] for v in running.values() if v["number"] is not None), pi + 1), pi)
@@ -1464,6 +1512,8 @@ def _cell(v):
         return float(amount) if dec else int(amount), f'"{other.group(2)}"#,##0' + ("." + "0" * dec if dec else "")
     euro, percent = "€" in s, s.endswith("%")
     t = re.sub(r"\s*€\s*|\s*%$", "", s)
+    plus = "+" if re.match(r"\+\d+([.,]\d+)*$", t) and (percent or euro or re.search(r"[.,]\d{1,2}$", t)) else ""       # +20,9% (not +39 0971…)
+    t = t[len(plus):]
     if re.fullmatch(r"-?\d{1,3}( \d{3})+(,\d+)?", t) and (euro or "," in t):
         t = t.replace(" ", ".")                 # thousands separated by spaces: 1 234,50
     m = re.fullmatch(r"(-?)(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d+))?", t)                 # 1.234,50
@@ -1475,11 +1525,12 @@ def _cell(v):
     dec = m.group(3) or ""
     val = float(f"{m.group(1)}{whole}.{dec or 0}")
     fmt = ("#,##0" if len(m.group(2)) > len(whole) or euro else "0") + ("." + "0" * len(dec) if dec else "")
+    signed = lambda f: f"+{f};-{f};{f}" if plus else f              # noqa: E731
     if percent:
-        return round(val / 100, 10), fmt + "%"
+        return round(val / 100, 10), signed(fmt + "%")
     if not dec:
         val = int(val)
-    return val, fmt + ' "€"' if euro else fmt if dec or "," in fmt else "General"
+    return val, signed(fmt + ' "€"') if euro else signed(fmt) if dec or "," in fmt else "General"
 
 
 def _layout_rows(page, ink_lines):

@@ -313,6 +313,26 @@ def _content(page, data):
     page.set_contents(x)
 
 
+def steady(page):
+    """Give every piece of text of the page its starting place, also the ones that begin where
+    their drawing does and do not say it: when MuPDF removes the text before one of these, it
+    moves its first letters by as much as the removed ones took."""
+    data = page.read_contents()
+    if not any(not re.search(rb"T[dDm*]", m) for m in re.findall(rb"(?<![^\s\])>])BT(?=[\s/])[^(<\[]*", data)):
+        return
+    out, last, at = [], 0, None
+    for t, a, b in _tokens(data):
+        if t == b"BT":
+            at = b
+        elif at is not None and t in (b"Tm", b"Td", b"TD", b"T*", b"ET"):
+            at = None
+        elif at is not None and t in (b"Tj", b"TJ", b"'", b'"'):
+            out += [data[last:at], b" 1 0 0 1 0 0 Tm "]
+            last, at = at, None
+    if out:
+        _content(page, b"".join(out) + data[last:])
+
+
 def only(page, boxes, flags):
     """Leave on the page no other text than the lines with these (displayed) boxes."""
     from .document import _shown

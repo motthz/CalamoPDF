@@ -171,6 +171,7 @@ def _redact(page, keep_links=True, **kw):
     if rot:
         page.set_rotation(0)
     try:
+        LIFT.steady(page)
         page.apply_redactions(**kw)
     finally:
         for x in theirs:
@@ -1765,7 +1766,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             # pieces side by side, on the same row: each stays where it is, however long
             cells = any(abs(b - a) < first["size"] * 0.5 for a, b in zip(rows, rows[1:]))
             if cells:
-                lh = min([b - a for a, b in zip(rows, rows[1:]) if b - a > first["size"]], default=first["size"] * 1.22) * size_ratio
+                inner = [b - a for a, b, st in zip(rows, rows[1:], starts[1:]) if old[st - 1] != "\n" and b - a > first["size"] * 0.6]
+                lh = min(inner or [b - a for a, b in zip(rows, rows[1:]) if b - a > first["size"]], default=first["size"] * 1.22) * size_ratio
             sets, frames = {}, []
             if (single or cells) and not style.get("align") and (not LIST_MARK.match(lines[0]["text"]) or single and brect.x0 > page.rect.width * 0.5 and lines[0]["text"].strip()[0] in "\u2013\u2014-"):
                 texts = [_shown(page, l["bbox"]) for o in self._text_blocks(page) if o.get("type") == 0 for l in o["lines"]]
@@ -1777,6 +1779,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             for k, part in enumerate(parts if cells else ()):
                 mine = [i for i, st in enumerate(starts) if part[0] <= st < (parts[k + 1][0] if k + 1 < len(parts) else len(old) + 1)]
                 if any(abs(rows[i] - rows[n]) < first["size"] * 0.5 for i in mine for n in range(len(rows)) if n not in mine):
+                    if len(mine) > 1 and part[3]["ink"].x0 == max(l["ink"].x0 for i, l in enumerate(lines) if i not in mine or i == mine[0]):
+                        until[part[0]] = brect.x1           # the words of an item, beside its number: they go on under themselves
                     continue
                 inside = min((r for r in (_shown(page, d["rect"]) for d in PG.drawings(page)) if r.contains(brect) and r.width < page.rect.width * 0.8), key=abs, default=None)
                 if inside or len(mine) > 1:

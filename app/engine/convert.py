@@ -18,6 +18,8 @@ import urllib.request
 import zipfile
 
 import pymupdf as fitz
+
+from . import lift as LIFT
 from .storage import file_error, gc, work_folder
 
 IMAGE_EXT = {"jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff", "webp"}
@@ -374,6 +376,7 @@ def _slice(doc, tall, n, sheet, area, breaks, links=()):
                 for b in lines:
                     if (middle(b) >= cut and b.y0 <= far) if above else (middle(b) < cut and b.y1 >= far):
                         p.add_redact_annot(fitz.Rect(b.x0, middle(b) - 0.5, b.x1, middle(b) + 0.5), fill=False)
+                LIFT.steady(p)
                 p.apply_redactions(images=0, graphics=0)
                 divide(other, some)
             return
