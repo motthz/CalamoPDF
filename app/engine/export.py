@@ -374,11 +374,16 @@ def _rule(para, width, color, side="bottom", alone=False, dots=False):
     for k, v in (("val", "dotted" if dots else "single"), ("sz", str(min(max(round(width * 8), 2), 48))), ("space", "2"), ("color", _hex(color))):
         low.set(qn("w:" + k), v)
     bdr.append(low)
-    if not alone:
-        between = OxmlElement("w:between")          # (alike paragraphs in a row show one line only, without it)
-        for k, v in low.attrib.items():
-            between.set(k, v)
-        bdr.append(between)
+    over = para._p.getprevious() if not alone else None
+    was = over.pPr.find(qn("w:pBdr")) if over is not None and over.tag == qn("w:p") and over.pPr is not None else None
+    was_low = was.find(qn("w:" + side)) if was is not None else None
+    if was_low is not None and dict(was_low.attrib) == dict(low.attrib):       # alike paragraphs in a row show one line only, without it
+        for b in (bdr, was):
+            if b.find(qn("w:between")) is None:
+                between = OxmlElement("w:between")
+                for k, v in low.attrib.items():
+                    between.set(k, v)
+                b.append(between)
     pr = para._p.get_or_add_pPr()
     if pr.find(qn("w:pBdr")) is not None:           # (it has a bar on its left)
         pr.find(qn("w:pBdr")).insert(0 if side in ("top", "left") else len(pr.find(qn("w:pBdr"))), low)

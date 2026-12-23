@@ -157,6 +157,12 @@ def _with_names(bands):
     return out
 
 
+def _signed(band):
+    """The lines to sign on side by side, each one with who signs there."""
+    rules, said = [it for it in band if it["kind"] == "rule"], [it for it in band if it["kind"] == "text"]
+    return len(rules) > 1 and len(rules) + len(said) == len(band) and len(said) == len(rules) == len(_columns(band)) and all(len(it["block"]["lines"]) < 3 for it in said)
+
+
 def _columns(items):
     """Items divided by the white strips down: [[item]], from the left."""
     out, reach = [], None
@@ -319,7 +325,7 @@ def arrange(items, boxes):
     faced = next((range(i, n) for i in range(len(bands)) for n in range(len(bands), i + 2, -1)
                   if len(_columns(bands[i])) == 2 and _facing(_columns([it for b in bands[i:n] for it in b]))), ())
     while k < len(bands):
-        go = None if k in faced else next((n for n in range(len(bands), k, -1) if _goes_on(_columns([it for b in bands[k:n] for it in b]))), None)
+        go = None if k in faced else next((n for n in range(next((n for n in range(k + 1, len(bands)) if _signed(bands[n])), len(bands)), k, -1) if _goes_on(_columns([it for b in bands[k:n] for it in b]))), None)
         if go:
             k = go
             continue
