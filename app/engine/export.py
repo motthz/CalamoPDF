@@ -308,12 +308,12 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
 def _goes_on(one, two):
     """Does the text at the foot of a column go on at the top of the next one?"""
     a, b = one["block"]["lines"], two["block"]["lines"]
-    if two["bbox"][1] > one["bbox"][3] - 40 or two["bbox"][0] < one["bbox"][2] or any(l["dir"][0] < 0.99 for l in a + b):
+    if two["bbox"][1] > one["bbox"][3] - min(40, (one["bbox"][3] - one["bbox"][1]) * 0.6) or two["bbox"][0] < one["bbox"][2] or any(l["dir"][0] < 0.99 for l in a + b):
         return False
     size = [l["spans"][k]["size"] for l, k in ((a[-1], -1), (b[0], 0))]
     said, then = _line_text(a[-1]).strip(), _line_text(b[0]).strip()
     return abs(size[0] - size[1]) < 0.3 and len(said) > 12 and said[-1] not in ".!?:;" and then[:1].islower() \
-        and not _mark.match(then) and _ends(a)[-1][2] > one["bbox"][2] - size[0] * 2
+        and not _mark.match(then) and (_ends(a)[-1][2] > one["bbox"][2] - size[0] * 2 or bool(re.search(r"(?:^|\s)(?:[Ii]l|[Ll][aeo]|[Gg]li|[Ii]|[Uu]n[ao]?|di|del|dell[aeo']|e|a|al|in|per|con|che|the|of|and|to)$", said)))
 
 
 def _put_together(word, k):
@@ -541,7 +541,14 @@ def _write_zone(word, zone, W, left, usable):
     """The parts of a page that stand side by side, or in a box: a table with a row, without lines
     but those of the boxes."""
     x, cols = zone["bbox"][0], []                   # [(width, cell or None for the space between two)]
-    cells = zone["cells"]
+    cells = list(zone["cells"])
+    for k, c in list(enumerate(cells))[1:][-1:]:    # an address against the right side: room for its longest line
+        last, q = cells[k - 1], c["bbox"]
+        if not any(o["fill"] or o["line"] for o in (last, c)) and all(it["kind"] == "text" and all(l["dir"][0] > 0.99 for l in it["block"]["lines"]) for it in c["items"]):
+            rows = [e for it in c["items"] for e in _ends(it["block"]["lines"])]
+            free = q.x0 - max(it["bbox"][2] for it in last["items"])
+            if len(rows) > 1 and _set(rows) == "right" and free > 30:
+                cells[k] = dict(c, bbox=q + (-min(free * 0.4, 40), 0, 0, 0), right=True)
     for c, then in zip(cells, cells[1:] + [None]):
         a, b = c["bbox"].x0, c["bbox"].x1
         boxed = [bool(q and (q["fill"] or q["line"])) for q in (c, then)]
@@ -575,7 +582,7 @@ def _write_zone(word, zone, W, left, usable):
             continue
         box, said = c["bbox"], [it["bbox"] for it in c["items"]]
         x0, x1 = min(q[0] for q in said), max(q[2] for q in said)
-        inner = max(min(x0 - box.x0, 60), 0)
+        inner = 0 if c.get("right") else max(min(x0 - box.x0, 60), 0)
         part = cell._tc.get_or_add_tcPr()
         if c["line"]:
             bdr = OxmlElement("w:tcBorders")
@@ -1335,7 +1342,9 @@ def _layout_rows(page, ink_lines):
     rows, cur, cy = [], [], None
     for w in items:
         mid = (w[1] + w[3]) / 2
-        if cy is None or abs(mid - cy) <= max(3, (w[3] - w[1]) * 0.45):
+        # (never two things one over the other: they are of two lines near something larger)
+        if cy is None or abs(mid - cy) <= max(3, (w[3] - w[1]) * 0.45) and not any(
+                min(w[2], q[2]) - max(w[0], q[0]) > 1 and abs(mid - (q[1] + q[3]) / 2) > min(w[3] - w[1], q[3] - q[1]) * 0.5 for q in cur):
             cur.append(w)
             cy = mid if cy is None else (cy + mid) / 2
         else:

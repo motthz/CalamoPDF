@@ -372,7 +372,10 @@ def _stripes(page, fills, drawn):
         if not (after and same(b, after)):          # the last row, if it is white
             end = b[0][1].y1
             foot = [w for w in words if end - 1 < w.y0 and w.y1 < end + (low - top) * 1.1 and a[0][1].x0 < w.x1 and w.x0 < max(c[1].x1 for c in a)]
-            if sum(any(c[1].x0 - 1 < w.x0 and w.x1 < c[1].x1 + 1 for w in foot) for c in b) > 1:
+            line = sorted((w for w in foot if w.y0 < min(q.y0 for q in foot) + 3), key=lambda w: w.x0)
+            steps = [v.x0 - w.x1 for w, v in zip(line, line[1:]) if any(w.x1 - 1 < c[1].x0 < v.x0 + 1 for c in b)]
+            # (the words of a sentence under the table are near to each other)
+            if sum(any(c[1].x0 - 1 < w.x0 and w.x1 < c[1].x1 + 1 for w in foot) for c in b) > 1 and max(steps, default=0) > line[0].height * 0.6:
                 # down to the line drawn under it, if there is one
                 line = min((d["rect"].y1 for d in drawn if d["rect"].height < 3 and end + 6 < d["rect"].y1 < end + (low - top) * 1.1 + 2
                             and d["rect"].width > (max(c[1].x1 for c in a) - a[0][1].x0) * 0.9), default=None)

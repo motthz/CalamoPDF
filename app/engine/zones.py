@@ -198,7 +198,10 @@ def _apart(cols):
     # what goes on for some lines beside something else (the thing sold and its price)
     from .export import _paragraphs
     flows = any(it["block"].get("lines") and len(_rows(it["block"]["lines"])) > len(_paragraphs(it["block"], True)) for c in cols for it in c)
-    return (any(odd) or flows) and sum(map(len, said)) > len(said)
+    # (a letterhead beside an address of twice its lines: near the rows, not on them)
+    own = lambda l: min(abs(foot(l) - foot(m)) for m in most)                   # noqa: E731
+    near = any(s is not most and 1 < len(s) <= len(most) - 2 and sum(own(l) > 1.2 for l in s) * 2 >= len(s) for s in said)
+    return (any(odd) or flows or near) and sum(map(len, said)) > len(said)
 
 
 def _rows(lines):

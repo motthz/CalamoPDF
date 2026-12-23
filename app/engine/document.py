@@ -136,7 +136,7 @@ def risen(spans):
     out = []
     for s in spans:
         off = base - s["origin"][1]
-        out.append(dict(s, rise=off, share=s["size"] / size) if s["size"] < size * 0.85 and size * 0.08 < abs(off) < size * 0.7 else s)
+        out.append(dict(s, rise=off, share=s["size"] / size) if s["size"] < size * (0.93 if off > size * 0.2 and s["text"].strip().isdigit() else 0.85) and size * 0.08 < abs(off) < size * 0.7 else s)
     return out, base
 
 
@@ -1213,7 +1213,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if not l["flows"] and len(lines) < 5 and lines[j + 1]["text"].strip()[:1].isupper() and not txt.endswith((",", ":", "-")) \
                     and len(set(slant[0])) == len(set(slant[1])) == 1 and slant[0][0] != slant[1][0]:
                 full = False                        # the lot of the goods, in italics under their name
-            if not l["flows"] and len(lines) < 5 and _OF_ADDRESS.match(lines[j + 1]["text"]):
+            if not l["flows"] and len(lines) < 5 and (_OF_ADDRESS.match(lines[j + 1]["text"]) or txt.endswith((".", "!", "?", "\u00bb", "\u201d", '"'))
+                                                      and re.match(r"\s*[\u2013\u2014]\s?[^\W\d_]", lines[j + 1]["text"])):      # (who said it)
                 full = False
             q, r = l["bbox"], lines[j + 1]["bbox"]
             if lines[j + 1].get("item") or raised_number(lines[j + 1]["spans"]) or not l["flows"] and r.x0 - q.x1 > high * (0.5 if set(colour[0]).isdisjoint(colour[1]) and heavy(l) != heavy(lines[j + 1]) else 1.5) and abs(l["spans"][-1]["origin"][1] - lines[j + 1]["spans"][0]["origin"][1]) < high * 0.35:

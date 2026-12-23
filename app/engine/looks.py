@@ -718,16 +718,25 @@ def fractions(page, lines, taken=()):
 def is_diagram(page, box):
     """Is this drawing with words in it a scheme, that says something only as it is seen? One with
     arrows or slanted lines (not a box, a table, a chart with its axes)."""
+    bars = []
     for d in page.get_drawings():
         r = _shown(page, d["rect"])
         if not (box + (-2, -2, 2, 2)).contains(r) or len(d["items"]) > 6:
             continue
+        if d.get("fill") and min(d["fill"]) < 0.95 and _solid(d) and min(r.width, r.height) > 3:
+            bars.append(r)
         lines = [i for i in d["items"] if i[0] == "l"]
         slanted = [i for i in lines if abs(i[1].x - i[2].x) > 1.2 and abs(i[1].y - i[2].y) > 1.2]
         if d["type"] == "s" and len(lines) == len(d["items"]) < 3 and any(abs(i[1] - i[2]) > 25 for i in slanted):
             return True
         if d.get("fill") and len(lines) == len(d["items"]) in (3, 4) and slanted and 3 < max(r.width, r.height) < 14:
             return True
+    # the bars of a chart: as wide as each other, on one line, each with its height (or the same lying down)
+    for flat, wide, high in ((lambda r: r.y1, lambda r: r.width, lambda r: r.height), (lambda r: r.x0, lambda r: r.height, lambda r: r.width)):
+        for one in bars:
+            row = [r for r in bars if abs(flat(r) - flat(one)) < 1 and abs(wide(r) - wide(one)) < 1.5]
+            if len(row) > 2 and len({round(high(r) / 2) for r in row}) > 2 and len({(round(r.x0), round(r.y1)) for r in row}) == len(row):
+                return sum(map(abs, row)) > abs(box) * 0.3              # (not the skills of a curriculum in its strip)
     return False
 
 
