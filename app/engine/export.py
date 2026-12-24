@@ -710,10 +710,10 @@ def _write_zone(word, zone, W, left, usable):
     cells = list(zone["cells"])
     for k, c in list(enumerate(cells))[1:][-1:]:    # an address against the right side: room for its longest line
         last, q = cells[k - 1], c["bbox"]
-        if not (c["fill"] or c["line"]) and all(it["kind"] == "text" and all(l["dir"][0] > 0.99 for l in it["block"]["lines"]) for it in c["items"]):
-            rows = [e for it in c["items"] for e in _ends(it["block"]["lines"])]
+        if not (c["fill"] or c["line"]) and any(it["kind"] == "text" for it in c["items"]) and all(it["kind"] == "image" or it["kind"] == "text" and all(l["dir"][0] > 0.99 for l in it["block"]["lines"]) for it in c["items"]):
+            rows = [e for it in c["items"] if it["kind"] == "text" for e in _ends(it["block"]["lines"])]
             free = q.x0 - (last["bbox"].x1 if last["fill"] or last["line"] else max(it["bbox"][2] for it in last["items"]))
-            if len(rows) > 1 and (_set(rows) == "right" or min(e[2] for e in rows) > left + usable - 2) and free > 30:
+            if len(rows) > 1 and all(it["kind"] == "text" for it in c["items"]) and (_set(rows) == "right" or min(e[2] for e in rows) > left + usable - 2) and free > 30:
                 cells[k] = dict(c, bbox=q + (-min(free * 0.4, 40), 0, 0, 0), right=True)
             elif free > 30 and q.x1 > left + usable - 3 and any(q.width - (e[2] - e[0]) < 3 for e in rows):       # (who signs, in the middle: as wide as the cell)
                 cells[k] = dict(c, bbox=q + (-6, 0, 6, 0))

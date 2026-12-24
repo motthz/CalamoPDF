@@ -1741,6 +1741,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             return "center"                                 # (the longest of some lines, that begins before all of them)
         if q.x0 < min((r.x0 for r in texts), default=0) + 1 or begin and not (begin == 1 and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in around) > 1):
             return "left"
+        # what is written just before a box, with nothing before it on its row (the final amount of a form)
+        if q.x0 > W * 0.25 and any(2 < x - q.x1 < 9 and y0 < q.y0 and y1 > q.y1 and y1 - y0 < q.height * 3.5 for x, y0, y1 in PG.bars(page)) \
+                and not any(r.x1 <= q.x0 + 1 and min(r.y1, q.y1) - max(r.y0, q.y0) > q.height * 0.5 for r in texts) and not any(by(r.x0, q.x0) and r != q for r in texts):
+            return "right"
         if any(by(r.x0 + r.x1, q.x0 + q.x1) and abs(r.x0 - q.x0) > 0.95 for r in near):
             return "center"
         if any(r.contains(q) and r.height < q.height * 4 and mid(q, r.x0, r.x1) < 2 and q.x0 - r.x0 > max(r.width * 0.08, 12) for r in (_shown(page, d["rect"]) for d in PG.seen(page))):

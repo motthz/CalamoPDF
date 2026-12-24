@@ -23,6 +23,14 @@ def panels(page, tables):
     half = lambda r: abs(r) < area * 0.85 and any(q.width > 60 and min(abs(q.x1 - r.x0), abs(q.x0 - r.x1)) < 1.5 and abs(q.y0 - r.y0) < 2 and abs(q.y1 - r.y1) < 2 for q in inks)    # noqa: E731
     words = None
 
+    def stub(r):
+        """A colour over the most of a page, with a white part beside it that has its own words (a ticket)."""
+        nonlocal words
+        if abs(r) > area * 0.85 or r.width > page.rect.width * 0.88 or r.height < page.rect.height * 0.85:
+            return False
+        words = [_shown(page, w[:4]) for w in page.get_text("words")] if words is None else words
+        return sum(w.x0 > r.x1 or w.x1 < r.x0 for w in words) > 2 and not any(w.x0 < r.x1 - 2 and w.x1 > r.x1 + 2 for w in words)
+
     def badge(r):
         """A little coloured square with two or more lines in it (the number of a day), alone in it."""
         nonlocal words
@@ -43,7 +51,7 @@ def panels(page, tables):
             and abs(min(w.x0 for w in some) - r.x0 - r.x1 + max(w.x1 for w in some)) < 4
     for d in PG.seen(page) + _four_sides(page) + _faded(page):
         r = _shown(page, d["rect"]) & page.rect
-        if r.is_empty or r.width < 30 or r.height < 14 or r.height < 24 and r.width < 150 and not (d.get("fill") and button(r)) or r.width < 60 and not d.get("color") and not badge(r) or abs(r) > area * 0.6 and not half(r):
+        if r.is_empty or r.width < 30 or r.height < 14 or r.height < 24 and r.width < 150 and not (d.get("fill") and button(r)) or r.width < 60 and not d.get("color") and not badge(r) or abs(r) > area * 0.6 and not half(r) and not stub(r):
             continue
         # (the frame around a table and its title is one, that of a table alone is a side of its cells)
         if any(abs(r & t) > abs(r) * 0.5 and not (r.x0 < t[0] - 2 and r.x1 > t[2] + 2 and r.y0 < t[1] - 12 and r.y1 > t[3] + 2) or abs(r & t) > 0 and not (r + (-1, -1, 1, 1)).contains(t) for t in tables):
@@ -183,7 +191,7 @@ def _box(d):
     pill = len(pts) > 40 and 14 < r.height < 40 and r.width > r.height * 2 and all(it[0] in ("c", "l") for it in d["items"]) and all(
         min(p.x - r.x0, r.x1 - p.x) < r.height * 0.52 or min(p.y - r.y0, r.y1 - p.y) < 0.6 for p in pts)
     if pill and d.get("fill"):
-        return d["fill"], None
+        return d["fill"], ((wide, d["color"]) if d.get("color") and wide else None)
     if len(pts) < 4 or max(far) > 3.5:
         return None, None
     # every side is there, not only a corner or two lines

@@ -667,7 +667,7 @@ class PdfToolsMixin:
             for w in reversed(row):
                 if x - w[2] > (far if not out else 12):
                     break
-                if w[4] in SIGNS:
+                if w[4] in SIGNS or out and re.fullmatch(r"\d{1,2}[./]\d{1,2}[./]\d{2,4}", w[4]):
                     break                           # the scissors, the box of a choice
                 out.insert(0, w[4])
                 x = w[0]
