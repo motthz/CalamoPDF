@@ -1762,6 +1762,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         by = lambda a, b: abs(a - b) < 0.9                                      # noqa: E731
         if any(0 < q.x0 - r.x1 < q.height * 1.6 and r.width < q.height * 0.6 and q.y0 + q.height * 0.2 < (r.y0 + r.y1) / 2 < q.y1 - q.height * 0.1 for r, _ in drawn_bullets(page)):
             return "left"                                   # (the item of a list, after its dot)
+        strips = [r for r in (_shown(page, d["rect"]) for d in PG.seen(page) if d.get("fill")) if r.height < q.height * 2.2 and (r + (0, -2, 0, 2)).contains(q)]
+        if any(r.width > q.width * 1.8 and 1 < q.x0 - r.x0 < 12 and r.x1 - q.x1 > (q.x0 - r.x0) * 4 for r in strips):
+            return "left"                                   # (at the beginning of a strip of colour)
         near = [r for r in texts if min(r.y1, q.y1) - max(r.y0, q.y0) < q.height * 0.3 and max(r.y0 - q.y1, q.y0 - r.y1) < q.height * 2.5
                 and r.x0 < q.x1 and r.x1 > q.x0]
         if any(0 <= q.y0 - r.y1 < q.height * 2 and 18 < r.width < page.rect.width * 0.4 and r.height > q.height * 1.5 and abs(r.x0 + r.x1 - q.x0 - q.x1) < 1.2 and abs(r.x0 - q.x0) > 1.5

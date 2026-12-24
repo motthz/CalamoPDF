@@ -1911,6 +1911,9 @@ def _layout_rows(page, ink_lines):
                 cells[-1].append(w)
         return cells
     starts = [c[0][0] for row in rows for c in divide(row)]
+    # (and where, in three rows or more, a word begins after a gap that is no space: lists close to each other, their numbers on the right)
+    gapped = [q[0] for row in rows for p, q in zip(row, row[1:]) if q[0] - p[2] > max(q[3] - q[1], 4) * 0.8 and re.search(r"\d[%€]?$", p[4]) and q[4][:1].isalpha()]
+    starts += [x for x in gapped if sum(abs(x - o) < 1 for o in gapped) > 2]
     cuts = [(p[-1][2] + q[0][0]) / 2 for row in rows for c in [divide(row)] for p, q in zip(c, c[1:]) if amount(p[-1]) and amount(q[0])]       # between two columns of numbers
     grid = [[(c[0][0], c[-1][2], LK.shown(" ".join(x[4] for x in c))) for c in divide(row, starts, cuts)] for row in rows]
     # (some short words in large letters, near to each other, and under each what it is: "20 min", "facile" over "tempo", "difficoltà")
