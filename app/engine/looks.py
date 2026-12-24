@@ -1135,7 +1135,10 @@ def is_diagram(page, box):
         for one in bars:
             row = [r for r in bars if abs(flat(r) - flat(one)) < 1 and abs(wide(r) - wide(one)) < 1.5]
             if len(row) > 2 and len({round(high(r) / 2) for r in row}) > 2 and len({(round(r.x0), round(r.y1)) for r in row}) == len(row):
-                return sum(map(abs, row)) > abs(box) * 0.3              # (not the skills of a curriculum in its strip)
+                room = box
+                if flat(fitz.Rect(0, 0, 1, 2)) == 2:                    # (the line they stand on may be much longer than them)
+                    room = fitz.Rect(min(r.x0 for r in row), min(r.y0 for r in row), max(r.x1 for r in row), row[0].y1)
+                return sum(map(abs, row)) > abs(room) * 0.3             # (not the skills of a curriculum in its strip)
     return False
 
 

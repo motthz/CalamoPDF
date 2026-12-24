@@ -1461,7 +1461,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 full = False                        # (the town of an address, the hours of another day)
             bold = [{bool(s["flags"] & 16 or "bold" in s["font"].lower()) for s in q["spans"] if s["text"].strip()} for q in (l, lines[j + 1])]
             if not l["flows"] and len(lines) < 5 and len(bold[0]) == 2 and bold[1] == {False} and heavy(dict(l, spans=[s for s in l["spans"] if s["text"].strip()][:1])) \
-                    and re.match(r"\s*\d+ [^\W\d_]", lines[j + 1]["text"]) and txt[-1:].isalpha() and not next(s["text"] for s in l["spans"] if s["text"].strip()).rstrip().endswith(":"):
+                    and re.match(r"\s*\d+ [^\W\d_]", lines[j + 1]["text"]) and txt[-1:].isalpha() and not next(s["text"] for s in l["spans"] if s["text"].strip()).rstrip().endswith((":", ".")):
                 full = False                        # a medicine, and under it how to take it ("1 tablet in the evening")
             if not l["flows"] and len(lines) < 7 and bold in ([{True}, {False}], [{False}, {True}]) and max(l["bbox"].width, lines[j + 1]["bbox"].width) < high * 14 \
                     and not re.match(r"\s*(?!(?:via|viale|piazza|corso|largo|contrada|c\.da|vico) [A-Z\d])[a-zà-ÿ]", lines[j + 1]["text"]) and not txt.endswith(("-", "\u2010")):
