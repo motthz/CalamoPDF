@@ -150,7 +150,7 @@ def _paragraphs(b, upright, edge=None):
                 near = not led and q[0] - (_ends([prev])[0][2] if sign else p[2]) <= h * (0.5 if sign or pieces > 3 or LK.odd(prev, l) or named or len(out[-1]) == 1 and re.fullmatch(r"\d{1,2}[:.]\d\d", _line_text(prev).strip()) else 0.9)     # (an hour, and what happens then)
                 alone = alone or not led and _bare_number(b["lines"], prev, l) and len(out[-1]) == 1
                 out[-1].append((" " if near and not (alone and len(out[-1]) == 1) else "\t", l))
-            elif own or n in days or l.get("item") or id(l) in voices or LK.aside(prev, l) or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or LK.BLANK.search(_line_text(prev)) or _mark.match(text) or LK.PHONE.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) and not _bare_number(b["lines"], *(m for _, m in out[-1][:2])) or len(b["lines"]) < 7 and LK.NEW_LINE.match(text) and wide < h * 26 or not prev.get("flows") and first < room - h * (0.2 if len(b["lines"]) == 2 else 0.5) and not LK.cut_word(_line_text(prev), text):
+            elif own or n in days or re.match(r"\s*IBAN\b[: ]*[A-Z]{2}\d", text) or l.get("item") or id(l) in voices or LK.aside(prev, l) or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or LK.BLANK.search(_line_text(prev)) or _mark.match(text) or LK.PHONE.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) and not _bare_number(b["lines"], *(m for _, m in out[-1][:2])) or len(b["lines"]) < 7 and LK.NEW_LINE.match(text) and wide < h * 26 or not prev.get("flows") and first < room - h * (0.2 if len(b["lines"]) == 2 else 0.5) and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
                 out[-1].append((" ", l))
@@ -1798,6 +1798,7 @@ def to_docx(session, path, progress=None):
 
 
 # --------------------------------------------------------------------------- Excel
+_TAKEN = re.compile(r"\((?:€\s?)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+,\d\d?)(\s?€)?\)")
 _COMMAS = re.compile(r"[-+\u2212]?\s?[\u20ac£$]?\s?[1-9]\d{0,2}(,\d{3})+\s?[\u20ac£$]?")
 
 
@@ -1824,7 +1825,7 @@ def _cell(v):
     if other and len(re.sub(r"\D", "", s)) < 16:
         dec, amount = len(other.group(3).partition(".")[2]), (other.group(1) + other.group(3)).replace(",", "")
         return float(amount) if dec else int(amount), f'"{other.group(2)}"#,##0' + ("." + "0" * dec if dec else "")
-    taken = re.fullmatch(r"\((?:€\s?)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+,\d\d?)(\s?€)?\)", s)      # (12.300), in brackets as in a balance sheet
+    taken = _TAKEN.fullmatch(s)                     # (12.300), in brackets as in a balance sheet
     if taken:
         val, fmt = _cell(taken[1] + (" €" if "€" in s else ""))
         return -val, f"{fmt};({fmt})"
@@ -1888,7 +1889,7 @@ def _layout_rows(page, ink_lines):
             items.append((w[0], w[1], w[0] + each * fitz.get_text_length(led[1], "helv", 10), w[3], led[1]))
         if led[2]:
             items.append((w[2] - each * fitz.get_text_length(led[2], "helv", 10), w[1], w[2], w[3], led[2]))
-    for w in [w for w in items if len(w[4]) == 1 and w[4].isupper()]:       # the big first letter of an article, and the rest of its word
+    for w in [w for w in items if re.fullmatch(r"[^\W\d_]['\u2019]?", w[4]) and w[4][0].isupper()]:       # the big first letter of an article, and the rest of its word
         rest = next((q for q in items if q[4][:1].islower() and 0 <= q[0] - w[2] < (w[3] - w[1]) * 0.35 and w[3] - w[1] > (q[3] - q[1]) * 1.6 and w[1] - 2 < (q[1] + q[3]) / 2 < (w[1] + w[3]) / 2 + 2), None)
         if rest:
             items = [q for q in items if q is not w and q is not rest] + [(w[0], rest[1], *rest[2:4], w[4] + rest[4])]
@@ -1933,11 +1934,14 @@ def _layout_rows(page, ink_lines):
                                                               or len(row) > 9 and sum(bool(re.search(r"[a-zà-ÿ]{4}", w[4])) for w in row) > 2):
             return [row]                            # (a line of a justified paragraph, its spaces wide)
         cells = [[row[0]]]
+        # (the letters of a receipt, all as wide: one space is as wide as a letter)
+        each = [(w[2] - w[0]) / len(w[4]) for w in row if len(w[4]) > 1]
+        letter = max(each) if len(each) > 1 and max(each) - min(each) < 0.02 * max(each) else 0
         prose = len(row) > 6 and sum(w[4].islower() for w in row) > len(row) * 0.5          # (two columns of an article)
         for k, w in enumerate(row[1:]):
             h, gap = max(w[3] - w[1], 4), w[0] - cells[-1][-1][2]
             # (a narrow gap too, where other rows begin a cell)
-            if phone(cells[-1][-1], w):
+            if phone(cells[-1][-1], w) or gap < letter * 1.4:
                 cells[-1].append(w)
             elif gap > h * 1.2 or gap > h * 0.4 and not (prose and all(gap * 0.65 < q for q in gaps[max(k - 1, 0):k] * (len(cells[-1]) > 1) + gaps[k + 1:k + 2]) and gap < 1.3 * max([gaps[max(k - 1, 0)], *gaps[k + 1:k + 2]])) and sum(abs(x - w[0]) < 1.5 for x in starts) > 1 \
                     or gap > h * 0.4 and (amount(w) and amount(cells[-1][-1]) or len(row) < 13 and len(cells[-1]) > 1 and re.search(r"\d$", cells[-1][-2][4]) and both(cells[-1][-1], w) or sum(cells[-1][-1][2] < x < w[0] for x in cuts) > 1):
@@ -2108,10 +2112,14 @@ def to_xlsx(session, path, progress=None):
                 and all(t[-1] in "05" for t in day) and not any(re.fullmatch(r"\d+\.\d\d", t) for t in said if t not in day):
             hours, said = True, day
         english = _english(rows)
+        # (where one amount is in brackets, "(1.201)", so are the small ones: "(58)" is less than zero)
+        taken = any(_TAKEN.fullmatch(str(val or "").strip()) for row in rows for val in row)
         for ri, row in enumerate(rows, start=1):
             for ci, val in enumerate(row, start=1):
                 val = str(val).replace(",", ".") if english and _COMMAS.fullmatch(str(val or "").strip()) and not re.search(r"[£$]", str(val)) else val
                 v, fmt = _cell(val) if not (hours and str(val).strip() in said) else (str(val).strip(), "@")
+                if taken and isinstance(v, str) and re.fullmatch(r"\(\d{1,3}\)", v):
+                    v, fmt = -int(v[1:-1]), "0;(0)"
                 if ci in codes and isinstance(v, (int, float)) and str(val).strip().isdigit():
                     v, fmt = str(val).strip(), "@"
                 c = ws.cell(row=ri, column=ci, value=v)

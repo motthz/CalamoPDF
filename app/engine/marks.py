@@ -356,7 +356,7 @@ def tables(page):
                 break
     drawn += feet
     known = [_total_under(page, _notes_across(page, _entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _outer_sides(page, _rows_under(page, _cells_of_lines(page, t, drawn), drawn, found)))))))), found)
-             for t in map(_without_tab, found) if _closed(t, drawn + more) and not _plotted(page, t, drawn) and not _stuck_on(page, t, drawn)]
+             for t in map(_without_tab, found) if _closed(t, drawn + more) and not _plotted(page, t, drawn) and not _stuck_on(page, t, drawn) and not _framed(page, t)]
     more_ = [_names_in_boxes(page, t) for t in _ruled(page, drawn, known)]
     if known and more:                              # (a table with a line under each row, of which only some coloured rows were found)
         for t in _ruled(page, drawn, []):
@@ -422,6 +422,18 @@ def _plotted(page, t, drawn):
             return True
     points = [d for d in inside if d.get("fill") and 1.5 < d["rect"].width < 12 and 1.5 < d["rect"].height < 12]
     return len(points) > 2 and len({(round(d["rect"].x0), round(d["rect"].y0)) for d in points}) > 2 and not page.get_text("text", clip=box + (2, 2, -2, -2)).strip()
+
+
+def _framed(page, t):
+    """Are these the cards of a catalogue, one under the other, each with the ground of its picture set in from the side: one
+    column of texts, and only slivers without a word at its two sides?"""
+    rows = [[c for c in r.cells if c] for r in t.rows]
+    if t.col_count != 3 or len(rows) < 3:
+        return False
+    slim = [c for r in rows for c in r if c[2] - c[0] < 14]
+    if len(slim) < 2 or any(sum(c[2] - c[0] >= 14 for c in r) != 1 for r in rows) or sum(len(r) > 1 for r in rows) > len(rows) * 0.5:
+        return False
+    return not any(c[0] < (w[0] + w[2]) / 2 < c[2] and c[1] < (w[1] + w[3]) / 2 < c[3] for w in page.get_text("words") for c in slim)
 
 
 def _stuck_on(page, t, drawn):

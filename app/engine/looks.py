@@ -729,13 +729,14 @@ def with_initials(blocks):
     say = lambda l: "".join(s["text"] for s in l["spans"]).strip()      # noqa: E731
     gone, new = set(), {}
     for _, big in lines:
-        if len(say(big)) != 1 or not say(big).isupper():
+        if not re.fullmatch(r"[^\W\d_]['\u2019]?", say(big)) or not say(big)[0].isupper():
             continue
         r, high = big["bbox"], size(big)
         beside = [(k, l) for k, l in lines if l is not big and 1.8 < high / size(l) < 9 and -1 < l["bbox"][0] - r[2] < high * 0.35
                   and r[1] - high * 0.2 < (l["bbox"][1] + l["bbox"][3]) / 2 < r[3]]
         first = min(beside, key=lambda t: t[1]["bbox"][1], default=None)
-        rows = [l for k, l in lines if first and k == first[0] and l is not big and abs(l["bbox"][0] - first[1]["bbox"][0]) < 2
+        # (the lines far from each other are a block each)
+        rows = [l for k, l in lines if first and l is not big and l["bbox"][1] > first[1]["bbox"][1] - 1 and size(l) < high / 1.8 and abs(l["bbox"][0] - first[1]["bbox"][0]) < 2
                 and (l["bbox"][1] + l["bbox"][3]) / 2 < r[3] + size(l)]
         if len(rows) < 2 or not re.match(r"['\u2019]?[^\W\d_]", say(first[1])):
             continue

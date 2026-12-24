@@ -129,7 +129,7 @@ _IN_DISC = re.compile(r"\s*\d{1,2} +(?=\S)")
 # a word cut short, after which a sentence goes on: "difesa dall'avv. | Pasquale Dilena"
 _SHORT = re.compile(r"(?:^|[\s'\u2019(])(?i:avv|dott|prof|ing|arch|geom|rag|sigg?|artt?|pagg?|nn?|cfr|es|ill|on|mons)\.(?:(?:ssa|ra|mo|ma)\.?)?$|(?:^|\s)(?:sig|dott|prof)\.(?:ssa|ra)$")
 _TO_STREET = re.compile(r"(?i)\s(c\.da|via|viale|piazza|p\.za|corso|largo|contrada|vico)$")
-_OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|Codice fiscale|[Tt]el[.:]|PEC[ :]|[Ee]-?mail[ :]|\+\d{1,3}[ \d./-]{6,})")
+_OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|IBAN\b|Codice fiscale|[Tt]el[.:]|PEC[ :]|[Ee]-?mail[ :]|\+\d{1,3}[ \d./-]{6,})")
 LIST_MARK = re.compile(r"\s*(?!P\.\s?IVA|C\.\s?F\.|[npv]\.\s+[A-Z]{0,3}\d)(\d{1,3}[.)]|\[\d{1,3}\]|[A-Za-z][.)]|(?:x{0,3}(?:ix|iv|vi{1,3}|i{2,3})|x{2,3})[.)]|[•·▪◦‣●○■▷▶▸►➢➤✓✔❖➔\u2610\u2611\u2612\uf0a7\uf0b7–-])\s")
 
 
@@ -1320,7 +1320,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             ra, a = tops[i]
             tight = max(2, _shown(page, a["lines"][-1]["bbox"]).height * 0.35)          # lines close to each other
             k = next((k for k in range(i + 1, len(tops)) if ra.y1 - tight < tops[k][0].y0 < ra.y1 + 30
-                      and tops[k][0].x0 < ra.x1 and tops[k][0].x1 > ra.x0 and self._continues(page, a, tops[k][1], written, dots)), None)
+                      and tops[k][0].x0 < ra.x1 and (tops[k][0].x1 > ra.x0 or self._under_initial(
+                          [_shown(page, l["bbox"]) for l in a["lines"]], [_shown(page, l["bbox"]) for l in tops[k][1]["lines"]], written)) and self._continues(page, a, tops[k][1], written, dots)), None)
             if k is None:
                 i += 1
                 continue
@@ -1362,6 +1363,14 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             return False
         p, q, word = la[-1]["bbox"], lb[0]["bbox"], (lb[0]["text"].split() or [""])[0]
         return p.width > size * 8 and p.x1 + q.width * (len(word) + 1) / max(len(lb[0]["text"]), 1) > max(r.x1 for r in first + rest if r.x1 < p.x1 + size * 8) - size * 0.3
+
+    @staticmethod
+    def _under_initial(a, b, written):
+        """Are the lines a beside the big first letter of an article, and the lines b under it?"""
+        last, first = a[-1], b[0]
+        return len(a) > 1 and last.height < last.x0 - first.x0 < last.height * 7 and max(r.x0 for r in a) - min(r.x0 for r in a) < 1 \
+            and all(abs(r.x0 - first.x0) < 1.5 for r in b) \
+            and any(abs(n.x0 - first.x0) < last.height * 0.6 and n.x1 < last.x0 + 1 and n.height > last.height * 1.8 and n.y0 < a[0].y1 and last.y0 < n.y1 < first.y1 for n in written)
 
     def _continues(self, page, a, b, written=(), dots=()):
         """Is block b the rest of the paragraph a? written: the boxes of the lines of the page."""
@@ -1417,6 +1426,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if hangs:
             return True
         A, B, wide = last["bbox"], first["bbox"], max(ra.width, rb.width)
+        if first["text"][:1].islower() and A.x1 > max(ra.x1, rb.x1) - size * 6 and self._under_initial([l["bbox"] for l in la], [l["bbox"] for l in lb], written):
+            return True
         # what two names on the left are about, a line each
         names = [n for n in written if 2 < min(A.x0, B.x0) - n.x1 < 120 and n.width < wide * 0.6]
         if any(abs(n.y1 - A.y1) < 1.5 and abs(m.y1 - B.y1) < 1.5 and abs(n.x0 - m.x0) < 1.5 for n in names for m in names):
@@ -1881,7 +1892,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in texts) > 1:
             return "right"                                  # (the name of the column, as long as the amount under it)
         first = q.x0 < W * 0.2 and sum(by(r.x0, q.x0) and r != q for r in texts) > 4       # (where most lines of the page begin: a name under it is centred by chance)
-        if not first and sum(abs(r.x0 + r.x1 - q.x0 - q.x1) < 2.6 and abs(r.x0 - q.x0) > 1.5 for r in near) > 1:
+        alike = [r for r in near if abs(r.x0 + r.x1 - q.x0 - q.x1) < 2.6 and abs(r.x0 - q.x0) > 1.5]
+        # (two items of a list under a price begin together, whatever their length)
+        alike = [r for r in alike if not begin or not any(abs(r.x0 - o.x0) < 0.3 and abs(r.x1 - o.x1) > 0.7 for o in alike)]
+        if not first and len(alike) > 1:
             return "center"                                 # (the longest of some lines, that begins before all of them)
         if not first and len(near) > 1 and all(by(r.x0 + r.x1, q.x0 + q.x1) for r in near) and any(abs(r.x0 - q.x0) > 5 for r in near):
             return "center"                                 # (one of them is as long as this by chance)

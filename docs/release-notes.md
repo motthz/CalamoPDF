@@ -201,6 +201,10 @@
 - **Word**: un importo largo quasi quanto la sua cella non va più a capo a metà (350,0 e 0 sotto).
 - **Word**: di due tabelle una sotto l'altra, larghe quasi uguali, la prima non perde più la riga di destra.
 - **Excel**: in un foglio scritto all'inglese 1,650 è milleseicentocinquanta, e non 1,65.
+- **Word ed Excel**: le schede di un catalogo con una figura dentro non diventano una tabella; la riga di un IBAN non si unisce a quella sopra.
+- **Excel**: le parole di uno scontrino, scritto con lettere tutte larghe uguali, non finiscono in celle diverse.
+- **Grande lettera iniziale**: «C'», «L'» e simili restano uniti alla loro parola, e l'ultima riga sotto la lettera segue il paragrafo quando si traduce o si modifica.
+- **Bilanci in Excel**: anche i piccoli importi tra parentesi, come «(58)», diventano numeri negativi.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.
