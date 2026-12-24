@@ -356,7 +356,7 @@ def tables(page):
                 break
     drawn += feet
     known = [_total_under(page, _notes_across(page, _entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _outer_sides(page, _rows_under(page, _cells_of_lines(page, t, drawn), drawn, found)))))))), found)
-             for t in map(_without_tab, found) if _closed(t, drawn + more) and not _plotted(page, t, drawn) and not _stuck_on(page, t, drawn) and not _framed(page, t)]
+             for t in map(_without_tab, found) if _closed(t, drawn + more) and not _apart(t) and not _plotted(page, t, drawn) and not _stuck_on(page, t, drawn) and not _framed(page, t)]
     more_ = [_names_in_boxes(page, t) for t in _ruled(page, drawn, known)]
     if known and more:                              # (a table with a line under each row, of which only some coloured rows were found)
         for t in _ruled(page, drawn, []):
@@ -447,6 +447,12 @@ def _stuck_on(page, t, drawn):
     out = [r for r in grounds if r.intersects(big) and r not in big + (-0.5, -0.5, 0.5, 0.5) and abs(r) < abs(big) * 0.35]
     words = [fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) for w in page.get_text("words") if fitz.Rect(w[:4]).intersects(t.bbox)]
     return len(out) == 1 and all(p in out[0] for p in words)
+
+
+def _apart(t):
+    """Is it not a table, but some pictures and coloured boxes in rows, with white between them (the goods of a price list)?"""
+    pairs = [q[0] - p[2] for row in t.rows for p, q in zip(row.cells, row.cells[1:]) if p and q]
+    return len(pairs) > 1 and sum(gap > 9 for gap in pairs) > len(pairs) / 2
 
 
 def _closed(t, drawn):

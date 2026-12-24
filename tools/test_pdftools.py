@@ -8681,6 +8681,33 @@ def t_slide_shapes_lists_and_totals():
     ok("moduli: la linea sopra i totali non è un campo", not got, got)
 
 
+def t_price_list_with_pictures():
+    """Goods in boxes with a picture each, one with a coloured notice: not a table (Excel lost the third column of goods)."""
+    from openpyxl import load_workbook
+    from engine import export
+    d = fitz.open()
+    page = d.new_page()
+    page.insert_text((48, 55), "Ceramiche, listino 2030", fontsize=14)
+    names = ("Tazza Basento", "Piatto Vulture", "Brocca Agri", "Ciotola Sinni", "Vaso Bradano", "Portauovo Noce")
+    for k, name in enumerate(names):
+        x, y = 48 + k % 3 * 169, 68 + k // 3 * 100
+        page.draw_rect((x, y, x + 161, y + 92), color=(0.84, 0.83, 0.82), width=0.75, radius=0.05)
+        page.draw_rect((x + 6.5, y + 6.5, x + 154, y + 44), color=None, fill=(0.9, 0.9, 0.89))
+        if k in (1, 5):
+            page.draw_rect((x + 128, y + 6.5, x + 154, y + 17), color=None, fill=(0.86, 0.15, 0.15))
+            page.insert_text((x + 131, y + 15), "-20%", fontsize=7, color=(1, 1, 1))
+        page.insert_text((x + 6.5, y + 57), name, fontsize=8, fontname="hebo")
+        page.insert_text((x + 6.5, y + 78), "14,00 euro", fontsize=11)
+        if k == 1:
+            page.draw_rect((x + 6.5, y + 78.5, x + 37, y + 79.3), color=None, fill=(0.47, 0.44, 0.42))        # (the old price, crossed out)
+    page.insert_text((48, 273), "Spedizione 7,90 euro in Italia, gratis sopra 80 euro. Le crepe del gres sono naturali.", fontsize=7)
+    s = Session()
+    s.open_bytes(d.tobytes(), "a.pdf")
+    export.to_xlsx(s, P("listino.xlsx"))
+    said = " ".join(str(c.value) for ws in load_workbook(P("listino.xlsx")) for r in ws.iter_rows() for c in r if c.value is not None)
+    ok("Excel: un listino con le foto, tutti i prodotti", all(n in said for n in names), said)
+
+
 def t_gray_form_and_heads():
     """A form in black and white has no colours in its fields; the names of the columns are not titles."""
     d = fitz.open()
@@ -10035,6 +10062,7 @@ for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conver
               ("migliaia con la virgola", t_thousands_with_a_comma),
               ("schede con una figura rientrata e IBAN", t_cards_with_a_picture_set_in),
               ("scontrino in Excel", t_receipt_in_excel),
+         ("listino con le foto", t_price_list_with_pictures),
          ("schemi, elenchi e totali", t_slide_shapes_lists_and_totals),
          ("titolo lungo sopra le colonne", t_long_title_near_the_heads),
          ("biglietto scuro in Word", t_dark_ticket),
