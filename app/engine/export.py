@@ -543,7 +543,10 @@ def _page_frame(sec, frame, size, margins, first):
         bdr.set(qn("w:display"), "firstPage")
     for side, room in zip(("top", "left", "bottom", "right"), margins):
         e = OxmlElement("w:" + side)
-        for k, v in (("val", "double" if double else "single"), ("sz", str(min(max(round(width * 8), 2), 96))),
+        # (the names go from the top down and from left to right, not from the outside in)
+        thin = (double == "thin") == (side in ("top", "left"))
+        style = ("thinThickSmallGap" if thin else "thickThinSmallGap") if double in ("thin", "thick") else "double" if double else "single"
+        for k, v in (("val", style), ("sz", str(min(max(round(width * 8), 2), 96))),
                      ("space", str(round(min(max(far[side] if page else room - far[side], 0), 31)))), ("color", _hex(color))):
             e.set(qn("w:" + k), v)
         bdr.append(e)

@@ -1315,6 +1315,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         # a line that Calamo wrote again can have a font that is only like the others
         if F.family_key(sa["font"]) != F.family_key(sb["font"]) and (len(la) + len(lb) < 3 or not first["text"][:1].islower()):
             return False
+        heavy = [{bool(s["flags"] & 16 or "bold" in s["font"].lower()) for s in l["spans"] if s["text"].strip()} for l in (last, first)]
+        if heavy == [{True}, {False}] and text[-1] != "," and abs(last["bbox"].x0 + last["bbox"].x1 - first["bbox"].x0 - first["bbox"].x1) < 2 and abs(last["bbox"].x0 - first["bbox"].x0) > size:
+            return False                            # (the name of a course, in the middle, and under it the law it is held by)
         if _OF_ADDRESS.match(first["text"]) and abs(last["bbox"].x0 - first["bbox"].x0) > 2:
             return False                            # (the letterhead of a school: its address and, under it, its e-mail)
         begin = [l["bbox"].x0 for l in la + lb]
@@ -1422,7 +1425,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 full = False                        # a title and what is under it
             if not l["flows"] and heavy(l) and not heavy(lines[j + 1]) and lines[j + 1]["text"].strip()[:1].isupper() and not txt.endswith((":", ",")):
                 full = False
-            if not l["flows"] and len(lines) == 2 and heavy(l) and not heavy(lines[1]) and max(l["bbox"].width, lines[1]["bbox"].width) < high * 20 and not txt.endswith((":", ",")):
+            if not l["flows"] and len(lines) == 2 and heavy(l) and not heavy(lines[1]) and max(l["bbox"].width, lines[1]["bbox"].width) < high * (
+                    30 if abs(middle[0] - middle[1]) < 1.5 and abs(l["bbox"].x0 - lines[1]["bbox"].x0) > high else 20) and not txt.endswith((":", ",")):
                 full = False                        # the name of a thing, and what it is under it
             slant, colour = ([[s[k] & 2 if k == "flags" else s[k] for s in q["spans"] if s["text"].strip()] for q in (l, lines[j + 1])] for k in ("flags", "color"))
             if not l["flows"] and txt.endswith((".", "!", "?", ")")) and lines[j + 1]["text"].strip()[:1].isupper() and all(slant) \

@@ -138,9 +138,9 @@ def _four_sides(page):
     return out
 
 
-def _between_lines(page):
+def _between_lines(page, most=260):
     """A word or two between a line over them and one under them, just as long (the day in an invitation): panels()
-    with these two sides only, "open". Not the rows of a table: there the lines are more."""
+    with these two sides only, "open". Not the rows of a table: there the lines are more. most: how wide they may be."""
     from .document import _shown
     flat = [(_shown(page, d["rect"]), d) for d in PG.seen(page, True)]
     flat = [(r, max(r.height, (d.get("width") or 0) if d.get("color") else 0), d.get("fill") or d.get("color")) for r, d in flat if r.height < 3 and r.width > 40 and (d.get("fill") or d.get("color"))]
@@ -149,7 +149,7 @@ def _between_lines(page):
         return out
     for r, thick, color in flat:
         same = [q for q in flat if abs(q[0].x0 - r.x0) < 1 and abs(q[0].x1 - r.x1) < 1]
-        if len(same) != 2 or r.width > 260 or same[0][2] != same[1][2] or not 14 < same[1][0].y0 - r.y1 < 45 or same[0][0] != r:
+        if len(same) != 2 or r.width > most or same[0][2] != same[1][2] or not 14 < same[1][0].y0 - r.y1 < 45 or same[0][0] != r:
             continue
         box = fitz.Rect(r.x0, r.y0, r.x1, same[1][0].y1)
         words = [_shown(page, w[:4]) for w in page.get_text("words")] if words is None else words
@@ -183,7 +183,8 @@ def in_two(page):
 
 
 def frame(page):
-    """The frame drawn around the whole page (a certificate): (box, thickness, colour, is it double?) or None."""
+    """The frame drawn around the whole page (a certificate): (box, thickness, colour, is it double?) or None. Double: True, or
+    "thin" when the line inside is much thinner than the one outside, "thick" when it is much thicker."""
     from .document import _shown
     found = []
     for d in PG.seen(page):
@@ -195,7 +196,9 @@ def frame(page):
     if not found:
         return None
     found.sort(key=lambda f: -abs(f[0]))
-    return (*found[0], any(found[0][0].contains(f[0]) and 0.5 < f[0].x0 - found[0][0].x0 < 8 for f in found[1:]))
+    out, wide = found[0][0], found[0][1]
+    inner = next((f[1] for f in found[1:] if out.contains(f[0]) and 0.5 < f[0].x0 - out.x0 < 8 + max(wide - 1, 0)), None)
+    return (*found[0], bool(inner) and ("thin" if inner < wide * 0.4 else "thick" if inner > wide * 2.5 else True))
 
 
 def _one_thicker(d):

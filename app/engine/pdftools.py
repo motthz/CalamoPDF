@@ -929,7 +929,7 @@ class PdfToolsMixin:
         whole = [h for h in whole if len(led) < 2 or h not in led]
         # (nor the ones over and under a word, nor the empty corner beside the coloured names of the columns)
         from .zones import _between_lines
-        twins = [p["bbox"] for p in _between_lines(page)]
+        twins = [p["bbox"] for p in _between_lines(page, page.rect.width)]
         whole = [h for h in whole if not any(abs(h[0] - q.x0) < 1.5 and abs(h[1] - q.x1) < 1.5 and q.y0 - 1.5 < h[2] < q.y1 + 1.5 for q in twins)
                  and sum(abs(q.y1 - h[2]) < 1.5 and q.x0 > h[1] - 1.5 and q.height > 14 for q in names) < 2]
         ends = [(h[0], heads(*h)) for h in whole]
@@ -967,7 +967,10 @@ class PdfToolsMixin:
 
         for k, (kind, c, name) in enumerate(cands):
             if not name:                            # the box of a cell far from its name
-                cands[k] = kind, c, next((n for r, n in cells if n and fitz.Point((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2) in r), "")
+                # (or the next line of an answer, with nothing written between it and the line above)
+                above = next((n for q, r, n in reversed(cands[:k]) if q == kind == "text" and n and abs(r.x0 - c.x0) < 3 and abs(r.x1 - c.x1) < 3 and 8 < c.y1 - r.y1 < 45
+                              and not any(w[0] < c.x1 and w[2] > c.x0 and r.y1 < (w[1] + w[3]) / 2 < c.y1 for w in words)), "")
+                cands[k] = kind, c, next((n for r, n in cells if n and fitz.Point((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2) in r), "") or above
         cands += [("text", r, name or label_left(r, 160)) for r, name in cells if not any(fitz.Point((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2) in r for _, c, _ in cands)]
 
         out = []
