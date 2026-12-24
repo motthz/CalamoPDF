@@ -177,6 +177,8 @@
 - **Excel: rendiconti a parti colorate**: una tabella con una linea sotto ogni riga e solo alcune righe colorate si esporta
   tutta (prima le prime righe potevano mancare). Lo stesso per il totale sotto l'ultima linea e per le righe bianche fra
   due parti colorate, quando stanno nelle colonne della tabella.
+- **Questionari**: i cerchietti piccoli da scegliere nelle colonne di una tabella non spariscono più in Word ed Excel e
+  diventano campi; le risposte su una riga restano insieme.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

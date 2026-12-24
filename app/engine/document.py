@@ -433,6 +433,33 @@ def _whole_rows(page, blocks):
     return out
 
 
+def _choices(page, blocks):
+    """The answers to choose from on a row, each after its circle or its box, are one block: not the first of them with the
+    question over them and the others alone."""
+    from .looks import drawn_bullets
+    if page.rotation:
+        return blocks
+    rows = {}
+    for r, sign in drawn_bullets(page):
+        if sign in "○●☐☑☒":
+            rows.setdefault(round((r.y0 + r.y1) / 2), []).append(r)
+    box = lambda ls: (min(l["bbox"][0] for l in ls), min(l["bbox"][1] for l in ls), max(l["bbox"][2] for l in ls), max(l["bbox"][3] for l in ls))      # noqa: E731
+    for y, marks in rows.items():
+        on = lambda l: l["dir"][0] > 0.99 and l["bbox"][1] < y < l["bbox"][3]          # noqa: E731,B023
+        after = lambda l: on(l) and any(0 < l["bbox"][0] - r.x1 < 9 for r in marks)     # noqa: B023,E731
+        part = [k for k, b in enumerate(blocks) if b.get("type") == 0 and any(map(after, b["lines"]))]
+        if len(marks) < 2 or len(part) != 2:
+            continue
+        a, b = (blocks[k] for k in part)
+        # (only those: the last row of the first block, all of the second)
+        mine = [l for l in a["lines"] if on(l)]
+        rest = [l for l in a["lines"] if not on(l)]
+        if rest and mine and all(map(after, mine + b["lines"])) and max(l["bbox"][3] for l in rest) < min(l["bbox"][3] for l in mine):
+            both = sorted(mine + b["lines"], key=lambda l: l["bbox"][0])
+            blocks = [dict(a, lines=rest, bbox=box(rest)) if q is a else dict(b, lines=both, bbox=box(both)) if q is b else q for q in blocks]
+    return blocks
+
+
 def _other_side(page, b):
     """The parts of a text block that are in different places of the page (the number of an invoice
     and the address on the other side: MuPDF puts together what follows in the file)."""
@@ -1223,7 +1250,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         out = [q for b in PG.close_cells(page, read, flags) for q in _apart(b)]
         out = [q for b in out for q in _other_side(page, b)]
         out = [q for b in out for q in _other_cell(page, b)]
-        out = _whole_rows(page, [q for b in out for q in _other_box(page, b)])
+        out = _choices(page, _whole_rows(page, [q for b in out for q in _other_box(page, b)]))
         for k, b in enumerate(out):
             if b.get("type") == 0 and len(b["lines"]) > 1:
                 # the first line, written again, comes after the others
@@ -1425,7 +1452,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _paragraph(lines, block_rect):
         """Join visual lines into paragraph text. Returns (text, styles, starts)
         where styles[i] is the span of char i and starts[j] the char offset of line j."""
-        from .looks import BLANK, FIRM, LED, NEW_LINE, OWN_LINE, by_hand, dated, ended_by_hand, raised_number, set_right, voices, aside
+        from .looks import BLANK, BY_ITSELF, FIRM, LED, NEW_LINE, OWN_LINE, by_hand, dated, ended_by_hand, raised_number, set_right, voices, aside
         chars, styles, starts, named, days = [], [], [], voices(lines), dated([l["text"] for l in lines])
         # an address: its lines are near to the same length, but they do not go on
         own = len(lines) > 2 and not any(l["flows"] for l in lines) and by_hand([(l["bbox"], l["text"]) for l in lines])
@@ -1482,6 +1509,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 full = False
             if not l["flows"] and len(lines) < 7 and (NEW_LINE.match(lines[j + 1]["text"]) or FIRM.search(txt) and lines[j + 1]["text"].strip()[:1].isupper()) and max(q["bbox"].width for q in lines) < high * 26:
                 full = False                        # (the town of an address, the hours of another day)
+            if not l["flows"] and len(lines) < 7 and (BY_ITSELF.match(txt) or BY_ITSELF.match(lines[j + 1]["text"])) and max(q["bbox"].width for q in lines) < high * 22:
+                full = False                        # (a telephone number under an address, the day of an estimate)
             bold = [{bool(s["flags"] & 16 or "bold" in s["font"].lower()) for s in q["spans"] if s["text"].strip()} for q in (l, lines[j + 1])]
             if not l["flows"] and len(lines) < 5 and len(bold[0]) == 2 and bold[1] == {False} and heavy(dict(l, spans=[s for s in l["spans"] if s["text"].strip()][:1])) \
                     and re.match(r"\s*\d+ [^\W\d_]", lines[j + 1]["text"]) and txt[-1:].isalpha() and not next(s["text"] for s in l["spans"] if s["text"].strip()).rstrip().endswith((":", ".")):

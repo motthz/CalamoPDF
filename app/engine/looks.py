@@ -782,6 +782,12 @@ def drawn_bullets(page):
         said = [_shown(page, w[:4]) for w in page.get_text("words")]
         ring = [r for r, sign in out if sign == "◦" and r.width > 5.8 and any(1 < w.x0 - r.x1 < 9 and w.y0 < (r.y0 + r.y1) / 2 < w.y1 for w in said)]
         out = [(r, "○" if sign == "◦" and any(r is q for q in ring) and any(q is not r and abs(q.y0 - r.y0) < 1 and abs(q.width - r.width) < 0.5 for q in ring) else sign) for r, sign in out]
+    # (so are those in the columns of a table, each under the words that it stands for: some on a row, and some rows)
+    small = [r for r, sign in out if sign == "◦" and r.width > 5.8] if len(out) < 400 else []
+    if len(small) > 3:
+        on = lambda r, test: sum(q is not r and abs(q.width - r.width) < 0.5 and test(q) for q in small)     # noqa: E731
+        grid = {id(r) for r in small if on(r, lambda q: abs(q.y0 - r.y0) < 1 and abs(q.x0 - r.x0) > 20) and on(r, lambda q: abs(q.x0 - r.x0) < 1 and abs(q.y0 - r.y0) > 8)}       # noqa: B023
+        out = [(r, "○" if id(r) in grid else sign) for r, sign in out]
     # (the one chosen, in a row or a column of circles to choose from)
     out += [(r, "●") for r in full if len(out) < 400 and any(s == "○" and abs(q.width - r.width) < 1.2 and (abs(q.y0 + q.y1 - r.y0 - r.y1) < 2 or abs(q.x0 + q.x1 - r.x0 - r.x1) < 2) for q, s in out)
             and not any(s in "○☑●" and q.contains(fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)) for q, s in out)]
@@ -1206,6 +1212,9 @@ NEW_LINE = re.compile(r"\s*(?:\d{5}\s+[A-Z\u00c0-\u00dd][\w'\u2019]+(?:\s+[\w'\u
 
 # how to take a medicine ("S: ..."), or where and when something was written
 OWN_LINE = re.compile(r"\s*(?:[A-Z]:\s+\S|[A-Z\u00c0-\u00dd][\w'\u2019]+,?\s(?:l[i\u00ec]\s|il\s)?\d{1,2}[/.]\d{1,2}[/.]\d{2,4}\s*$)")
+
+# a telephone number, or the day of a letter, and nothing else on the line
+BY_ITSELF = re.compile(r"\s*(?:(?:\+|00)?\d{2,4}(?:[ ./-]\d{2,7}){1,4}|\d{1,2}[\u00b0\u00ba]? (?i:gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic)[a-z]* \d{4})\s*$")
 
 # the name of a firm, whole: what is under it is its address
 FIRM = re.compile(r"\w.*\s(?:s\.?n\.?c|s\.?r\.?l\.?s?|s\.?p\.?a|s\.?a\.?s|s\.?s\.?d|a\.?s\.?d|a\.?p\.?s|onlus|soc\. coop|scarl|ltd|gmbh)\.?\s*$", re.I)
