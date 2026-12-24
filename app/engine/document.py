@@ -1471,6 +1471,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 full = False
             if len(lines) < 5 and len(set(slant[0])) == len(set(slant[1])) == 1 and slant[0][0] != slant[1][0] and set(colour[0]).isdisjoint(colour[1]) and not txt.endswith((",", "-")):
                 full = False                        # a course and, in grey italics, "with laboratory"
+            under = lines[j + 1]["text"].strip()
+            if not l["flows"] and len(lines) < 5 and max(q["bbox"].width for q in lines) < high * 22 and (
+                    txt[-1:].isdigit() and re.match(r"[a-z\u00e0-\u00ff]{3,12}: \S", under) or re.search(r"[^\W\d_]{4}$|\d$", txt) and under[:1].isupper() and re.search(r"\b\d{3,4} \d{3} \d{3,4}\b", under)):
+                full = False                        # (the number of a meter, and under it "readings: 418"; by when to answer, and whom to call)
             if j + 1 in days or _CHOICE.search(l["text"]) and lines[j + 1]["text"].strip()[:1].isupper():      # (or the next question of a test)
                 full = False
             if not l["flows"] and len(lines) < 7 and (NEW_LINE.match(lines[j + 1]["text"]) or FIRM.search(txt) and lines[j + 1]["text"].strip()[:1].isupper()) and max(q["bbox"].width for q in lines) < high * 26:

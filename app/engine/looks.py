@@ -1414,6 +1414,13 @@ def reading_order(items, box, tall):
                     more, many = len(few) < len(many), row if len(row) > 2 and len(group) < 11 else many
                     off = [min(((box(i)[1] + box(i)[3] - box(j)[1] - box(j)[3]) / 2 for j in many), key=abs) for i in few]
                     apart = sum(all(abs(box(i)[1] - box(j)[1]) > 3 and abs(box(i)[3] - box(j)[3]) > 3 for j in many) for i in few)
+                    # (names with their address under them, in columns: one begins beside the middle of another)
+                    line = min(box(i)[3] - box(i)[1] for i in group)
+                    long = [[i for i in side if box(i)[3] - box(i)[1] > line * 1.9] for side in (left, right)]
+                    straddle = [i for i in long[0] if any(box(j)[1] < box(i)[1] - 4 and box(j)[3] > box(i)[1] + 4 for j in long[1])]
+                    if min(map(len, long)) > 2 and straddle and all(len(q) * 2 >= len(side) for q, side in zip(long, (left, right))) and not any(
+                            abs(box(i)[1] - box(j)[1]) < 2 for i in straddle for j in right):
+                        return left, right
                     if (apart > 0.7 * len(few) or sum(abs(v) > 1.8 for v in off) > max(5, 0.6 * len(few)) and max(off) - min(off) > 8) \
                             and (more or max(off) - min(off) > 2):         # (else small names beside large values)
                         return left, right

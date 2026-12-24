@@ -889,6 +889,8 @@ class PdfToolsMixin:
         for d in drawings:
             r = fitz.Rect(d["rect"])
             if d["type"] == "s" and (7 < r.width < 20 or any(abs(r.x0 - q.x0) < 1 and abs(r.y0 - q.y0) < 1 for q in rings)) and abs(r.width - r.height) < 1 and any(i[0] == "c" for i in d["items"]):
+                if any(w[4].strip().isalnum() and w[4] not in "xX" and fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) in r for w in words):
+                    continue                        # (a key to press, with its letter)
                 cands.append(("checkbox", r, label_box(r)))       # a box with round corners, or a circle
                 continue
             if len(d["items"]) > 3 and any(i[0] in ("c", "qu") or i[0] == "l" and min(abs(i[1].x - i[2].x), abs(i[1].y - i[2].y)) > 1 for i in d["items"]):
