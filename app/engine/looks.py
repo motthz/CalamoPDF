@@ -1568,6 +1568,9 @@ def _grids(page):
         if len(cells) > 2 and len(cells[0]) > 2 and None in cells[0] and not titled:       # a form: its rows of three cells or more, with one of some lines
             for r in cells:
                 own = [c for c in r if c]
+                low = min((c["bbox"].y1 for c in own), default=0)
+                flat_ = [c for c in own if c["bbox"].y1 < low + 3]
+                own = flat_ if len(flat_) > 2 else own              # (what goes down over more rows is read by itself)
                 if sum(bool(c["text"]) for c in own) > 2 and not any("\n" in c["joins"] and len({round(l[0][1].x0) for l in c["lines"]}) < 2 for c in own) and (1 < max(len(c["lines"]) for c in own) < 5 or uneven(own)) and max(c["bbox"].y1 for c in own) - min(c["bbox"].y1 for c in own) < 2:
                     box = fitz.Rect(own[0]["bbox"])
                     for c in own:

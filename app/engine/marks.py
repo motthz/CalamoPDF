@@ -541,6 +541,15 @@ def _rows_under(page, t, drawn, found=()):
     coloured ones all of one cell (the name of a group of rows). found: all the tables of the page."""
     x0, _, x1, y = t.bbox
     head = list(t.rows)
+    # (the first of a ranking have a colour in one column alone, and the rest of their row is written beside it)
+    while len(head) > 1 and sum(map(bool, head[-1].cells)) * 2 < len(head[-1].cells) and not all(c is None or abs(c[2] - c[0] - x1 + x0) < 2 for c in head[-1].cells):
+        top, low = min(c[1] for c in head[-1].cells if c), max(c[3] for c in head[-1].cells if c)
+        if any(c and c[3] > top + 2 for row in head[:-1] for c in row.cells) or not any(
+                top < (w[1] + w[3]) / 2 < low and x0 < w[0] < x1 and not any(c and c[0] < (w[0] + w[2]) / 2 < c[2] for c in head[-1].cells) for w in page.get_text("words")):
+            break
+        head.pop()
+    known = head[:]
+    y = max(c[3] for row in known for c in row.cells if c)
     whole = lambda c: c and abs(c[0] - x0) < 1.5 and abs(c[2] - x1) < 1.5       # noqa: E731
     while len(head) > 1 and any(whole(c) for c in head[-1].cells):
         head.pop()
@@ -559,7 +568,7 @@ def _rows_under(page, t, drawn, found=()):
         if all(any(abs(r.x0 - a) < 1.5 and abs(r.x1 - b) < 1.5 for r in rs) for a, b in cols):
             steps.append(min(r.y0 for r in rs))
     words = [w for w in page.get_text("words") if w[4].strip()]
-    rows, top = list(t.rows), y
+    rows, top = known[:], y
     groups = [d["rect"] for d in drawn if d.get("fill") and whole(d["rect"]) and d["rect"].height > 6]
     inked = [d["rect"] for d in drawn if d.get("fill") and d["rect"].height > 6]
     others = [o.bbox[1] for o in found if o is not t and len(o.rows) > 1 and o.bbox[0] < x1 and o.bbox[2] > x0]
@@ -581,16 +590,16 @@ def _rows_under(page, t, drawn, found=()):
             break
         rows.append(SimpleNamespace(cells=cells))
         top = low
-    if len(rows) > len(t.rows):                     # the totals, often without a line under them
+    if len(rows) > len(known):                      # the totals, often without a line under them
         tall = max(c[3] - c[1] for c in rows[-1].cells if c)
         own = [w for w in words if top < (w[1] + w[3]) / 2 < top + tall * 1.2 and x0 - 1 < (w[0] + w[2]) / 2 < x1 + 1]
         own = [w for w in own if w[1] < min(q[3] for q in own) - 1]
         on = [[w for w in own if a - 1 < w[0] and w[2] < b + 1] for a, b in cols]
         foot = max((w[3] for w in own), default=top) + max(min(min((w[1] for w in own), default=top) - top, 5), 1)
-        if on[0] and on[-1] and _TOTAL.match(on[0][0][4]) and sum(map(len, on)) == len(own) and _set_alike(on, rows[len(t.rows):], words) and not any(top + 2 < v < foot for v in others):
+        if on[0] and on[-1] and _TOTAL.match(on[0][0][4]) and sum(map(len, on)) == len(own) and _set_alike(on, rows[len(known):], words) and not any(top + 2 < v < foot for v in others):
             rows.append(SimpleNamespace(cells=[(a, top, b, foot) for a, b in cols]))
             top = foot
-    if len(rows) == len(t.rows):
+    if len(rows) == len(known) or len(rows) < len(t.rows):
         return t
     return SimpleNamespace(bbox=(x0, t.bbox[1], x1, top), rows=rows, row_count=len(rows), col_count=t.col_count)
 
