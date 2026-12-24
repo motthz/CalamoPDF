@@ -1363,7 +1363,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             under_title = len(la) == 2 and alike(la[0]["spans"][-1]) != alike(sa) and len(la[0]["text"]) < 25       # (the first dish under "Primi")
             if (len(la) < 2 or under_title) and not half or not full and not word[:1].isalpha() and not (word[:1].isdigit() and _SHORT.search(text)) or A.width + B.width * (len(word) + 1) / len(first["text"]) < wide:
                 return False
-        if A.width < size * (8 if len(la) > 1 or cut_word(text, first["text"]) else 15) or A.width < wide * 0.75:
+        # (a short sentence in quotation marks that are still open)
+        said = " ".join(l["text"] for l in la)
+        quoted = any(said.count(o) > said.count(c) and c in " ".join(l["text"] for l in lb) for o, c in ("\u00ab\u00bb", "\u201c\u201d"))
+        if A.width < size * (8 if len(la) > 1 or quoted or cut_word(text, first["text"]) else 15) or A.width < wide * 0.75:
             return False
         if abs(ra.x0 - rb.x0) < 1.5 and abs(A.x0 - ra.x0) < 1.5 and abs(B.x0 - ra.x0) < 1.5:
             # from the left edge: the line above has no room for more
@@ -1870,6 +1873,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             old, old_styles, starts = self._paragraph(lines, brect)
             if was is not None and _letters(old) != _letters(was):
                 raise RuntimeError("Il testo è cambiato nel frattempo: riprova.")
+            if was and "\n" in was and "\n" not in old.strip() and new_text.count("\n") == was.count("\n"):
+                new_text = re.sub(r"\s*\n\s*", " ", new_text)                 # (pieces of one line, that were read as a line each)
             if old[:1] == " " and new_text[:1].strip():
                 new_text = old[:len(old) - len(old.lstrip(" "))] + new_text       # (the room after a coloured mark)
             if new_text == old and not style:
@@ -1955,8 +1960,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     and max(right) - min(right) < 1.5 and brect.x1 > max(_shown(page, o["bbox"]).x1 for o in self._text_blocks(page) if o.get("type") == 0) - first["size"] * 0.4:
                 common, edges = "right", []                     # who signs, against the right margin
             # a paragraph with its first line set in
+            wider_spaces = lambda l: (r := sorted((sp["xs"][k + 1][0] - sp["xs"][k - 1][1]) / max(sp["xs"][k][1] - sp["xs"][k][0], 0.1) for sp in l["spans"]        # noqa: E731
+                                                  if sp.get("xs") for k in range(1, len(sp["text"].rstrip()) - 1) if sp["text"][k] == " ")) and r[len(r) // 2] > 1.03
             set_in = len(lines) > 1 and old[starts[1] - 1] != "\n" and 4 < left[0] - left[1] < first["size"] * 6 and max(left[1:]) - brect.x0 < 1.5 \
                 and brect.x1 - right[0] < first["size"] * 6 and (brect.width > first["size"] * (25 if len(lines) == 2 and old[:1] != " " else 12)
+                                                                 or left[0] - left[1] < first["size"] * 2.5 and all(map(wider_spaces, lines))          # (it goes on in the next column)
                                                                  or left[0] - left[1] < first["size"] * 2.5 and brect.width > first["size"] * 12 and sum(        # (in a narrow column)
                                                                      abs(_shown(page, l["bbox"]).x0 - left[1]) < 0.8 for o in self._text_blocks(page) if o.get("type") == 0 and len(o["lines"]) > 2 for l in o["lines"]) > 2)
             if not style.get("align") and (capped or set_in or LIST_MARK.match(lines[0]["text"]) and len(left) > 1 and left[1] - left[0] > first["size"] * 0.4):
@@ -2177,8 +2185,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 last = [x + self._measure(page, [(t.rstrip(), *more) if q == len(runs) - 1 else (t, *more) for q, (t, *more) in enumerate(runs)], style) for x, _, runs, _, _ in writers] if ticks else []
                 if any(x < r.x0 < e + 1.5 and y - first["size"] < (r.y0 + r.y1) / 2 < y for (x, y, _), e in zip(ends, last) for r in ticks):
                     raise NoRoom("Il testo non entra nel suo spazio.")
+                # (two pieces that were closer already, a sign in its square and what it says, may stay so)
+                apart = min([max(2, first["size"] * size_ratio * 0.45)] + [q["ink"].x0 - l["ink"].x1 - 0.5 for l in lines for q in lines if abs(l["base"] - q["base"]) < 1 and q["ink"].x0 > l["ink"].x1])
                 if any(e > room[0] or y + first["size"] * size_ratio * 0.2 > room[1] for _, y, e in ends) \
-                        or any(a[1] == b[1] and a[0] < b[0] < a[2] + max(2, first["size"] * size_ratio * 0.45) for a in ends for b in ends if cells) \
+                        or any(a[1] == b[1] and a[0] < b[0] < a[2] + apart for a in ends for b in ends if cells) \
                         or cells and any(l["bbox"] not in redact and abs(l["base"] - y) < 1 and x < l["ink"].x0 < e + max(2, first["size"] * size_ratio * 0.45) for x, y, e in ends for l in lines):
                     raise NoRoom("Il testo non entra nel suo spazio.")
             gone = [l for l in lines if l["bbox"] in redact]

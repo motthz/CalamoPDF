@@ -618,13 +618,14 @@ class PdfToolsMixin:
                 out += asks
                 continue
             first = full[0]
-            if len(full) > 1 and wide > 2 and len(first) == wide and all(first) and all(len(r) == wide and not any(r[1:]) for r in full[1:]) \
+            if len(full) > 1 and wide > 2 and len(first) == wide and all(first[1:]) and (first[0] or all(r[0] for r in full[1:])) and all(len(r) == wide and not any(r[1:]) for r in full[1:]) \
                     and len({r[0] for r in full[1:]}) == 1:
                 # only the names of the columns are written, and perhaps the number of each row
-                names = [" ".join(w[4] for w in sorted((w for w in said if (fitz.Point(w[0] + w[2], w[1] + w[3]) / 2) * page.rotation_matrix in c),
-                                                       key=lambda w: (round(w[3]), w[0]))) for c in t["rows"][0]]
+                write = lambda c: " ".join(w[4] for w in sorted((w for w in said if (fitz.Point(w[0] + w[2], w[1] + w[3]) / 2) * page.rotation_matrix in c), key=lambda w: (round(w[3]), w[0])))      # noqa: E731
+                names = [write(c) for c in t["rows"][0]]
                 for n, r in enumerate(t["rows"][1:], 1):
-                    out += [(c + (1.5, 1.5, -1.5, -1.5), f"{name[:36]} {n}") for k, (c, name) in enumerate(zip(r, names))
+                    its = n if first[0] else write(r[0])[:18]          # (the corner is empty: a timetable, each row with its hours)
+                    out += [(c + (1.5, 1.5, -1.5, -1.5), f"{name[:36 if first[0] else 20]} {its}") for k, (c, name) in enumerate(zip(r, names))
                             if c and not full[n][k] and c.width >= 20 and c.height >= 10]
                 continue
             if t.get("ruled") or any(not any(r) for r in full):        # (only lines under its rows: what is empty is not a box)
@@ -994,11 +995,14 @@ class PdfToolsMixin:
             cands.append(("text", box, label(box)))
 
         for k, (kind, c, name) in enumerate(cands):
+            whole = next((n for r, n in cells if n and fitz.Point((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2) in r), "")
+            if name and re.search(r":\d\d$", whole) and (whole.startswith(name + " ") or whole.endswith(" " + name)):
+                cands[k] = kind, c, whole           # (in a timetable: the day and the hours, not one of them)
             if not name:                            # the box of a cell far from its name
                 # (or the next line of an answer, with nothing written between it and the line above)
                 above = next((n for q, r, n in reversed(cands[:k]) if q == kind == "text" and n and abs(r.x0 - c.x0) < 3 and abs(r.x1 - c.x1) < 3 and 8 < c.y1 - r.y1 < 45
                               and not any(w[0] < c.x1 and w[2] > c.x0 and r.y1 < (w[1] + w[3]) / 2 < c.y1 for w in words)), "")
-                cands[k] = kind, c, next((n for r, n in cells if n and fitz.Point((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2) in r), "") or above
+                cands[k] = kind, c, whole or above
         cands += [("text", r, name or label_left(r, 160)) for r, name in cells if not any(fitz.Point((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2) in r for _, c, _ in cands)]
 
         out = []

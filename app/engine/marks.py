@@ -493,6 +493,8 @@ def _stripes(page, fills, drawn):
                             and d["rect"].width > (max(c[1].x1 for c in a) - a[0][1].x0) * 0.9), default=None)
                 between.append((end, line or end + step))
         for y0, y1 in between:
+            if any(abs(r.y0 - y0) < 1.5 and abs(r.y1 - y1) < 1.5 and any(abs(r.x0 - c[1].x0) < 1 for c in a) for _, r, _ in fills):
+                continue                            # (a row with a colour of its own: a form, with the name beside one wide cell)
             row = []
             for k, r, _ in sorted(a, key=lambda c: c[1].x0):
                 box = fitz.Rect(r.x0, y0, r.x1, y1)
@@ -562,7 +564,7 @@ def _rows_under(page, t, drawn, found=()):
     inked = [d["rect"] for d in drawn if d.get("fill") and d["rect"].height > 6]
     others = [o.bbox[1] for o in found if o is not t and len(o.rows) > 1 and o.bbox[0] < x1 and o.bbox[2] > x0]
     for low in steps:
-        if any(top - 2 < v < low - 2 for v in others):
+        if any(top - 2 < v < low + 2 for v in others):      # (the line is the upper side of the next table, or beyond it)
             break
         for r in groups:                            # (the name of a group, without a line of its own under it)
             if abs(r.y0 - top) < 2 and top + 8 < r.y1 < low - 8 and any(top < (w[1] + w[3]) / 2 < r.y1 for w in words):

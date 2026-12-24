@@ -240,15 +240,26 @@ def _set_in(lines):
     return first - min(rest) if rest and max(rest) - min(rest) <= 1.6 and 4 < first - min(rest) < 72 else 0
 
 
+def _goes_over(lines):
+    """Is this the beginning of a paragraph that goes on in the next column: two lines or more from side to side, the first set in?"""
+    ends = _ends(lines)
+    return len(lines) > 1 and 4 < ends[0][0] - min(e[0] for e in ends) < 30 and max(e[0] for e in ends[1:]) - ends[1][0] < 1.5 \
+        and max(e[2] for e in ends) - min(e[2] for e in ends) < 1 and _stretched([*lines, None])
+
+
 def _stretched(lines):
     """Are the spaces of all these lines wider than those of the last? Then they go from side to side, also if they
     are only two."""
     wide = lambda l: [(q[1].x0 - p[1].x1) / c[1].width for p, c, q in zip(l.get("chars") or (), l["chars"][1:], l["chars"][2:])       # noqa: E731
                       if c[0] == " " and " " not in (p[0], q[0]) and c[1].width > 0.5]
+    over = lines[-1:] == [None]                     # (no last line: it is in another column)
+    lines = lines[:-1] if over else lines
     if len(lines) < 2 or not all(l["dir"][0] > 0.99 and l.get("chars") for l in lines):
         return False
     each, ends = [wide(l) for l in lines], [e[2] for e in _ends(lines)]
     usual = lambda q: sorted(q)[len(q) // 2] if q else 1        # noqa: E731
+    if over:
+        return all(len(q) > 3 and usual(q) > 1.02 for q in each)
     return all(len(q) > 3 and usual(q) > usual(each[-1]) + 0.02 for q in each[:-1]) and usual(each[-1]) < 1.01 and ends[-1] < min(ends[:-1])
 
 
@@ -259,7 +270,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
     whole = _set([l["bbox"] for l in b["lines"]]) if upright and len(b["lines"]) > 1 else "left"
     if whole == "center" and len(b["lines"]) < 7 and bb[2] - bb[0] < W * (0.6 if len(b["lines"]) < 4 else 0.5) and abs(bb[0] + bb[2] - W) < 6 and not any(re.search(r"[-\u00ad\u2010]\s*$", _line_text(l)) for l in b["lines"]):       # (an invitation: much narrower than the page, its lines end where they were meant to)
         b = dict(b, loose=True)
-    if b.get("set_in"):
+    if b.get("set_in") or whole == "right" and _goes_over(b["lines"]):
         whole = "justify"
     if whole == "right" and len(b["lines"]) < 7 and bb[2] - bb[0] < W * 0.4 and not any(LK.cut_word(_line_text(p), _line_text(l)) for p, l in zip(b["lines"], b["lines"][1:])):       # (who signs, at the right)
         b = dict(b, loose=True)
@@ -284,6 +295,8 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             mode = "right" if whole == "right" else "left"
         elif mode == "right" and len(lines) == 1 and whole == "left" and any(abs(l["bbox"][0] - x0) < 1 and l is not lines[0][1] for l in b["lines"]):
             mode = "left"                           # (it begins under the others, and is as long as the column by chance)
+        elif mode == "right" and len(lines) > 1 and all(j != "\t" for j, _ in lines) and _goes_over([l for _, l in lines]):
+            mode = "justify"
         first_in = _set_in(boxes) if upright and mode in ("left", "justify") and not any(j == "\t" for j, _ in lines) else 0
         if mode == "left" and len(boxes) > 1 and any(all(abs(q[2] - e) < 0.7 for q in boxes[:-1]) for e in edges):
             mode = "justify"                        # two lines say little alone: as the other paragraphs of the page
@@ -796,6 +809,10 @@ def _write_zone(word, zone, W, left, usable):
     for c, then in zip(cells, cells[1:] + [None]):
         a, b = c["bbox"].x0, c["bbox"].x1
         boxed = [bool(q and (q["fill"] or q["line"])) for q in (c, then)]
+        ends = [l["bbox"] for it in c["items"] if it["kind"] == "text" for l in it["block"]["lines"]]
+        if a - x > 3 and not boxed[0] and len(ends) > 1 and _set(ends) == "right" and min(e[0] for e in ends) < a + 2:
+            a -= min(a - x - 1, 4)                  # (against the right side: Word may want a hair more for the longest)
+            c = dict(c, bbox=fitz.Rect(a, c["bbox"].y0, b, c["bbox"].y1))
         if a - x > 1:
             cols.append((a - x, None))
         end = b if boxed[0] else max(b, left + usable) if not then else c["after"][0] if c.get("after") else then["bbox"].x0 - (0 if boxed[1] else 4)

@@ -310,7 +310,14 @@ def blanks(page, lines, taken):
     # (the lines of a form in rows and columns, each after its label: these may be far from it)
     lots = [r for r, t, _ in rules if r.width > 40 and t < 1.6 and twin(r) and label(r, 90)] if len(rules) < 400 else []
     grid = lambda r: any(q is r for q in lots) and any(q is not r and abs(q.y0 - r.y0) < 1 and min(abs(q.x0 - r.x1), abs(q.x1 - r.x0)) > 20 for q in lots)        # noqa: E731
+    # the two lines over and under a sentence taken from the article, larger than the rest and in the middle
+    usual = sorted(l["chars"][0][2]["size"] for l in lines if l["chars"])
+    quoted = lambda r, color: r.width > 60 and any(max(abs(q.x0 - r.x0), abs(q.x1 - r.x1)) < 1 and 16 < abs(q.y0 - r.y0) < 160 and c == color and (some := [    # noqa: E731
+        l for l in lines if min(q.y0, r.y0) < l["bbox"].y0 + 3 and l["bbox"].y1 - 3 < max(q.y0, r.y0) and l["bbox"].x0 > r.x0 - 1 and l["bbox"].x1 < r.x1 + 1])
+        and all(l["chars"][0][2]["size"] > usual[len(usual) // 2] + 1 for l in some) for q, _, c in rules)
     for r, t, color in rules:
+        if quoted(r, color):
+            continue
         if r.width < 14 or t > 1.6 or any(r.x0 < q.x1 + 3 and r.x1 > q.x0 - 3 and r.y0 < q.y1 + 3 and r.y1 > q.y0 - 3 for q in taken):
             continue
         # under a word: a blank that has been filled in, if it comes after the words that ask for it and goes on empty
@@ -759,6 +766,9 @@ def drawn_bullets(page):
         said = [((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) for w in page.get_text("words") if w[4].isalnum() and len(w[4]) < 3 and w[4] not in "xXvV"]
         said = [fitz.Point(q) * page.rotation_matrix for q in said]
         out = [(r, sign) for r, sign in out if sign != "○" or not any(r.contains(q) for q in said)]
+    if any(sign == "■" for _, sign in out) and len(out) < 400:       # (nor is a coloured square with a sign in it, a warning, the one of a legend)
+        said = [fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) * page.rotation_matrix for w in page.get_text("words") if len(w[4]) < 3 and w[4] not in "xXvV✓✔✗✘☑☒"]
+        out = [(r, sign) for r, sign in out if sign != "■" or not any(r.contains(q) for q in said)]
     return _ticked(page, out) + _legend(page) if len(out) < 400 else []
 
 
