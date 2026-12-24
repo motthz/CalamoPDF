@@ -957,6 +957,10 @@ class PdfToolsMixin:
         # (nor what a row of totals leaves empty under a column of numbers: the only one of its row and of its column)
         for t in self._find_tables(index) if boxes and not real.rotation else []:
             last = t["rows"][-1]
+            # (nor the only cell without a note, on the colour of its row)
+            void = [c for r in t["rows"] for c in r if c and not said(c)]
+            if len(t["rows"]) > 3 and len(last) > 2 and len(void) == 1 and any(max(abs(a - b) for a, b in zip(q, void[0])) < 3 for q in solid):
+                corners.append(void[0])
             if len(t["rows"]) > 3 and len(last) > 3 and all(len(r) == len(last) and all(r) for r in t["rows"]):
                 bare = [k for k, c in enumerate(last) if not said(c)]
                 above = [page.get_textbox(r[bare[0]]).strip() for r in t["rows"][1:-1]] if len(bare) == 1 else []

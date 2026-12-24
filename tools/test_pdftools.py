@@ -7691,6 +7691,19 @@ def t_members_in_three_columns():
     s = Session()
     s.open_bytes(d.tobytes(), "tasti.pdf")
     fields = s.detect_fields()["fields"]
+    page = d.new_page()
+    for k, row in enumerate((("Chiave", "Copie", "Note"), ("Portone", "2", "elettronica"), ("Appartamento", "3", "due serrature"), ("Cantina", "1", ""), ("Posta", "2", "una graffiata"))):
+        for x, t in zip((60, 220, 380), row):
+            if k % 2:
+                page.draw_rect((x, 80 + 18 * k, x + 160, 98 + 18 * k), color=None, fill=(0.83, 0.88, 0.94))
+            page.draw_rect((x, 80 + 18 * k, x + 160, 98 + 18 * k), color=(0.3, 0.5, 0.8), width=0.75)
+            page.insert_text((x + 5, 92.5 + 18 * k), t, fontsize=10)
+    page.insert_text((74, 300), "Durata", fontname="hebo", fontsize=10)
+    page.insert_text((116, 300), "2 ore e 14 minuti, dalle 7 alle 9", fontsize=10)
+    b = d.tobytes()
+    s = Session()
+    s.open_bytes(b, "chiavi.pdf")
+    ok("la sola nota vuota di una tabella non \u00e8 un campo", not [f for f in s.detect_fields()["fields"] if f["page"] == 2 or f["page"] == d.page_count - 1], s.detect_fields()["fields"])
     ok("un tasto con la sua lettera non \u00e8 una casella", not fields, fields)
     ok("le letture e i telefoni sono su righe loro", "3312\nletture" in texts and "maggio\nYasmine" in texts, texts)
 
