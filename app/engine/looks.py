@@ -602,7 +602,7 @@ def voices(lines):
 
 
 # a line that is an address and nothing else, and one that is the name of somebody with a title
-_STREET = re.compile(r"\s*(?i:via|viale|v\.le|piazza|p\.zza|piazzale|corso|c\.so|largo|vico|contrada|c\.da)\s+[A-Z\u00c0-\u00dd][^,;:]{2,40},?\s+(?:n\.\s?)?\d+(?:/?\w)?(?:\s?[,\u2013-]\s?(?:\d{5}\s+)?[A-Z\u00c0-\u00dd][\w'\u2019 ]+(?:\([A-Z]{2}\))?)?\s*")
+_STREET = re.compile(r"\s*(?i:via|viale|v\.le|piazza|p\.zza|piazzale|corso|c\.so|largo|vico|contrada|c\.da)\s+(?:(?:del|dello|della|dei|degli|delle|di)\s+|(?:dell|d)['\u2019]\s?)?[A-Z\u00c0-\u00dd][^,;:]{2,40},?\s+(?:n\.\s?)?\d+(?:/?\w)?(?:\s?[,\u2013-]\s?(?:\d{5}\s+)?[A-Z\u00c0-\u00dd][\w'\u2019 ]+(?:\([A-Z]{2}\))?)?\s*")
 _TITLED = re.compile(r"\s*(?i:prof|dott|avv|ing|arch|geom|rag|sig)\.?(?:ssa|ra)?\.?\s+[A-Z\u00c0-\u00dd][\w'\u2019.]+(?:\s+[A-Z\u00c0-\u00dd][\w'\u2019.]+)+\s*")
 
 # somebody in a list of who was there: "Guida Marta (genitore)"
@@ -623,6 +623,9 @@ def aside(line, then):
     if all(_PRESENT.match(t) for t in said) or all(_PRICED.fullmatch(t) for t in said) or re.search(r"\S@[\w-]+(?:\.[\w-]+)+$", said[0]) and re.match(r"[A-Z\u00c0-\u00dd]\w", said[1]):
         return True
     bold = [[bool(s["flags"] & 16 or "bold" in s["font"].lower()) for s in l["spans"] if s["text"].strip()] for l in (line, then)]
+    if bold[0] and all(bold[0]) and bold[1] and not any(bold[1]) and said[0].isupper() and len(said[0].split()) > 1 and re.search(r"[^\W\d_]{4}$", said[0]) and re.match(r"[^\Wa-z\d_][a-z]+ [a-z]", said[1]) \
+            and line["bbox"][2] - line["bbox"][0] < 24 * (line["bbox"][3] - line["bbox"][1]):
+        return True                                 # (an office, and under it what it does)
     if bold[0][:1] == [True] and not any(bold[1]) and _SCHOOL.match(said[1]):
         return True
     if said[0][:1].isupper() and line["bbox"][2] - line["bbox"][0] < 24 * (line["bbox"][3] - line["bbox"][1]) and re.search(r"[^\W\d_]{4}$", said[0]):

@@ -116,7 +116,7 @@
 - **Biglietti, organigrammi e modelli di pagamento**: in Word il fondo colorato di un biglietto con la matrice bianca accanto resta intero, e le caselle con gli angoli tondi tengono il loro bordo; cambiando o traducendo le parole prima di una casella, queste non ci finiscono sopra.
 - **Giornali e bollettini**: un paragrafo di due righe con la prima rientrata, in una colonna stretta, non viene più allineato a destra, e gli appuntamenti di un elenco restano ciascuno sulla sua riga.
 - **Scontrini e programmi**: uno scontrino in Word è largo quanto l'originale, le righe in fondo (ora, numero, cassa) restano separate quando si modifica o si traduce, e la linea sotto una voce sta alla sua distanza.
-- **Carta intestata e firme**: la via sotto la professione e il nome in corsivo sotto la carica di chi firma restano sulla loro riga in Word, nelle modifiche e nella traduzione.
+- **Carta intestata e firme**: la via sotto la professione o sotto il nome di un ufficio e il nome in corsivo sotto la carica di chi firma restano sulla loro riga in Word, nelle modifiche e nella traduzione.
 - **Note affiancate**: due note una accanto all'altra, ognuna con la sua barra colorata, restano affiancate in Word e tengono tutte e due le barre.
 - **Tabelle a righe alterne**: i nomi delle colonne e la prima riga, bianca, ora fanno parte della tabella (in Excel mancavano).
 - **Barre di percentuale**: in Word non vengono più disegnate due volte.
