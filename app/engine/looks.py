@@ -1435,6 +1435,12 @@ def reading_order(items, box, tall):
             for j in range(len(bands), i, -1):
                 part = [it for b in bands[i:j] for it in b]
                 if j - i < len(bands) and split(part):
+                    # (a short line under two columns that end together, and then what is as wide as the page: the title of this)
+                    if j < len(bands) and j - i > 1 and len(bands[j - 1]) == 1 and not tall(bands[j - 1][0]):
+                        above, it = [q for b in bands[i:j - 1] for q in b], bands[j - 1][0]
+                        two, high = split(above), box(it)[3] - box(it)[1]
+                        if two and box(it)[1] - max(box(q)[3] for q in above) > high * 0.6 and abs(max(box(q)[3] for q in two[0]) - max(box(q)[3] for q in two[1])) < high * 1.7 and any(tall(q) for q in two[0]) and any(tall(q) for q in two[1]):
+                            j, part = j - 1, above
                     out += order(part)
                     i = j
                     break
