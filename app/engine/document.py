@@ -1369,8 +1369,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _paragraph(lines, block_rect):
         """Join visual lines into paragraph text. Returns (text, styles, starts)
         where styles[i] is the span of char i and starts[j] the char offset of line j."""
-        from .looks import BLANK, LED, NEW_LINE, by_hand, ended_by_hand, raised_number, set_right, voices, aside
-        chars, styles, starts, named = [], [], [], voices(lines)
+        from .looks import BLANK, LED, NEW_LINE, by_hand, dated, ended_by_hand, raised_number, set_right, voices, aside
+        chars, styles, starts, named, days = [], [], [], voices(lines), dated([l["text"] for l in lines])
         # an address: its lines are near to the same length, but they do not go on
         own = len(lines) > 2 and not any(l["flows"] for l in lines) and by_hand([(l["bbox"], l["text"]) for l in lines])
         if len(lines) == 2 and not lines[0]["flows"] and max(len(l["text"].strip()) for l in lines) < 31:       # two short things, not a title that goes on
@@ -1408,6 +1408,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 full = False                        # the lot of the goods, in italics under their name
             if not l["flows"] and len(lines) < 5 and (_OF_ADDRESS.match(lines[j + 1]["text"]) or txt.endswith((".", "!", "?", "\u00bb", "\u201d", '"'))
                                                       and re.match(r"\s*[\u2013\u2014]\s?[^\W\d_]", lines[j + 1]["text"])):      # (who said it)
+                full = False
+            if j + 1 in days:
                 full = False
             if not l["flows"] and len(lines) < 7 and NEW_LINE.match(lines[j + 1]["text"]) and max(q["bbox"].width for q in lines) < high * 26:
                 full = False                        # (the town of an address, the hours of another day)
@@ -1906,7 +1908,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 common, edges = "right", []                     # who signs, against the right margin
             # a paragraph with its first line set in
             set_in = len(lines) > 1 and old[starts[1] - 1] != "\n" and 4 < left[0] - left[1] < first["size"] * 6 and max(left[1:]) - brect.x0 < 1.5 \
-                and brect.x1 - right[0] < first["size"] * 6 and brect.width > first["size"] * (25 if len(lines) == 2 and old[:1] != " " else 12)
+                and brect.x1 - right[0] < first["size"] * 6 and (brect.width > first["size"] * (25 if len(lines) == 2 and old[:1] != " " else 12)
+                                                                 or left[0] - left[1] < first["size"] * 2.5 and brect.width > first["size"] * 12 and sum(        # (in a narrow column)
+                                                                     abs(_shown(page, l["bbox"]).x0 - left[1]) < 0.8 for o in self._text_blocks(page) if o.get("type") == 0 and len(o["lines"]) > 2 for l in o["lines"]) > 2)
             if not style.get("align") and (capped or set_in or LIST_MARK.match(lines[0]["text"]) and len(left) > 1 and left[1] - left[0] > first["size"] * 0.4):
                 common = None                                   # (nor is the item of a list in the middle)
                 plain = True

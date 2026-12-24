@@ -1041,6 +1041,16 @@ NEW_LINE = re.compile(r"\s*(?:\d{5}\s+[A-Z\u00c0-\u00dd][\w'\u2019]+(?:\s+[\w'\u
                       r"|(?i:lun|mar|mer|gio|ven|sab|dom)(?:edi|edì|coledi|coledì|ato|enica|erdi|erdì|tedi|tedì|vedi|vedì|\.)?(?:\s*(?:[-\u2013,/ae]|e)\s*(?i:lun|mar|mer|gio|ven|sab|dom)\w*\.?)*:?\s+(?:\d{1,2}[:.]\d\d|chius))")
 
 
+# the day of an appointment, at the beginning of its line: "19 dicembre, ore 18: ..."
+_DAY = re.compile(r"\s*(?:\d{1,2}[\u00b0\u00ba]?\s+(?i:gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic|jan|may|jun|jul|aug|sep|oct|dec)[a-z]*(?:\s+\d{4})?|\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?)\s*(?:[,:\u2013-]|ore\b)")
+
+
+def dated(texts):
+    """Which of these lines begin with the day of an appointment, each a line of its own? None, if only one does."""
+    days = {k for k, t in enumerate(texts) if _DAY.match(t)}
+    return days if len(days) > 1 and (min(days) == 0 or len(days) > 2) else set()
+
+
 def by_hand(rows):
     """Is every one of these few lines, [(box, text)], a line of its own (an address, a number and
     its date), not a sentence that goes on? The next word would have fit, or they all begin as names

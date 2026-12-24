@@ -116,12 +116,12 @@ def _paragraphs(b, upright):
     out = []
     right = max(l["bbox"][2] for l in b["lines"])
     wide = right - min(l["bbox"][0] for l in b["lines"])
-    middle = upright and len(b["lines"]) > 1 and _set([l["bbox"] for l in b["lines"]]) in ("center", "right")
-    own = upright and LK.by_hand(LK.said(b["lines"]))
+    middle = upright and len(b["lines"]) > 1 and _set([l["bbox"] for l in b["lines"]]) in ("center", "right") and not b.get("set_in")
+    own = upright and not b.get("set_in") and LK.by_hand(LK.said(b["lines"]))
     if middle and len(b["lines"]) < 9 and not own:
         own = LK.ended_by_hand([(l["bbox"], _line_text(l)) for l in b["lines"]])
-    prev, alone, voices = None, False, LK.voices(b["lines"])
-    for l in b["lines"]:
+    prev, alone, voices, days = None, False, LK.voices(b["lines"]), LK.dated([_line_text(l) for l in b["lines"]]) if upright else ()
+    for n, l in enumerate(b["lines"]):
         text = _line_text(l)
         if prev is None:
             out.append([("", l)])
@@ -141,7 +141,7 @@ def _paragraphs(b, upright):
                 near = not led and q[0] - (_ends([prev])[0][2] if sign else p[2]) <= h * (0.5 if sign or pieces > 3 or LK.odd(prev, l) else 0.9)
                 alone = alone or not led and _bare_number(b["lines"], prev, l) and len(out[-1]) == 1
                 out[-1].append((" " if near and not (alone and len(out[-1]) == 1) else "\t", l))
-            elif own or l.get("item") or id(l) in voices or LK.aside(prev, l) or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or LK.BLANK.search(_line_text(prev)) or _mark.match(text) or LK.PHONE.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) and not _bare_number(b["lines"], *(m for _, m in out[-1][:2])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
+            elif own or n in days or l.get("item") or id(l) in voices or LK.aside(prev, l) or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or LK.BLANK.search(_line_text(prev)) or _mark.match(text) or LK.PHONE.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) and not _bare_number(b["lines"], *(m for _, m in out[-1][:2])) or not prev.get("flows") and first < room - h * 0.5 and not LK.cut_word(_line_text(prev), text):
                 out.append([("", l)])
             else:
                 out[-1].append((" ", l))
@@ -234,6 +234,8 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
     whole = _set([l["bbox"] for l in b["lines"]]) if upright and len(b["lines"]) > 1 else "left"
     if whole == "center" and len(b["lines"]) < 7 and bb[2] - bb[0] < W * (0.6 if len(b["lines"]) < 4 else 0.5) and abs(bb[0] + bb[2] - W) < 6 and not any(re.search(r"[-\u00ad\u2010]\s*$", _line_text(l)) for l in b["lines"]):       # (an invitation: much narrower than the page, its lines end where they were meant to)
         b = dict(b, loose=True)
+    if b.get("set_in"):
+        whole = "justify"
     if whole == "right" and len(b["lines"]) < 7 and bb[2] - bb[0] < W * 0.4 and not any(LK.cut_word(_line_text(p), _line_text(l)) for p, l in zip(b["lines"], b["lines"][1:])):       # (who signs, at the right)
         b = dict(b, loose=True)
     parts = _paragraphs(b, upright)
@@ -247,7 +249,9 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         x0, x1 = (min(q[0] for q in boxes), max(q[2] for q in boxes)) if upright else (bb[0], bb[2])
         one = upright and 1 < len(lines) and all(j != "\t" for j, _ in lines) and max(q[1] for q in boxes) < min(q[3] for q in boxes) - 2      # the pieces of one row
         mode = _set([(x0, boxes[0][1], x1, boxes[0][3])] if one else boxes, W, left, left + usable) if upright else "left"
-        if b.get("side") and not any(j == "\t" for j, _ in lines):
+        if b.get("set_in") and len(lines) > 1:
+            mode = "justify"
+        elif b.get("side") and not any(j == "\t" for j, _ in lines):
             mode = b["side"]
         elif mode == "left" and whole in ("center", "right") and not (whole == "center" and _mark.match(_line_text(lines[0][1]))):
             mode = whole
@@ -1233,6 +1237,11 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
     page the last one ends is what it gives back. placed: gets the paragraph and the box of each text.
     roomy: the page is not full, and the spaces can be as large as they are."""
     from .zones import _rows
+    margins = [min(l["bbox"][0] for l in it["block"]["lines"]) for it in items if it["kind"] == "text" and len(it["block"]["lines"]) > 2]
+    for it in items:                            # two lines of a narrow column, the first one set in: a paragraph, not against the right
+        q = _ends(it["block"]["lines"]) if it["kind"] == "text" else ()
+        if len(q) == 2 and 4 < q[0][0] - q[1][0] < 30 and abs(q[0][2] - q[1][2]) < 1.6 and any(abs(q[1][0] - m) < 0.8 for m in margins) and q[1][1] > q[0][3] - 3:
+            it["block"] = dict(it["block"], set_in=True)
     items = _one_row(_side_by_side(items))
     tall = [it["bbox"] for it in items if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"]))]
     columns = [(q[0], q[2]) for q in tall if q[0] - left > 20 and q[2] - q[0] < usable * 0.6
