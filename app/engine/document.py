@@ -492,8 +492,8 @@ def _other_cell(page, b):
         low, top = max(min(l["bbox"][1] for l in g) for g in (own, rest)), min(max(l["bbox"][3] for l in g) for g in (own, rest))
         two = any(l["bbox"][1] > m["bbox"][3] - (m["bbox"][3] - m["bbox"][1]) * 0.4 for g in (own, rest) for l in g for m in g)
         if two and x1 > x0 and top - low > 3 and any(x0 - 1 < x < x1 + 1 and a < (low + top) / 2 < z for x, a, z in PG.bars(page)):
-            return [dict(b, lines=g, bbox=(min(l["bbox"][0] for l in g), min(l["bbox"][1] for l in g), max(l["bbox"][2] for l in g), max(l["bbox"][3] for l in g)))
-                    for g in (own, rest)]
+            return [q for g in (own, rest) for q in _other_cell(page, dict(b, lines=g, bbox=(
+                min(l["bbox"][0] for l in g), min(l["bbox"][1] for l in g), max(l["bbox"][2] for l in g), max(l["bbox"][3] for l in g))))]
     return [b]
 
 
@@ -1378,7 +1378,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _paragraph(lines, block_rect):
         """Join visual lines into paragraph text. Returns (text, styles, starts)
         where styles[i] is the span of char i and starts[j] the char offset of line j."""
-        from .looks import BLANK, LED, NEW_LINE, OWN_LINE, by_hand, dated, ended_by_hand, raised_number, set_right, voices, aside
+        from .looks import BLANK, FIRM, LED, NEW_LINE, OWN_LINE, by_hand, dated, ended_by_hand, raised_number, set_right, voices, aside
         chars, styles, starts, named, days = [], [], [], voices(lines), dated([l["text"] for l in lines])
         # an address: its lines are near to the same length, but they do not go on
         own = len(lines) > 2 and not any(l["flows"] for l in lines) and by_hand([(l["bbox"], l["text"]) for l in lines])
@@ -1420,7 +1420,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 full = False
             if j + 1 in days:
                 full = False
-            if not l["flows"] and len(lines) < 7 and NEW_LINE.match(lines[j + 1]["text"]) and max(q["bbox"].width for q in lines) < high * 26:
+            if not l["flows"] and len(lines) < 7 and (NEW_LINE.match(lines[j + 1]["text"]) or FIRM.search(txt) and lines[j + 1]["text"].strip()[:1].isupper()) and max(q["bbox"].width for q in lines) < high * 26:
                 full = False                        # (the town of an address, the hours of another day)
             bold = [{bool(s["flags"] & 16 or "bold" in s["font"].lower()) for s in q["spans"] if s["text"].strip()} for q in (l, lines[j + 1])]
             if not l["flows"] and len(lines) < 5 and len(bold[0]) == 2 and bold[1] == {False} and heavy(dict(l, spans=[s for s in l["spans"] if s["text"].strip()][:1])) \

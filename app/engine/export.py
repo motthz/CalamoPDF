@@ -602,7 +602,7 @@ def _write_table(word, cells, box, left, line=None):
 
             def side(lines, q=q):
                 a, z = min(l[0][1].x0 for l in lines) - q.x0, q.x1 - max(l[-1][1].x1 for l in lines)
-                return "center" if a > 6 and abs(a - z) < 3 or a > 2.5 and abs(a - z) < 0.8 else "right" if z <= 12 and a > z + 6 else None
+                return "center" if a > 6 and abs(a - z) < 3 or a > 2.5 and abs(a - z) < 0.8 or a > 40 and abs(a - z) < a * 0.06 else "right" if z <= 12 and a > z + 6 else None
             mode = side(c["lines"])
             # two things on one row, far from each other: the second stays where it is
             wide_ = {li: b[0][1].x0 for li, (a, b) in enumerate(zip(c["lines"], c["lines"][1:]), start=1) if c["joins"][li] == " "

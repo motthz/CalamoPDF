@@ -731,6 +731,8 @@ class PdfToolsMixin:
                 return ""
             over = sorted((w for w in words if -3 < r.y1 - w[3] < 30 and w[0] > r.x0 - 12 and w[2] < r.x1 + 12), key=lambda w: w[0])
             taken = over and any(abs(c.x0 - r.x0) < 3 and abs(c.x1 - r.x1) < 3 and 0 <= over[0][3] - c.y1 < 16 and c.y1 < r.y0 + 2 for c in abreast)      # (the name of the line above)
+            if over and any(abs(w[3] - over[-1][3]) < 3 and 0 <= w[0] - over[-1][2] < 8 or abs(w[3] - over[0][3]) < 3 and 0 <= over[0][0] - w[2] < 8 for w in words):
+                over = []                           # (a part of a longer row)
             if over and not taken and over[0][4][0] not in CHECK_CHARS + TICKED and abs(over[0][0] + over[-1][2] - r.x0 - r.x1) < 12:
                 return ""                           # (it is over the line)
             t = " ".join(w[4] for w in row).strip(" :")[:40]
@@ -808,7 +810,7 @@ class PdfToolsMixin:
 
         def beside(x0, x1, y):
             """A short line to write on: right after a word, at the foot of its letters."""
-            return any(-1 < x0 - w[2] < 7 and -5 < y - w[3] < 4 for w in words)
+            return any(-1 < x0 - w[2] < 9 and -5 < y - w[3] < 4 for w in words)
         try:
             drawings = PG.seen(page, True)
         except Exception:

@@ -395,7 +395,7 @@ def _cell_joins(lines, box):
         said = "".join(c[0] for c in k).strip()
         closed = len(lines) < 4 and re.search(r"(\)|\d\s?(k?g|m?l|cl|hg|%|\u20ac|pz|cm|mm))$", said) and said.count("(") == said.count(")") and said[:1].isupper() and word[:1].isupper() and max(len(said.split()), len(text.split())) < 7     # ("Frittata (2 uova)", "Bieta 200 g")
         # (the town of an address, the hours of another day)
-        closed = closed or len(lines) < 5 and (NEW_LINE.match(text) or OWN_LINE.match(text))
+        closed = closed or len(lines) < 5 and (NEW_LINE.match(text) or OWN_LINE.match(text) or FIRM.search(said) and word[:1].isupper())
         out.append(" " if same or cut_word("".join(c[0] for c in k), text) or not (fits or closed or MARK.match(text)) else "\n")
     return out
 
@@ -1077,6 +1077,8 @@ NEW_LINE = re.compile(r"\s*(?:\d{5}\s+[A-Z\u00c0-\u00dd][\w'\u2019]+(?:\s+[\w'\u
 # how to take a medicine ("S: ..."), or where and when something was written
 OWN_LINE = re.compile(r"\s*(?:[A-Z]:\s+\S|[A-Z\u00c0-\u00dd][\w'\u2019]+,?\s(?:l[i\u00ec]\s|il\s)?\d{1,2}[/.]\d{1,2}[/.]\d{2,4}\s*$)")
 
+# the name of a firm, whole: what is under it is its address
+FIRM = re.compile(r"\w.*\s(?:s\.?n\.?c|s\.?r\.?l\.?s?|s\.?p\.?a|s\.?a\.?s|s\.?s\.?d|a\.?s\.?d|a\.?p\.?s|onlus|soc\. coop|scarl|ltd|gmbh)\.?\s*$", re.I)
 
 # the day of an appointment, at the beginning of its line: "19 dicembre, ore 18: ..."
 _DAY = re.compile(r"\s*(?:\d{1,2}[\u00b0\u00ba]?\s+(?i:gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic|jan|may|jun|jul|aug|sep|oct|dec)[a-z]*(?:\s+\d{4})?|\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?)\s*(?:[,:\u2013-]|ore\b)")
@@ -1351,8 +1353,14 @@ def by_cards(page, items, box, tall, sides=None):
         strips = {id(own[0]): tuple(r) for r, own in cards if r.width > (x1 - x0) * 0.8}
         inner, box = box, lambda it: strips.get(id(it)) or inner(it)
         return reading_order(items, box, (lambda it: id(it) not in held and tall(it)) if len(cards) > 2 else tall)
+    if len(cards) == 1:                             # one beside the text: its words, not its side, are on a row with the others
+        r, own = cards[0]
+        under = [it for it in items if box(it)[1] > r.y1 - 1]
+        if len(own) > 2 and len(under) > 1 and any(box(it)[0] < r.x1 and box(it)[2] > r.x0 for it in under) and any(box(it)[3] > r.y0 and box(it)[1] < r.y1 for it in items if id(it) not in held):
+            return by_cards(page, [it for it in items if box(it)[1] <= r.y1 - 1], box, tall, sides) + by_cards(page, under, box, tall, sides)
+        cards = [(fitz.Rect(r.x0, min(box(it)[1] for it in own), r.x1, r.y1), own)]
     whole = [(tuple(r), own) for r, own in cards] + [(tuple(box(it)), [it]) for it in items if id(it) not in held]
-    out = reading_order(whole, lambda w: w[0], lambda w: len(w[1]) == 1 and tall(w[1][0]) and not (len(cards) > 2 and id(w[1][0]) in held))
+    out = reading_order(whole, lambda w: w[0], lambda w: len(w[1]) == 1 and tall(w[1][0]) and not (len(cards) > 2 and id(w[1][0]) in held) or len(cards) == 1 and len(w[1]) > 2)
     return [it for _, own in out for it in (reading_order(own, box, tall) if len(own) > 1 else own)]
 
 
