@@ -513,7 +513,8 @@ def _stripes(page, fills, drawn):
             r = d["rect"]
             if r.height < 3 and x0 - 1.5 < r.x0 and r.x1 < x1 + 1.5 and high * 0.7 < top - r.y1 < high * 1.4:
                 lines.setdefault(round(r.y1), []).append(r)
-        y = max((min(r.y1 for r in rs) for rs in lines.values() if sum(r.width for r in rs) > (x1 - x0) * 0.95), default=None)
+        y = max((min(r.y1 for r in rs) for rs in lines.values() if sum(r.width for r in rs) > (x1 - x0) * 0.95
+                 and all(q.x0 - p.x1 < 2 for p, q in zip(sorted(rs, key=lambda r: r.x0), sorted(rs, key=lambda r: r.x0)[1:]))), default=None)       # (not the feet of some cards over the table)
         words = words or [fitz.Rect(w[:4]) for w in page.get_text("words")]
         if y and sum(any(c[1].x0 - 1 < w.x0 and w.x1 < c[1].x1 + 1 and y - 1 < w.y0 and w.y1 < top + 1 for w in words) for c in first) > 1:
             for k, r, _ in first:

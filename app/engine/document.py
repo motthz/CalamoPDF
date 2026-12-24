@@ -1957,6 +1957,12 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                         abs(r.x0 + r.x1 - 2 * mid[0]) < 1.2 and abs(r.x0 - brect.x0) > 5 and max(r.y0 - brect.y1, brect.y0 - r.y1) < first["size"] and not r.intersects(brect + (0, 2, 0, -2))
                         for r in (_shown(page, o["bbox"]) for o in self._text_blocks(page) if o.get("type") == 0)))):
                 common, edges = "center", []
+            elif len(lines) == 2 and not common and not style.get("align") and "\n" in old and new_text.count("\n") == 1 and abs(mid[0] - mid[1]) < 0.5 and abs(left[0] - left[1]) > 0.8 and rows[1] > rows[0] \
+                    and brect.x0 > page.rect.x1 * 0.5 and abs(brect.x1 - max(_shown(page, o["bbox"]).x1 for o in self._text_blocks(page) if o.get("type") == 0)) < 1.5:
+                # who signs, one line in the middle of the other and the longer one against the margin: they grow towards the left
+                common, edges, at = "center", [], new_text.index("\n")
+                need = max(self._measure(page, self._runs(new_text[a:b], styles[a:b]), style) for a, b in ((0, at), (at + 1, len(new_text))))
+                brect.x0 = min(brect.x0, brect.x1 - need)
             elif not common and not style.get("align") and all(b > a for a, b in zip(rows, rows[1:])) and against_right([l["ink"] for l in lines]):
                 common, edges = "right", []
             # beside the big first letter of an article, and then under it: from the left edge

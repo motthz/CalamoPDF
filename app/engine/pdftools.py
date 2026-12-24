@@ -687,6 +687,19 @@ class PdfToolsMixin:
                     return before[1][:-6].strip() + " (anno)" if before[1].endswith(" (mese)") else f"{before[1][:33]} (mese)"
             return " ".join(out).strip(" :;,-.").lstrip(") ").rstrip("( ")[:40]
 
+        def label_over(r):
+            """The last words of the line above, where a sentence goes on with a blank: "delega / ______ a rappresentarlo"."""
+            over = sorted((w for w in words if 0 < r.y1 - w[3] < r.height * 2.2 and r.y0 - w[1] > r.height * 0.6), key=lambda w: (round(w[3]), w[0]))
+            over = [w for w in over if over[-1][3] - w[3] < 2]
+            if not over or over[-1][2] < max(w[2] for w in words) - 30 or not over[-1][4][-1:].isalpha() or not over[-1][4][:1].islower():
+                return ""
+            out = [over[-1]]
+            for w in reversed(over[:-1]):
+                if out[0][0] - w[2] > 12 or len(out) > 2 or not w[4][-1:].isalpha():
+                    break
+                out.insert(0, w)
+            return " ".join(w[4] for w in out)[:40]
+
         def label_right(r):
             """The words just after a checkbox: what it means."""
             row = sorted([w for w in words if w[0] >= r.x1 - 1 and min(w[3], r.y1 + 3) - max(w[1], r.y0 - 3) > 0
@@ -816,7 +829,8 @@ class PdfToolsMixin:
                                     r |= fitz.Rect(ch["bbox"])
                                 if r.width >= (8 if date else 10 if within else 15):
                                     box = fitz.Rect(r.x0, base - size * 1.05, r.x1, base + size * 0.3)
-                                    cands.append(("text", box, label_left(box) or (label_above(box) if c == "_" or not "".join(q["c"] for q in chars).strip(" ._\u2026") else "")))
+                                    goes = not "".join(q["c"] for q in chars[:k]).strip() and re.match(r"\s*[a-z\u00e0-\u00ff,(]", "".join(q["c"] for q in chars[j:]))
+                                    cands.append(("text", box, label_left(box) or goes and label_over(box) or (label_above(box) if c == "_" or not "".join(q["c"] for q in chars).strip(" ._\u2026") else "")))
                             k = j
                             continue
                         k += 1
