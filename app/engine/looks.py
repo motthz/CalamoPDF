@@ -525,6 +525,7 @@ def cell_lines(page, cells):
     """The sides of the cells of a table (cells_of) that are drawn: "sides" of each cell, {side: (thickness,
     colour) or (thickness, colour, "dashed" or "dotted")}, and the colour behind each ("fill"). Many tables have lines under the rows only, or a thicker one above the totals."""
     flat, tall = [], []                             # (where, from, to, thickness, colour)
+    side = min((c["bbox"].x0 for row in cells for c in row if c), default=0)
     for d in PG.seen(page):
         ink, wide = d.get("color") if d["type"] != "f" else None, d.get("width") or 0.5
         m, boxes = page.rotation_matrix, []
@@ -541,6 +542,8 @@ def cell_lines(page, cells):
             r = _shown(page, d["rect"])
             if min(r.width, r.height) < 3:
                 boxes = [(r, min(r.width, r.height), d["fill"])]
+            elif r.width < 7 and r.height > r.width * 2 and abs(r.x0 - side) < 2.5:
+                tall.append((side, r.y0, r.y1, (round(r.width, 1), tuple(d["fill"]))))         # (a coloured mark at the left of some rows)
         broken = ink and re.search(r"\[\s*[\d.]", d.get("dashes") or "") or not ink and len(boxes) == 1 and len(d["items"]) > 24       # (the browsers draw the dashes one by one)
         for r, w, color in boxes:
             how = (round(w, 1), tuple(color), *(("dashed",) if broken else ()))

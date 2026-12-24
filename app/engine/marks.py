@@ -1034,6 +1034,10 @@ def find(page, lines, flags):
             if m["kind"] == "key" and (not (l["text"][:a] + l["text"][b:]).strip() or left > 0 or right < 0):
                 continue                            # (a label in a pill, that stays; a round border that cuts the words)
             loose = size * (2 if m["kind"] == "note" else 0.8 if m["kind"] == "key" else 0.4) + 1
+            if m["kind"] == "rule" and max(abs(left), abs(right)) > loose:      # (the browsers leave room at its ends: from the word before to the one after)
+                brim = [x for q in xs[max(a - 2, 0):a] + xs[b:b + 2] for x in q[:2]]
+                if -left < size * 0.9 and right < size * 0.9 and left < 1 and right > -1 and all(any(abs(e - x) < 0.8 for x in brim) for e in (r.x0, r.x1)):
+                    loose = size
             if abs(left) > loose or abs(right) > loose:
                 continue                            # a line of its own (a table, a rule), not of these words
             m.update(line=j, first=a, last=b, left=left, right=right, base=base, size=size,
