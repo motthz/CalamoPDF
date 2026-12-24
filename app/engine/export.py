@@ -1892,6 +1892,9 @@ def _layout_rows(page, ink_lines):
     # (a telephone number, in letters all as wide)
     phone = lambda p, w: re.fullmatch(r"(\+\d\d|0\d{1,3}|3\d\d)", p[4]) and re.fullmatch(r"\d{5,8}", w[4]) and w[0] - p[2] < 0.7 * max(w[3] - w[1], 4)            # noqa: E731
 
+    # (what there is in 100 g and in a portion, near to each other: "1,6 g   0,6 g")
+    both = lambda p, w: re.fullmatch(r"g|mg|kg|ml|cl|kcal|kJ|%|\u20ac|mm|cm|m", p[4]) and re.match(r"\d", w[4])           # noqa: E731
+
     def divide(row, starts=(), cuts=()):
         gaps = [q[0] - p[2] for p, q in zip(row, row[1:])]
         if len(row) > 4 and max(gaps) < min(gaps) * 1.15 and (sum(w[4].islower() for w in row) > len(row) * 0.6
@@ -1905,7 +1908,7 @@ def _layout_rows(page, ink_lines):
             if phone(cells[-1][-1], w):
                 cells[-1].append(w)
             elif gap > h * 1.2 or gap > h * 0.4 and not (prose and all(gap * 0.65 < q for q in gaps[max(k - 1, 0):k] * (len(cells[-1]) > 1) + gaps[k + 1:k + 2]) and gap < 1.3 * max([gaps[max(k - 1, 0)], *gaps[k + 1:k + 2]])) and sum(abs(x - w[0]) < 1.5 for x in starts) > 1 \
-                    or gap > h * 0.4 and (amount(w) and amount(cells[-1][-1]) or sum(cells[-1][-1][2] < x < w[0] for x in cuts) > 1):
+                    or gap > h * 0.4 and (amount(w) and amount(cells[-1][-1]) or len(row) < 13 and len(cells[-1]) > 1 and re.search(r"\d$", cells[-1][-2][4]) and both(cells[-1][-1], w) or sum(cells[-1][-1][2] < x < w[0] for x in cuts) > 1):
                 cells.append([w])
             else:
                 cells[-1].append(w)

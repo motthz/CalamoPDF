@@ -139,9 +139,11 @@ def rules_apart(page, lines, taken):
     # (from 3 to 4 points: only between a title and its table, else it may be the upper side of a box)
     slim = [(_shown(page, d["rect"]), d["fill"]) for d in PG.seen(page, True) if d.get("fill") and 3 <= _shown(page, d["rect"]).height <= 4] if taken else []
     boxes = [_shown(page, d["rect"]) for d in PG.seen(page, True)]
-    # (or alone: no side of a box from its ends, nor a ground beside it)
+    # (or alone: no side of a box from its ends, nor a ground beside it; well inside a frame it divides what is there)
+    frames = [_shown(page, d["rect"]) for d in PG.seen(page, True) if d["type"] == "s" and not d.get("fill")]
+    boxed = lambda r, q: any(f == q for f in frames) and q.x0 < r.x0 - 3 and q.x1 > r.x1 + 3 and q.y0 < r.y0 - 9 and q.y1 > r.y1 + 9        # noqa: E731
     thick += [[r, r.height, c] for r, c in [(_shown(page, d["rect"]), d["fill"]) for d in PG.seen(page, True) if d.get("fill") and 3 <= _shown(page, d["rect"]).height <= 4 and _solid(d)]
-              if r.width > 60 and not any(q.height > 6 and q.y0 < r.y1 + 1.5 and q.y1 > r.y0 - 1.5 and q.x0 < r.x1 + 1.5 and q.x1 > r.x0 - 1.5 for q in boxes)
+              if r.width > 60 and not any(q.height > 6 and q.y0 < r.y1 + 1.5 and q.y1 > r.y0 - 1.5 and q.x0 < r.x1 + 1.5 and q.x1 > r.x0 - 1.5 and not boxed(r, q) for q in boxes)
               and not any(r.intersects(g) for g in gauges(page, []))]
     thick += [[r, r.height, c] for r, c in slim if r.width > 60 and any(r.y0 < q[1] - 1 and abs(r.y1 - q[1]) < 2.5 and abs(r.x0 - q[0]) < 3 and abs(r.x1 - q[2]) < 3 for q in taken)]
     # (a short one in the middle of the page, alone, is an ornament between two parts)

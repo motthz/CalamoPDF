@@ -2010,6 +2010,18 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     parts.append((starts[k], [], "left" if plain else self._align(l["ink"], brect), l))
                 parts[-1][1].append(l["spans"][0]["origin"][0])
 
+            # some short lines ended by hand (the number and the date of a letter), the longest against the margin: a longer one moves them to the left
+            if 1 < len(lines) < 6 and loose and common in (None, "left") and not style.get("align") and new_text.count("\n") == len(lines) - 1 == old.count("\n") and len(parts) == len(lines) \
+                    and max(left) - min(left) < 1 and brect.x0 > page.rect.x1 * 0.5 and not any(LIST_MARK.match(l["text"]) for l in lines):
+                others = [_shown(page, l["bbox"]) for o in self._text_blocks(page) if o.get("type") == 0 for l in o["lines"]]
+                ends = [0, *(k + 1 for k, c in enumerate(new_text) if c == "\n"), len(new_text) + 1]
+                more = max(self._measure(page, self._runs(new_text[a:b - 1].rstrip(" "), styles[a:b - 1]), style) for a, b in zip(ends, ends[1:])) + 0.5 - brect.width
+                free = brect.x0 - max([r.x1 for r in others if r.x1 < brect.x0 and r.y0 < brect.y1 and r.y1 > brect.y0], default=18) - first["size"]
+                if 0.5 < more < free and abs(brect.x1 - max(r.x1 for r in others)) < 1.5:
+                    for part in parts:
+                        part[1][0] -= more
+                    brect.x0, first_dirty, restyle = brect.x0 - more, 0, True
+
             # pieces side by side, on the same row: each stays where it is, however long
             cells = any(abs(b - a) < first["size"] * 0.5 for a, b in zip(rows, rows[1:])) or any(         # (a small word beside a big number, half way up)
                 l["ink"].x1 < m["ink"].x0 and (abs(l["ink"].y0 + l["ink"].y1 - m["ink"].y0 - m["ink"].y1) < 4 or min(l["ink"].y1, m["ink"].y1) - max(l["ink"].y0, m["ink"].y0) > 0.6 * min(l["ink"].height, m["ink"].height))
