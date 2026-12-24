@@ -80,6 +80,10 @@ def panels(page, tables):
             (same or out[-1])["dash"] = True
         if thick:
             (same or out[-1])[thick[0]] = thick[1]
+    whole = frame(page)
+    for p, rest in _in_two(whole, out):             # (a ticket: a coloured part and its stub)
+        p["line"] = p["line"] or whole[1:3]
+        out.append({"bbox": rest, "fill": None, "line": whole[1:3], "faded": False, "cap": None})
     out += [p for p in _between_lines(page) if not any(p["bbox"].intersects(t) for t in tables) and not any(max(abs(a - b) for a, b in zip(p["bbox"], q["bbox"])) < 3 for q in out)]
     for p in out:                                   # a coloured bar down its left side
         for d in PG.seen(page):
@@ -154,6 +158,28 @@ def _between_lines(page):
                 and abs(min(w.x0 for w in on) + max(w.x1 for w in on) - box.x0 - box.x1) < 6 and abs(min(w.y0 for w in on) + max(w.y1 for w in on) - box.y0 - box.y1) < 6:
             out.append({"bbox": box, "fill": None, "line": (thick, color), "faded": False, "cap": None, "open": True})
     return out
+
+
+def _in_two(whole, boxes):
+    """[(box, the rest of the frame)] of a coloured box (one of panels()) that fills the frame of the page (frame()) but
+    for a part on its left or on its right."""
+    if not whole or whole[3]:
+        return []
+    r, out = whole[0], []
+    for p in boxes:
+        q = p["bbox"]
+        if not p["fill"] or abs(q.y0 - r.y0) > 2 or abs(q.y1 - r.y1) > 2 or not r.width * 0.15 < r.width - q.width < r.width * 0.6:
+            continue
+        if abs(q.x0 - r.x0) < 2:
+            out.append((p, fitz.Rect(q.x1, r.y0, r.x1, r.y1)))
+        elif abs(q.x1 - r.x1) < 2:
+            out.append((p, fitz.Rect(r.x0, r.y0, q.x0, r.y1)))
+    return out[:1]
+
+
+def in_two(page):
+    """Is the frame of the page that of a ticket, a coloured part and a stub? Then it is the border of the two."""
+    return bool(_in_two(frame(page), panels(page, [])))
 
 
 def frame(page):

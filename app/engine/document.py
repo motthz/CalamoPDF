@@ -1362,8 +1362,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if abs(ra.x0 - rb.x0) < 1.5 and abs(A.x0 - ra.x0) < 1.5 and abs(B.x0 - ra.x0) < 1.5:
             # from the left edge: the line above has no room for more
             return A.x1 > max(ra.x1, rb.x1) - size * 6
-        if LIST_MARK.match(la[0]["text"]) and not LIST_MARK.match(first["text"]) and all(abs(l["bbox"].x0 - B.x0) < 1.5 for l in la[1:] + lb) \
-                and size * 0.4 < B.x0 - la[0]["bbox"].x0 < size * 4:
+        upto = next((k for k, l in enumerate(lb) if LIST_MARK.match(l["text"]) and abs(l["bbox"].x0 - la[0]["bbox"].x0) < size * 0.6), len(lb))      # (then the next item)
+        one = next((k for k in range(len(la) - 1, 0, -1) if LIST_MARK.match(la[k]["text"])), 0)      # (the last item of a)
+        if LIST_MARK.match(la[0]["text"]) and not LIST_MARK.match(first["text"]) and all(abs(l["bbox"].x0 - B.x0) < 1.5 for l in la[one + 1:] + lb[:upto]) \
+                and size * 0.4 < B.x0 - la[one]["bbox"].x0 < size * 4:
             return A.x1 > max(ra.x1, rb.x1) - size * 6          # the item of a list goes on under its text
         if set_in and (A.width > size * 30 or A.width > size * 18 and self._full_line(page, A, B)) and all(abs(l["bbox"].x0 - B.x0) < 1.5 for l in lb):
             return A.x1 > max(l["bbox"].x1 for l in lb) - size * 6
@@ -1455,6 +1457,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     full = False                    # the next item of a list
                 elif lines[j + 1]["bbox"].x0 - min(q["bbox"].x0 for q in lines if LIST_MARK.match(q["text"])) > 4:
                     full = True                     # the item goes on, further in than its number
+            if txt.endswith((".", ";", ":")) and LIST_MARK.match(lines[j + 1]["text"]) and l["bbox"].x0 - lines[j + 1]["bbox"].x0 > high * 0.4:
+                full = False                        # the item after the end of another
             if re.match(r"\s*[\u2610\u2611\u2612\u25a1]\s", lines[j + 1]["text"]):
                 full = False                        # a box to tick begins its own line
             # drop trailing spaces of the visual line
@@ -1769,6 +1773,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             return "right"                                  # (the name of the column, as long as the amount under it)
         if sum(abs(r.x0 + r.x1 - q.x0 - q.x1) < 2.6 and abs(r.x0 - q.x0) > 1.5 for r in near) > 1:
             return "center"                                 # (the longest of some lines, that begins before all of them)
+        if len(near) > 1 and all(by(r.x0 + r.x1, q.x0 + q.x1) for r in near) and any(abs(r.x0 - q.x0) > 5 for r in near):
+            return "center"                                 # (one of them is as long as this by chance)
         if q.x0 < min((r.x0 for r in texts), default=0) + 1 or begin and not (begin == 1 and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in around) > 1):
             return "left"
         # what is written just before a box, with nothing before it on its row (the final amount of a form)
@@ -1923,7 +1929,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             boxed = lambda: any(r.contains(brect) and abs(r.x0 + r.x1 - 2 * mid[0]) < 2 and r.x0 < brect.x0 - 3 and r.height < brect.height * 4      # noqa: E731
                                 for r in (_shown(page, d["rect"]) for d in PG.seen(page)))
             if len(lines) > 1 and max(mid) - min(mid) < 1 and min(max(left) - min(left), max(right) - min(right)) > (1.5 if len(lines) > 2 else 0.8) and not style.get("align") \
-                    and (len(lines) > 2 or not common and boxed()):
+                    and (len(lines) > 2 or not common and (boxed() or any(
+                        abs(r.x0 + r.x1 - 2 * mid[0]) < 1.2 and abs(r.x0 - brect.x0) > 5 and max(r.y0 - brect.y1, brect.y0 - r.y1) < first["size"] and not r.intersects(brect + (0, 2, 0, -2))
+                        for r in (_shown(page, o["bbox"]) for o in self._text_blocks(page) if o.get("type") == 0)))):
                 common, edges = "center", []
             elif not common and not style.get("align") and all(b > a for a, b in zip(rows, rows[1:])) and against_right([l["ink"] for l in lines]):
                 common, edges = "right", []

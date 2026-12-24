@@ -315,6 +315,10 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             pf.left_indent = Pt(boxes[1][0] - left)          # the lines of an item under its text
             pf.first_line_indent = Pt(x0 - boxes[1][0])
         elif mode in ("left", "justify") and indent > 3 and (len(lines) == 1 or len(parts) > 1 or x1 - x0 > usable * 0.6 or indent < usable * 0.15 or lines[1][0] == "\t"):
+            if len(lines) == 1 and mode == "left" and indent > max(usable * 0.4, usable - (x1 - x0) * 1.08) and x1 > left + usable - 6 and _mark.match(_line_text(lines[0][1])) is None:
+                para.alignment = ALIGN["right"]     # (no room for a hair more: it keeps its end)
+                pf.right_indent = Pt(max(left + usable - x1, 0))
+                indent = 0
             pf.left_indent = Pt(min(indent, max(usable * 0.6, usable - (x1 - x0) * (1 if any(j == "\t" for j, _ in lines) else 1.08))))        # (not a column: its text takes the whole line)
         elif mode == "left" and len(lines) < 4 and indent > usable * 0.4 and x1 - x0 < usable * 0.4:      # a few words on the right
             pf.left_indent = Pt(min(indent, usable - (x1 - x0) * 1.08))
@@ -1628,7 +1632,7 @@ def to_docx(session, path, progress=None):
     become text, its ruled tables Word tables, its drawings pictures: never the page as
     one picture (unless there is nothing to read on it, like a photo)."""
     from .layout import page_items
-    from .zones import arrange, divided, frame
+    from .zones import arrange, divided, frame, in_two
     session = LK.as_read(session)
     doc = session.doc
     word = Document()
@@ -1673,6 +1677,10 @@ def to_docx(session, path, progress=None):
             if around and grid and max(abs(u - v) for u, v in zip(around[0], grid)) < 3:
                 around = None                       # (it is the border of a table as large as the page: a label)
                 sec.bottom_margin = Pt(max(min(sec.bottom_margin.pt, H - grid[3] - 6), 0))
+            if around and in_two(doc[pi]):
+                high = around[0].y0
+                sec.top_margin, sec.bottom_margin = Pt(high), Pt(max(min(sec.bottom_margin.pt, H - around[0].y1 - 18), 0))
+                around = None
             if grid and not running:
                 high = max(grid[1], 0)
                 sec.top_margin = Pt(high)
