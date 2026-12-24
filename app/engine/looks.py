@@ -665,6 +665,9 @@ def aside(line, then):
     size, colour = ([[s[k] for s in l["spans"] if s["text"].strip()] for l in (line, then)] for k in ("size", "color"))
     if re.search(r"[^\W\d_]{3}[.!?]$", said[0]) and all(size) and max(size[1]) < min(size[0]) * 0.95 and set(colour[0]).isdisjoint(colour[1]):
         return True                                 # (when and where, small and grey under what is said of it)
+    if all(size) and len(set(size[0])) == len(set(colour[0])) == 1 and size[0][0] < min(size[1]) * 0.95 and set(colour[0]).isdisjoint(colour[1]) and not set(bold[0]) - set(bold[1]) \
+            and re.match(r"[^\Wa-z\d_]", said[1]) and not re.search(r"[,;:\-\u2010]$", said[0]):
+        return True                                 # (who made a film, small and grey, and what it is about)
     if all(bold[0]) and bold[1] and not any(bold[1]) and re.match(r"\d{1,2}[.)]\s", said[0]) and re.search(r"[.?!)]$", said[0]) and re.match(r"[^\Wa-z\d_]", said[1]):
         return True                                 # (a question of a test, and what is to be filled in)
     if bold[0] and all(bold[0]) and bold[1] and not any(bold[1]) and said[0].isupper() and len(said[0].split()) > 1 and re.search(r"[^\W\d_]{4}$", said[0]) and re.match(r"[^\Wa-z\d_][a-z]+ [a-z]", said[1]) \
@@ -1508,7 +1511,9 @@ def by_cards(page, items, box, tall, sides=None):
         under = [it for it in items if box(it)[1] > r.y1 - 1]
         if len(own) > 2 and len(under) > 1 and any(box(it)[0] < r.x1 and box(it)[2] > r.x0 for it in under) and any(box(it)[3] > r.y0 and box(it)[1] < r.y1 for it in items if id(it) not in held):
             return by_cards(page, [it for it in items if box(it)[1] <= r.y1 - 1], box, tall, sides) + by_cards(page, under, box, tall, sides)
-        cards = [(fitz.Rect(r.x0, min(box(it)[1] for it in own), r.x1, r.y1), own)]
+        beside = [box(it) for it in items if id(it) not in held and box(it)[3] > r.y0 and box(it)[1] < r.y1]
+        first = len(own) > 1 and all(b[0] > r.x1 and b[1] > r.y0 - 1 for b in beside)       # (the date of an evening, on its colour before what there is)
+        cards = [(fitz.Rect(r.x0, r.y0 if first else min(box(it)[1] for it in own), r.x1, r.y1), own)]
     whole = [(tuple(r), own) for r, own in cards] + [(tuple(box(it)), [it]) for it in items if id(it) not in held]
     out = reading_order(whole, lambda w: w[0], lambda w: len(w[1]) == 1 and tall(w[1][0]) and not (len(cards) > 2 and id(w[1][0]) in held) or len(cards) == 1 and len(w[1]) > 2)
 

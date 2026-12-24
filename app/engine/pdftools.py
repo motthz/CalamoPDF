@@ -788,6 +788,16 @@ class PdfToolsMixin:
             """How high over the line r the words are that begin where it does (0: there are none)."""
             return next((round(r.y1 - w[3]) for w in words if abs(w[0] - r.x0) < 3 and 4 < r.y1 - w[3] < 24), 0)
 
+        def label_name(r):
+            """Who signs, a name some room over the line, that begins where it does or is in the middle of it."""
+            row = [w for w in words if w[3] <= r.y0 + 2 and r.y1 - w[3] < 60 and w[0] < r.x1 and w[2] > r.x0]
+            row = sorted((w for w in row if w[3] > max(q[3] for q in row) - 3), key=lambda w: w[0])
+            if not 1 < len(row) < 6 or not all(w[4][0].isupper() and w[4].replace("'", "").replace(".", "").isalpha() for w in row) \
+                    or any(abs(w[3] - row[0][3]) < 3 and not any(w is q for q in row) for w in words) \
+                    or min(abs(row[0][0] - r.x0), abs(row[0][0] + row[-1][2] - r.x0 - r.x1)) > 4:
+                return ""
+            return " ".join(w[4] for w in row)[:40]
+
         def label(r):
             """Beside it, above it where it begins, or on its row further to the left."""
             close = any(abs(w[0] - r.x0) < 12 and w[3] <= r.y0 + 2 and r.y0 - w[3] < 10
@@ -804,7 +814,7 @@ class PdfToolsMixin:
                 said = label_above(r + (0, 4, 0, 4))
                 if said:
                     return said                     # a row of equal lines, each with its name over its beginning
-            return label_left(r) or (label_above(r) if close else "") or under or label_left(r, 160) or label_above(r)
+            return label_left(r) or (label_above(r) if close else "") or under or label_left(r, 160) or label_above(r) or label_name(r)
 
         abreast, hlines = [], []                        # the lines to write on, each with the room over it; all the lines drawn across
 
@@ -858,7 +868,7 @@ class PdfToolsMixin:
                                 if r.width >= (8 if date else 10 if within else 15):
                                     box = fitz.Rect(r.x0, base - size * 1.05, r.x1, base + size * 0.3)
                                     goes = not "".join(q["c"] for q in chars[:k]).strip() and re.match(r"\s*[a-z\u00e0-\u00ff,(]", "".join(q["c"] for q in chars[j:]))
-                                    cands.append(("text", box, label_left(box) or goes and label_over(box) or (label_above(box) if c == "_" or not "".join(q["c"] for q in chars).strip(" ._\u2026") else "")))
+                                    cands.append(("text", box, label_left(box) or goes and label_over(box) or (label_above(box) or label_name(box) if c == "_" or not "".join(q["c"] for q in chars).strip(" ._\u2026") else "")))
                             k = j
                             continue
                         k += 1

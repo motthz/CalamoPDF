@@ -605,7 +605,10 @@ def close_cells(page, blocks, flags):
         l = blocks[k]["lines"][n]
         x0, y0, x1, y1 = l["bbox"]
         mid = (y0 + y1) / 2
-        at = sorted({round(x, 1) for x, top, low in upright if top < mid < low and x0 + 2 < x < x1 - 2 and ((k, n) in sure or low - top > (y1 - y0) * 1.25)})
+        # (where the cells are taller than the text, the box behind a word in a row, the name of a command, is none)
+        high = [low - top for _, top, low in upright if top < mid < low]
+        least = (y1 - y0) * 1.25 if (k, n) not in sure or max(high, default=0) > (y1 - y0) * 1.4 else 0
+        at = sorted({round(x, 1) for x, top, low in upright if top < mid < low and x0 + 2 < x < x1 - 2 and low - top > least})
         there = {round(x, 1) for x, top, low in between if top < mid < low and x0 + 2 < x < x1 - 2}
         if not at and not there:
             continue
