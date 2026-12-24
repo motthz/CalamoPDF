@@ -1290,7 +1290,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
 
     def _continues(self, page, a, b, written=(), dots=()):
         """Is block b the rest of the paragraph a? written: the boxes of the lines of the page."""
-        from .looks import cut_word
+        from .looks import by_hand, cut_word
         ra, rb = _shown(page, a["bbox"]), _shown(page, b["bbox"])
         la, lb = self._line_list(a, page), self._line_list(b, page)
         if not la or not lb:
@@ -1312,6 +1312,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             return False
         if _OF_ADDRESS.match(first["text"]) and abs(last["bbox"].x0 - first["bbox"].x0) > 2:
             return False                            # (the letterhead of a school: its address and, under it, its e-mail)
+        begin = [l["bbox"].x0 for l in la + lb]
+        if max(begin) - min(begin) > size * 0.8 and all(abs(l["bbox"].x0 + l["bbox"].x1 - ra.x0 - ra.x1) < 3 for l in la + lb) and by_hand([(l["bbox"], l["text"]) for l in la + lb]):
+            return False                            # (the foot of a receipt: the hour, the number, the till, each in the middle)
         # the same distance from line to line
         y = lambda l: l["spans"][0]["origin"][1]
         gap = y(first) - y(last)

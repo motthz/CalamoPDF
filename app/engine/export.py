@@ -413,10 +413,10 @@ def _space(word, gap):
     pf.line_spacing = Pt(max(gap.pt, 1))
 
 
-def _rule(para, width, color, side="bottom", alone=False, dots=False):
+def _rule(para, width, color, side="bottom", alone=False, dots=False, space=2):
     """A line under a paragraph (or over it). alone: not one with those of the paragraphs beside it."""
     bdr, low = OxmlElement("w:pBdr"), OxmlElement("w:" + side)
-    for k, v in (("val", dots if isinstance(dots, str) else "dotted" if dots else "single"), ("sz", str(min(max(round(width * 8), 2), 48))), ("space", "2"), ("color", _hex(color))):
+    for k, v in (("val", dots if isinstance(dots, str) else "dotted" if dots else "single"), ("sz", str(min(max(round(width * 8), 2), 48))), ("space", str(space)), ("color", _hex(color))):
         low.set(qn("w:" + k), v)
     bdr.append(low)
     over = para._p.getprevious() if not alone else None
@@ -1012,7 +1012,8 @@ def _margins(session, first, run=None):
                 room = (room[0], room[1], room[0], room[3])        # a title in the middle of the page: as much room on both sides
             out = [min(a, b) for a, b in zip(out, room)] if out else room
     out = out or (40, 40, 40, 40)
-    out = tuple(min(max(v, 18), k * 0.3) for v, k in zip(out[:3], (size.width, size.height, size.width))) + (out[3],)
+    least = 18 if size.width > 300 else 8           # (a receipt is written up to its sides)
+    out = tuple(min(max(v, least), k * 0.3) for v, k in zip(out[:3], (size.width, size.height, size.width))) + (out[3],)
     # a band of colour from the very top of every page (a slide, a curriculum) begins there in Word too
     if "top" not in (run or {}):
         for pi in range(first, last):
@@ -1333,7 +1334,7 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
                 if before is not None and len(_rows(before["block"]["lines"])) == 1 and not para.alignment and pf.left_indent and not pf.first_line_indent and pf.left_indent.pt > bb[0] - left + 3:
                     pf.first_line_indent = Pt(pf.left_indent.pt - max(bb[0] - left, 0))        # it begins before the words over it
                     pf.left_indent = Pt(max(bb[0] - left, 0))
-                _rule(para, it["width"], it["color"], dots=it.get("dots", False))
+                _rule(para, it["width"], it["color"], dots=it.get("dots", False), space=min(max(round(bb[1] - text_below), 2), 14))
             else:
                 para = word.add_paragraph()
                 para.add_run(" ").font.size = Pt(1)
