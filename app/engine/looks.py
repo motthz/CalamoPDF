@@ -434,7 +434,8 @@ def _cell_joins(lines, box):
         closed = len(lines) < 4 and re.search(r"(\)|\d\s?(k?g|m?l|cl|hg|%|\u20ac|pz|cm|mm))$", said) and said.count("(") == said.count(")") and said[:1].isupper() and (word[:1].isupper() or word.isdigit()) and max(len(said.split()), len(text.split())) < 7     # ("Frittata (2 uova)", "Bieta 200 g")
         # (the town of an address, the hours of another day)
         closed = closed or len(lines) < 5 and (NEW_LINE.match(text) or OWN_LINE.match(text) or FIRM.search(said) and word[:1].isupper())
-        out.append(" " if same or cut_word("".join(c[0] for c in k), text) or not (fits or closed or MARK.match(text)) else "\n")
+        goes_on = re.search(r"\d[-\u2010]$", said) and word[:1].isdigit() or said.count("(") > said.count(")") and re.match(r"[^\s()]+\)", text) and not fits        # ("(codice 88-" and "410)", no item of a list)
+        out.append(" " if same or goes_on or cut_word("".join(c[0] for c in k), text) or not (fits or closed or MARK.match(text)) else "\n")
     return out
 
 
@@ -782,7 +783,9 @@ def drawn_bullets(page):
     if 1 < sum(sign == "◦" and r.width > 5.8 for r, sign in out) and len(out) < 400:
         said = [_shown(page, w[:4]) for w in page.get_text("words")]
         ring = [r for r, sign in out if sign == "◦" and r.width > 5.8 and any(1 < w.x0 - r.x1 < 9 and w.y0 < (r.y0 + r.y1) / 2 < w.y1 for w in said)]
-        out = [(r, "○" if sign == "◦" and any(r is q for q in ring) and any(q is not r and abs(q.y0 - r.y0) < 1 and abs(q.width - r.width) < 0.5 for q in ring) else sign) for r, sign in out]
+        # (or one under the other, too large for the sign of a list)
+        large = lambda r: any(1 < w.x0 - r.x1 < 9 and w.y0 < (r.y0 + r.y1) / 2 < w.y1 and r.width > w.height * 0.42 for w in said)       # noqa: E731
+        out = [(r, "○" if sign == "◦" and any(r is q for q in ring) and any(q is not r and abs(q.width - r.width) < 0.5 and (abs(q.y0 - r.y0) < 1 or abs(q.x0 - r.x0) < 1 and large(r)) for q in ring) else sign) for r, sign in out]
     # (so are those in the columns of a table, each under the words that it stands for: some on a row, and some rows)
     small = [r for r, sign in out if sign == "◦" and r.width > 5.8] if len(out) < 400 else []
     if len(small) > 3:
@@ -998,6 +1001,27 @@ def big_beside(parts):
             out += [[dict(l, item=True) if k else l for k, l in enumerate(rest)], [big]]
         else:
             out.append(part)
+    return out
+
+
+def question_apart(blocks, width, lines=lambda b: b, box=lambda l: l[0], text=lambda l: l[1], made=lambda b, some: some):
+    """[(box, block)] with a question divided from its answers under it, when on its row, far on the right, there is
+    something about it ("punti 2"): the two are a row then. lines(block), box(line), text(line), made(block, some of its lines)."""
+    out = []
+    for r, b in blocks:
+        ls = lines(b)
+        if len(ls) > 1 and not any(_same_row(box(ls[0]), box(l)) for l in ls[1:]):
+            p, q = fitz.Rect(box(ls[0])), box(ls[1])
+            high = p.height
+            level = [o for o, c in blocks if c is not b and o.y0 < r.y1 - 1 and o.y1 > r.y0 + 1 and o.x0 > r.x1 + high]
+            if high < q[3] - q[1] + 6 and q[0] - p.x0 > 6 and re.search(r"[?:.]\s*$", text(ls[0])) and len(level) == 1 and level[0].height < high * 1.4 and _same_row(p, level[0]) \
+                    and level[0].width < high * 9 and level[0].x0 > width * 0.6:
+                rest = fitz.Rect(box(ls[1]))
+                for l in ls[2:]:
+                    rest |= fitz.Rect(box(l))
+                out += [(p, made(b, ls[:1])), (rest, made(b, ls[1:]))]
+                continue
+        out.append((r, b))
     return out
 
 
@@ -1607,6 +1631,16 @@ def by_cards(page, items, box, tall, sides=None):
         over, under = [it for it in items if id(it) not in within and box(it)[3] < top + 2], [it for it in items if id(it) not in within and box(it)[1] > low - 2]
         if len(over) + len(under) + len(within) == len(items) and over + under:
             return by_cards(page, over, box, tall, sides) + [it for _, own in sorted(row, key=lambda q: q[0].x0) for it in reading_order(own, box, tall)] + by_cards(page, under, box, tall, sides)
+    for r, own in cards if len(cards) == 1 else []:  # a notice at the right of a table: after its rows, and not between them
+        near = [it for it in items if id(it) not in held and box(it)[3] > r.y0 and box(it)[1] < r.y1]
+        beside = [box(it) for it in near]
+        low = min((b[3] - b[1] for b in beside), default=0)
+        if (len(own) > 1 or box(own[0])[3] - box(own[0])[1] > low * 2.5) and len(near) > 3 and all(b[2] < r.x0 for b in beside) \
+                and max(sum(abs(b[0] - q[0]) < 1 for b in beside) for q in beside) > 2 and r.x0 > x0 + (x1 - x0) * 0.5:
+            over = [it for it in items if box(it)[3] <= r.y0]
+            under = [it for it in items if not any(it is q for q in over + near + own)]
+            if not over or max(box(it)[3] for it in over) < min(b[1] for b in beside) + 1:
+                return [it for part in (over, near, own, under) if part for it in (reading_order(part, box, tall) if part is own else by_cards(page, part, box, tall, sides))]
     if not any(len(own) > 1 for _, own in cards):   # (the texts in a row of boxes are not columns)
         # (a few words in a strip under all the columns are as wide as the strip)
         strips = {id(own[0]): tuple(r) for r, own in cards if r.width > (x1 - x0) * 0.8}
@@ -1619,12 +1653,6 @@ def by_cards(page, items, box, tall, sides=None):
             return by_cards(page, [it for it in items if box(it)[1] <= r.y1 - 1], box, tall, sides) + by_cards(page, under, box, tall, sides)
         near = [it for it in items if id(it) not in held and box(it)[3] > r.y0 and box(it)[1] < r.y1]
         beside = [box(it) for it in near]
-        # a notice at the right of a table: after its rows, and not between them
-        if len(own) > 1 and len(near) > 3 and all(b[2] < r.x0 for b in beside) and sum(abs(b[0] - beside[0][0]) < 1 for b in beside) > 2 and r.x0 > x0 + (x1 - x0) * 0.5:
-            over = [it for it in items if box(it)[3] <= r.y0]
-            under = [it for it in items if not any(it is q for q in over + near + own)]
-            if not over or max(box(it)[3] for it in over) < min(b[1] for b in beside) + 1:
-                return [it for part in (over, near, own, under) if part for it in (reading_order(part, box, tall) if part is own else by_cards(page, part, box, tall, sides))]
         first = len(own) > 1 and all(b[0] > r.x1 and b[1] > r.y0 - 1 for b in beside)       # (the date of an evening, on its colour before what there is)
         cards = [(fitz.Rect(r.x0, r.y0 if first else min(box(it)[1] for it in own), r.x1, r.y1), own)]
     whole = [(tuple(r), own) for r, own in cards] + [(tuple(box(it)), [it]) for it in items if id(it) not in held]
@@ -1814,6 +1842,42 @@ def _side_by_side(blocks):
     return blocks
 
 
+def _centred(rects):
+    """Are some lines one under the other centred on one line, and not of one width?"""
+    return max(r.x0 + r.x1 for r in rects) - min(r.x0 + r.x1 for r in rects) < 3 and max(r.x0 for r in rects) - min(r.x0 for r in rects) > 0.8
+
+
+_MONTH = {n: k for names in ("gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre",
+                             "january february march april may june july august september october november december") for k, n in enumerate(names.split())}
+
+
+def _day_after_day(blocks):
+    """The texts of a page, [(box, [(box, line, straight)])] as they would be read, with the evenings of a programme set in
+    rows and columns ("3 luglio", "10 luglio" and, under them, "17 luglio", "24 luglio") one day after the other."""
+    def day(b):
+        m = re.match(r"(?:[^\W\d_]+,?\s+)?(\d{1,2})[°º]?\s+([^\W\d_]+)", b[1][0][1])
+        return (_MONTH[m[2].lower()], int(m[1])) if m and m[2].lower() in _MONTH else None
+    heads = [(k, d) for k, b in enumerate(blocks) if (d := day(b))]
+    if len(heads) < 4 or all(a[1] < b[1] for a, b in zip(heads, heads[1:])):
+        return blocks
+    rows = sorted(heads, key=lambda h: (round(blocks[h[0]][0].y0), blocks[h[0]][0].x0))
+    if not all(a[1] < b[1] for a, b in zip(rows, rows[1:])) or not all(any(k != n and abs(blocks[n][0].y0 - blocks[k][0].y0) < 1 for n, _ in heads) for k, _ in heads[:-1]) \
+            or not all(any(k != n and abs(blocks[n][0].x0 - blocks[k][0].x0) < 1 for n, _ in heads) for k, _ in heads[:-1]):
+        return blocks
+    own = {}
+    for (k, _), end in zip(heads, [k for k, _ in heads[1:]] + [len(blocks)]):        # each with what is written under it
+        own[k] = [blocks[k]]
+        for b in blocks[k + 1:end]:
+            if abs(b[0].x0 - blocks[k][0].x0) > 24 or not -2 < b[0].y0 - own[k][-1][0].y1 < 30:
+                break
+            own[k].append(b)
+    taken = {id(b) for some in own.values() for b in some}
+    first = heads[0][0]
+    if any(id(b) not in taken for b in blocks[first:heads[-1][0]]):
+        return blocks
+    return blocks[:first] + [b for k, _ in rows for b in own[k]] + [b for b in blocks[first:] if id(b) not in taken]
+
+
 def page_text(page):
     """The text of a page in the order it is read, a row of the page on a line: what is far
     apart on the row (the cells of a table, the sign of a list and its item) after a tab."""
@@ -1881,7 +1945,7 @@ def page_text(page):
         inside = lambda r: fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2) in box      # noqa: E731,B023
         blocks = [(b, [l for l in part if not inside(l[0])]) for b, part in blocks]
         blocks = [(b, part) for b, part in blocks if part] + [(box, rows)]
-    blocks = _side_by_side(blocks)
+    blocks = question_apart(_side_by_side(blocks), page.rect.width)
     for one in list(blocks):                        # some labels, and beside them their values: row by row
         labels = one[1]
         if 2 < len(labels) < 15 and all(b[0].y0 > a[0].y0 + a[0].height * 0.6 for a, b in zip(labels, labels[1:])) and all(s and len(t) < 28 and not re.search(r"\d", t) for _, t, s in labels):
@@ -1904,6 +1968,17 @@ def page_text(page):
         alone = [b for b in blocks if b is not one and len(b[1]) == 1 and b[1][0][2]]
         if 1 < len(one[1]) < 4 and all(l[2] and sum(abs(b[0].y0 - l[0].y0) < 1 and abs(b[0].y1 - l[0].y1) < 1 for b in alone) > 1 for l in one[1]):
             blocks = [b for b in blocks if b is not one] + [(l[0], [l]) for l in one[1]]
+    for one in list(blocks):                        # who signs, centred under their office, in one text; beside it the same in two texts: these are one too
+        ls = one[1]
+        if not 1 < len(ls) < 5 or not _centred([l[0] for l in ls]) or not all(l[2] for l in ls):
+            continue
+        for top in [b for b in blocks if b is not one and len(b[1]) == 1 and b[1][0][2] and abs(b[0].y0 - ls[0][0].y0) < 1 and (b[0].x0 > one[0].x1 + 12 or b[0].x1 < one[0].x0 - 12)]:
+            pile = [top]
+            for l in ls[1:]:
+                pile += [b for b in blocks if len(b[1]) == 1 and b[1][0][2] and abs(b[0].y0 - l[0].y0) < 1 and abs(b[0].x0 + b[0].x1 - top[0].x0 - top[0].x1) < 3][:1]
+            if len(pile) == len(ls) and _centred([b[0] for b in pile]) and all(any(b is p for b in blocks) for p in pile):
+                whole = fitz.Rect(min(b[0].x0 for b in pile), pile[0][0].y0, max(b[0].x1 for b in pile), pile[-1][0].y1)
+                blocks = [(whole, [b[1][0] for b in pile]) if b is top else b for b in blocks if b is top or not any(b is p for p in pile)]
     for one in list(blocks):                        # a value on two lines, and its name half way between them on the left
         r, ls = one
         if not 1 < len(ls) < 4 or not all(s and len(t) < 28 and re.match(r"[\d€$£<>\u2264\u2265]", t) for _, t, s in ls):
@@ -1945,6 +2020,7 @@ def page_text(page):
         if len(under) == len(titles) > 1 and all(under) and sum(map(len, under[:-1])) > len(titles):
             blocks[k:at] = [b for t, u in zip(titles, under) for b in [t, *u]]
         k = max(n, k + 1)
+    blocks = _day_after_day(blocks)
     out, last, bars, met, over = [], None, None, [], None       # (over: the line above the last one, in the same text)
     def parted(a, b):
         """True if a line of a table is drawn between two texts of a row."""

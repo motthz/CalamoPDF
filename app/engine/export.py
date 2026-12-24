@@ -311,6 +311,8 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         if sign and len(b["lines"]) == 1 and x0 > left + usable * 0.5 and _line_text(lines[0][1]).strip()[0] in "\u2013\u2014-":
             sign = None                             # (who said it, under a quotation)
         hang = len(lines) > 1 and lines[1][0] == "\t" and (lines[0][1].get("sign") or _mark.match(_line_text(lines[0][1])) or _bare_number(b["lines"], lines[0][1], lines[1][1]))
+        if hang and len(lines) == 2 and len(_line_text(lines[0][1]).split()) > 2 and boxes[1][0] - boxes[0][2] > 40 and boxes[1][2] - left > usable * 0.95 and boxes[1][2] - boxes[1][0] < usable * 0.25:
+            hang = False                            # (a question and, at the end of its row, the points it is worth)
         indent = x0 - left
         if mode in ALIGN:
             para.alignment = ALIGN[mode]

@@ -1546,6 +1546,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if full and txt.endswith(("-", "\u2010")) and len(txt) > 1 and txt[-2].isalpha():
                 chars.pop()
                 styles.pop()
+            elif full and re.search(r"\d[-\u2010]$", txt) and re.match(r"\s*\d", lines[j + 1]["text"]):
+                pass                                # (a code, a telephone number: "88-410")
             elif full:
                 chars.append(" ")
                 styles.append(l["spans"][-1])
@@ -1858,9 +1860,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if begin and q.x0 > W * 0.5 and all(by(r.x1, q.x1) for r in around if by(r.x0, q.x0)) and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in around) \
                 and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in texts) > 1:
             return "right"                                  # (the name of the column, as long as the amount under it)
-        if sum(abs(r.x0 + r.x1 - q.x0 - q.x1) < 2.6 and abs(r.x0 - q.x0) > 1.5 for r in near) > 1:
+        first = q.x0 < W * 0.2 and sum(by(r.x0, q.x0) and r != q for r in texts) > 4       # (where most lines of the page begin: a name under it is centred by chance)
+        if not first and sum(abs(r.x0 + r.x1 - q.x0 - q.x1) < 2.6 and abs(r.x0 - q.x0) > 1.5 for r in near) > 1:
             return "center"                                 # (the longest of some lines, that begins before all of them)
-        if len(near) > 1 and all(by(r.x0 + r.x1, q.x0 + q.x1) for r in near) and any(abs(r.x0 - q.x0) > 5 for r in near):
+        if not first and len(near) > 1 and all(by(r.x0 + r.x1, q.x0 + q.x1) for r in near) and any(abs(r.x0 - q.x0) > 5 for r in near):
             return "center"                                 # (one of them is as long as this by chance)
         if begin and all(0.3 < abs(r.x0 - q.x0) for r in around if by(r.x0, q.x0) and r != q) and sum(abs(r.x1 - q.x1) < 0.3 and abs(r.x0 - q.x0) > 0.3 for r in around) > 1:
             return "right"                                  # (they end together to a hair, and begin nearly together by chance)
@@ -2084,7 +2087,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 ends = [0, *(k + 1 for k, c in enumerate(new_text) if c == "\n"), len(new_text) + 1]
                 more = max(self._measure(page, self._runs(new_text[a:b - 1].rstrip(" "), styles[a:b - 1]), style) for a, b in zip(ends, ends[1:])) + 0.5 - brect.width
                 free = brect.x0 - max([r.x1 for r in others if r.x1 < brect.x0 and r.y0 < brect.y1 and r.y1 > brect.y0], default=18) - first["size"]
-                if 0.5 < more < free and abs(brect.x1 - max(r.x1 for r in others)) < 1.5 and page.rect.x1 - brect.x1 < min(r.x0 for r in others) + first["size"]:
+                if 0.5 < more < free and abs(brect.x1 - max(r.x1 for r in others)) < 1.5 and page.rect.x1 - brect.x1 < min(r.x0 for r in others) + first["size"] \
+                        and not any(brect.x0 - more - 1 < x < brect.x0 + 1 and y0 < brect.y1 and y1 > brect.y0 for x, y0, y1 in PG.bars(page)):           # (nor out of its cell)
                     for part in parts:
                         part[1][0] -= more
                     brect.x0, first_dirty, restyle = brect.x0 - more, 0, True

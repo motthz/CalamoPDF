@@ -187,6 +187,12 @@
 - **Prezzi nei riquadri**: nella traduzione il prezzo a destra di ogni riquadro resta grande com'era e fermo al suo margine.
 - **Righe da compilare**: in Word non spariscono più quelle dopo una voce di elenco o dopo una seconda parola sulla stessa riga («Data ____  Firma ____»).
 - **Menu su due colonne**: con una riga sotto il nome di ogni parte si legge e si esporta una colonna dopo l'altra; due titoli affiancati restano ognuno col suo testo.
+- **Chi firma sotto la sua carica**: nel testo esportato i nomi di due persone che firmano una accanto all'altra non si scambiano più di posto.
+- **Riquadri accanto a una tabella**: nel testo esportato quello che dicono ("Da pagare entro...") viene dopo le righe della tabella, e non in mezzo.
+- **Moduli con più spazi da riempire su una riga** ("via ____ n. __ tel. ____"): in Word ogni spazio resta dopo la sua parola.
+- **Verifiche e questionari**: i punti scritti in fondo alla riga di una domanda restano accanto alla domanda, nel testo esportato e in Word, e i cerchietti delle risposte una sotto l'altra sono riconosciuti come caselle da segnare.
+- **Programmi con le date in due colonne**: nel testo esportato i giorni si leggono uno dopo l'altro.
+- **Codici e numeri di telefono divisi dopo il trattino** ("88-" e "410" a capo): non prendono più uno spazio in mezzo nel testo esportato, in Excel e nelle modifiche. Una parola tradotta più lunga non esce più a sinistra dalla sua cella.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

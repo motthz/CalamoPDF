@@ -8068,6 +8068,139 @@ def t_menu_with_lines_under_the_names():
     ok("due titoli affiancati, ognuno col suo testo", min(at) >= 0 and at == sorted(at), said)
 
 
+def t_who_signs_beside_another():
+    """Two who sign, side by side, each centred under the office: one of them in one text, the other in two."""
+    from engine import looks
+    d = fitz.open()
+    page = d.new_page()
+    page.insert_text((62, 100), "La riunione finisce alle 20:40. Letto e approvato.", fontsize=10.5)
+    for x, office, name in ((175, "La presidente", "Tiziana Ielpo"), (410, "Il segretario", "Omar Bruno")):
+        for y, t in ((125, office), (138.9, name)):
+            page.insert_text((x - fitz.get_text_length(t, "helv", 10.5) / 2, y), t, fontsize=10.5)
+    real = looks.page_text(page).splitlines()
+    class Apart:
+        """The page as it is when its maker writes the first of the two in two texts."""
+        def __getattr__(self, name):
+            return getattr(page, name)
+        def get_text(self, kind="text", **how):
+            found = page.get_text(kind, **how)
+            if kind == "dict":
+                blocks = []
+                for b in found["blocks"]:
+                    two = len(b.get("lines", [])) == 2 and b["bbox"][0] < 200
+                    blocks += [{**b, "lines": [l], "bbox": l["bbox"]} for l in b["lines"]] if two else [b]
+                found["blocks"] = blocks
+            return found
+    said = looks.page_text(Apart()).splitlines()
+    ok("chi firma accanto a un altro resta sotto la sua carica", said[1:] == ["La presidente", "Tiziana Ielpo", "Il segretario", "Omar Bruno"], (said, real))
+
+
+def t_notice_beside_a_centred_head():
+    """A notice at the right of a table whose first column has a name in its middle: after the rows of the table."""
+    d = fitz.open()
+    page = d.new_page()
+    page.insert_text((48, 60), "Acquedotto Valdagri", fontname="hebo", fontsize=14)
+    rows = (("Voce", "m3", "Euro"), ("Fascia agevolata", "18", "7,42"), ("Fascia base", "24", "21,50"), ("Fognatura", "42", "8,02"), ("Depurazione", "42", "19,91"))
+    for k, row in enumerate(rows):
+        for x0, x1, t in zip((48, 250, 310), (250, 310, 372), row):
+            page.draw_rect((x0, 176 + 19 * k, x1, 195 + 19 * k), color=(0.6, 0.6, 0.7), fill=None if k else (0.88, 0.95, 1), width=0.75)
+            wide = fitz.get_text_length(t, "helv", 9)
+            page.insert_text(((x0 + x1 - wide) / 2 if not k else x0 + 4 if x0 == 48 else x1 - 4 - wide, 189 + 19 * k), t, fontsize=9)
+    page.draw_rect((385, 176, 548, 271), color=None, fill=(0.95, 0.96, 0.98))
+    for y, t, size in ((190, "Da pagare entro", 9), (206, "30 aprile 2029", 15), (230, "Numero verde guasti", 9), (241, "800 555 010", 9)):
+        page.insert_text((391, y), t, fontsize=size)
+    page.insert_text((48, 300), "Hai consumato 467 litri al giorno.", fontsize=9)
+    s = Session()
+    s.open_bytes(d.tobytes(), "bolletta.pdf")
+    s.export_text(P("bolletta.txt"))
+    said = open(P("bolletta.txt"), encoding="utf-8").read()
+    at = [said.find(t) for t in ("Voce", "Fascia agevolata", "Depurazione", "Da pagare", "800 555", "Hai consumato")]
+    ok("un riquadro a destra di una tabella si legge dopo le sue righe", min(at) >= 0 and at == sorted(at), said)
+
+
+def t_short_blanks_on_a_row():
+    """"residente in via ______ n. __ tel. ____" in Word: each blank after its word, on one row."""
+    d = fitz.open()
+    page = d.new_page()
+    page.insert_text((48, 60), "Richiesta di certificato", fontname="hebo", fontsize=14)
+    for x, t in ((48, "residente in via"), (293, "n."), (337, "tel.")):
+        page.insert_text((x, 128), t, fontsize=10)
+    for x0, x1 in ((117.75, 290.25), (304.5, 334.5), (353.25, 435.75)):
+        page.draw_rect((x0, 127.5, x1, 128.25), color=None, fill=(0, 0, 0))
+    page.insert_text((48, 160), "Allega copia del documento.", fontsize=10)
+    s = Session()
+    s.open_bytes(d.tobytes(), "modulo.pdf")
+    from engine import export
+    export.to_docx(s, P("modulo_blanks.docx"))
+    from docx import Document
+    said = [p.text for p in Document(P("modulo_blanks.docx")).paragraphs]
+    row = next((t for t in said if "residente" in t), "")
+    ok("le righe da riempire stanno dopo la loro parola anche in Word", re.fullmatch(r"residente in via\s*_+\s*n\.\s*_+\s*tel\.\s*_+\s*", row) is not None, said)
+
+
+def t_points_of_a_question():
+    """A question, its points at the end of the row and three circles to choose from; and four evenings in rows and columns."""
+    from docx import Document
+    from engine import export
+    d = fitz.open()
+    page = d.new_page()
+    page.insert_text((48, 58), "Verifica di scienze", fontname="hebo", fontsize=14)
+    for y, ask, answers in ((93, "1. Dove avviene la fotosintesi?", ("nelle radici", "nelle foglie", "nel fusto")), (146, "2. Quale gas danno le piante?", ("ossigeno", "azoto", "elio"))):
+        page.insert_text((523, y - 1.5), "punti 1", fontsize=8)
+        page.insert_text((48, y), ask, fontname="hebo", fontsize=10)
+        for k, t in enumerate(answers):
+            page.draw_circle((63.4, y + 9.6 + 11 * k), 3.3, color=(0.2, 0.2, 0.2), width=0.75)
+            page.insert_text((71.4, y + 13.2 + 11 * k), t, fontsize=10)
+    s = Session()
+    s.open_bytes(d.tobytes(), "verifica.pdf")
+    s.export_text(P("verifica_punti.txt"))
+    said = open(P("verifica_punti.txt"), encoding="utf-8").read()
+    ok("i punti di una domanda si leggono accanto a lei", "fotosintesi?\tpunti 1\n○ nelle radici\n○ nelle foglie" in said and "piante?\tpunti 1\n○ ossigeno" in said, said)
+    export.to_docx(s, P("verifica_punti.docx"))
+    row = next((p for p in Document(P("verifica_punti.docx")).paragraphs if "fotosintesi" in p.text), None)
+    ok("e in Word restano sulla sua riga", row is not None and "punti 1" in row.text and (row.paragraph_format.left_indent or 0) < 60 * 12700, row and (row.text, row.paragraph_format.left_indent))
+    d = fitz.open()
+    page = d.new_page()
+    page.insert_text((48, 58), "Cinema sotto le stelle", fontname="hebo", fontsize=14)
+    for x, y, day, about in ((48, 87, "3 luglio - La bicicletta blu", "Un postino di montagna perde la vista e insegna la strada a"), (306, 87, "10 luglio - Terra battuta", "Tre fratelli si dividono un campo e una partita a tennis lunga"),
+                             (48, 140, "17 luglio - Notte in farmacia", "Commedia. In una sola notte passano dal bancone un ladro,"), (306, 140, "24 luglio - Il sale", "Documentario sulle ultime saline a mano del Mediterraneo.")):
+        page.insert_text((x, y), day, fontname="hebo", fontsize=10.5)
+        page.insert_text((x, y + 13), about, fontsize=9)
+        page.insert_text((x, y + 23), "una bambina che ancora non lo conosce.", fontsize=9)
+    page.insert_text((48, 200), "Biglietto 5 euro, ridotto 3", fontsize=9)
+    s = Session()
+    s.open_bytes(d.tobytes(), "cinema.pdf")
+    s.export_text(P("cinema_giorni.txt"))
+    said = open(P("cinema_giorni.txt"), encoding="utf-8").read()
+    at = [said.find(t) for t in ("3 luglio", "postino", "10 luglio", "fratelli", "17 luglio", "ladro", "24 luglio", "saline")]
+    ok("le serate di un programma si leggono un giorno dopo l'altro", min(at) >= 0 and at == sorted(at), said)
+
+
+def t_code_cut_in_a_cell():
+    """A code cut after its hyphen in a narrow cell ("88-" and "410)"), and a longer word at the end of a table."""
+    d = fitz.open()
+    page = d.new_page()
+    page.insert_text((48, 60), "Registro degli interventi", fontname="hebo", fontsize=14)
+    xs = (48, 120, 280, 346, 420, 547)
+    rows = ((("Data",), ("Guasto",), ("Pezzi",), ("Tecnico",), ("Esito",)), (("04/02/2029",), ("Porta che si riapre",), ("nessuno",), ("P. Kowalska",), ("a posto",)),
+            (("19/02/2029",), ("Cabina ferma tra", "il piano 1 e il 2"), ("rele K3", "(codice 88-", "410)"), ("D. Sileo",), ("a posto",)), (("02/03/2029",), ("Rumore in salita",), ("grasso",), ("D. Sileo",), ("a posto",)))
+    y = 80
+    for row in rows:
+        high = 8 + 12 * max(map(len, row))
+        for x0, x1, lines in zip(xs, xs[1:], row):
+            page.draw_rect((x0, y, x1, y + high), color=(0.5, 0.5, 0.6), width=0.75)
+            for k, t in enumerate(lines):
+                page.insert_text((x0 + 4, y + 13 + 12 * k), t, fontsize=10)
+        y += high
+    s = Session()
+    s.open_bytes(d.tobytes(), "registro.pdf")
+    s.export_text(P("registro_codice.txt"))
+    said = open(P("registro_codice.txt"), encoding="utf-8").read()
+    ok("un codice diviso dopo il trattino resta intero nel testo", "(codice 88-410)" in said, said)
+    text = next((b["text"] for b in s.blocks(0)["blocks"] if "88-" in b["text"]), "")
+    ok("e quando lo si modifica", "88-410" in text, text)
+
+
 def t_gray_form_and_heads():
     """A form in black and white has no colours in its fields; the names of the columns are not titles."""
     d = fitz.open()
@@ -9413,7 +9546,7 @@ for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conver
          ("un elenco con le righe sotto", t_list_with_lines_under),
          ("tabella a sezioni e vero o falso", t_table_in_parts_and_true_or_false),
          ("soci in tre colonne", t_members_in_three_columns),
-             ("tagliando e titolo vicino", t_ticket_stub_and_near_title), ("rendiconto a parti colorate", t_accounts_with_coloured_parts), ("Excel: righe vicine alla tabella", t_excel_keeps_the_rows_near_a_table), ("cerchietti in una tabella", t_small_circles_in_a_table), ("menu, curriculum e avviso in ordine", t_reading_order_of_a_menu_and_a_curriculum), ("giorno sopra le sue ore", t_name_of_a_part_with_a_space_on_the_side), ("totale sopra due riquadri e voce lunga", t_total_over_two_boxes_and_long_item), ("colonna laterale, prezzi e righe da compilare", t_side_strip_prices_and_blanks), ("menu con le righe sotto i nomi", t_menu_with_lines_under_the_names),
+             ("tagliando e titolo vicino", t_ticket_stub_and_near_title), ("rendiconto a parti colorate", t_accounts_with_coloured_parts), ("Excel: righe vicine alla tabella", t_excel_keeps_the_rows_near_a_table), ("cerchietti in una tabella", t_small_circles_in_a_table), ("menu, curriculum e avviso in ordine", t_reading_order_of_a_menu_and_a_curriculum), ("giorno sopra le sue ore", t_name_of_a_part_with_a_space_on_the_side), ("totale sopra due riquadri e voce lunga", t_total_over_two_boxes_and_long_item), ("colonna laterale, prezzi e righe da compilare", t_side_strip_prices_and_blanks), ("menu con le righe sotto i nomi", t_menu_with_lines_under_the_names), ("chi firma accanto a un altro", t_who_signs_beside_another), ("riquadro a destra di una tabella", t_notice_beside_a_centred_head), ("righe corte da riempire", t_short_blanks_on_a_row), ("punti di una domanda", t_points_of_a_question), ("codice diviso in una cella", t_code_cut_in_a_cell),
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ("modulo in grigio", t_gray_form_and_heads), ("caselle spuntate", t_ticked_boxes), ("altri programmi", t_other_makers), ("atto giudiziario e pagina web", t_court_act_and_web_page), ("questionario", t_questionnaire), ("riquadri, nomi e dizionario", t_cards_names_and_dictionary), ("estratto conto", t_bank_statement), ("nome di colonna in verticale", t_name_of_a_column_written_upwards), ("due lingue e righe di puntini", t_two_languages_and_dotted_lines), ("programma su due colori", t_programme_on_two_colours), ("modello di pagamento e tasti", t_tax_form_and_keys), ("referto e articolo scientifico", t_laboratory_report_and_paper), ("righe lunghe e margine destro", t_long_lines_and_right_margins), ("pagina di un libro", t_page_of_a_book), ("comunicato stampa e rendiconto", t_press_release_and_accounts), ("circolare e fattura estera", t_school_notice_and_foreign_invoice), ("contratto e scheda tecnica", t_lease_and_data_sheet), ("busta paga e menu di due colonne", t_payslip_and_menu), ("bolletta e regolamento", t_bill_and_rules), ("curriculum e orario", t_curriculum_timetable), ("documento di trasporto, perizia e manifesto", t_delivery_note_survey_poster), ("riparto, programma e autocertificazione", t_shares_programme_declaration), ("capitolato e diffida", t_specification_and_formal_notice), ("biglietto, etichetta e verbale", t_ticket_label_minutes), ("ricevuta, preventivo e tagliando", t_receipt_estimate_coupon), ("tesi, dépliant e questionario", t_thesis_leaflet_questionnaire), ("scansione non letta", t_scan_not_read), ("carattere a passo fisso", t_mono_font_of_a_browser), ("attestato, manuale e compito", t_certificate_manual_homework), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo letto ad alta voce", t_form_read_aloud), ("parole da copiare", t_words_to_copy), ("lavori fermati", t_stopped), ("file cambiato da altri", t_changed_outside), ("parole sui certificati", t_certificate_words), ("da un indirizzo", t_from_an_address), ("lettura lasciata com'è", t_reading_left_right), ("etichette e valori", t_small_label_big_value), ("Word: pagine piene", t_word_full_pages), ("niente da leggere", t_nothing_to_read), ("Word: fattura", t_word_invoice), ("Excel: estratto conto", t_excel_bank_statement), ("pagina stampata da un browser", t_page_with_its_own_scale), ("righe sopra i totali", t_rows_over_totals), ("Word: intestazioni e piè di pagina", t_word_running_heads), ("Word: colonne, indice e tabelle di una relazione", t_word_columns_of_a_report), ("Word da scansioni", t_word_from_scans), ("articoli ed elenchi cambiati", t_edits_of_articles_and_lists), ("campi e titoli di pagine stampate", t_fields_and_titles_of_printed_pages), ("caselle da spuntare", t_boxes_to_tick), ("apici", t_raised_numbers_stay_raised), ("menu e cedolino", t_menu_and_payslip), ("ricetta: due elenchi affiancati", t_two_lists_side_by_side), ("giornale", t_newspaper), ("solo testo: celle vicine", t_text_of_close_cells), ("Word da una presentazione", t_word_from_slides), ("modulo di carta: provincia e note", t_form_born_and_notes), ("file con password e CSV", t_locked_office), ("copie protette", t_copies_stay_locked), ("PDF/A: nascosti", t_pdfa_hidden), ("modulo di carta", t_paper_form), ("modulo di carta: posti", t_paper_form_places), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("Word senza Office", t_word_without_office), ("testo, Markdown e collegamenti", t_text_and_links), ("pagina web intera", t_web_page_whole), ("immagine quadrata", t_square_picture), ("ritaglio di un'immagine", t_crop_picture), ("testo nuovo nella pagina", t_new_text_in_the_page), ("password lunga", t_long_password), ("cartella che non c'è più", t_folder_gone), ("copia tradotta", t_translated_copy), ("immagini uguali", t_same_picture_twice), ("firma di un PDF protetto", t_sign_protected), ("dove arrivano i segnalibri", t_bookmark_places), ("scritte sulla pagina", t_stamps_on_the_page), ("tabella girata", t_table_on_its_side), ("gruppo dopo eliminazione", t_group_after_delete), ("PDF/A uguale", t_pdfa_same_look), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):

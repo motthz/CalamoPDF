@@ -304,18 +304,28 @@ def page_items(session, index, with_background=False):
             if not any(LK.in_table(l["bbox"], tr) for tr in trects):
                 box = tuple(l["bbox"])
                 blocks.append((l["bbox"], {"type": 0, "bbox": box, "lines": [{"bbox": box, "dir": (1.0, 0.0), "chars": l["chars"], "spans": [l["chars"][0][2]]}]}))
+        blocks = LK.question_apart(blocks, page.rect.width, lambda b: b["lines"], lambda l: l["bbox"], lambda l: "".join(sp["text"] for sp in l["spans"]), lambda b, some: dict(b, lines=some))
         for r, span in gaps:
             if not span["text"]:
                 continue
             line = {"bbox": tuple(r), "spans": [span], "dir": (1.0, 0.0), "chars": None}
             end = lambda l: max((c[1].x1 for c in l["chars"] or () if c[0].strip()), default=l["bbox"][2])           # (without the space after it)     # noqa: E731
-            for n, (q, b) in enumerate(blocks):
+            off = lambda b: min((max(r.x0 - l["bbox"][2], l["bbox"][0] - r.x1, 0) for l in b["lines"] if abs(l["bbox"][3] - r.y1) < r.height * 0.4), default=999)       # noqa: E731,B023
+            for n, (q, b) in sorted(enumerate(blocks), key=lambda x: round(off(x[1][1]))):         # (the nearest: "via ____ n. __ tel. ___")
                 at = [k for k, l in enumerate(b["lines"]) if abs(l["bbox"][3] - r.y1) < r.height * 0.4]
                 if at and at[-1] - at[0] == len(at) - 1 and all(l["dir"][0] > 0.99 for l in b["lines"]) and min(max(r.x0 - b["lines"][k]["bbox"][2], b["lines"][k]["bbox"][0] - r.x1) for k in at) < 26:
                     if any(r.x0 < end(b["lines"][k]) - 3 and r.x1 > b["lines"][k]["bbox"][0] + 3 for k in at):
                         break                       # (between two words of one line)
                     row = sorted([b["lines"][k] for k in at] + [line], key=lambda l: l["bbox"][0])
                     blocks[n] = (q | r, dict(b, lines=b["lines"][:at[0]] + row + b["lines"][at[-1] + 1:]))
+                    # what goes on after it on the same row, up to its end: one row
+                    flat = lambda b: all(abs(l["bbox"][3] - r.y1) < r.height * 0.4 and l["dir"][0] > 0.99 for l in b["lines"])         # noqa: E731,B023
+                    near = next((o for o in blocks if o is not blocks[n] and flat(o[1]) and -1 < o[0].x0 - r.x1 < 3), None) if flat(blocks[n][1]) and row[-1] is line else \
+                        next((o for o in blocks if o is not blocks[n] and flat(o[1]) and -1 < r.x0 - o[0].x1 < 3), None) if flat(blocks[n][1]) and row[0] is line else None
+                    if near:
+                        both = sorted(blocks[n][1]["lines"] + near[1]["lines"], key=lambda l: l["bbox"][0])
+                        blocks[n] = (blocks[n][0] | near[0], dict(blocks[n][1], lines=both))
+                        blocks = [o for o in blocks if o is not near]
                     break
             else:
                 blocks.append((r, {"type": 0, "bbox": tuple(r), "lines": [line]}))
