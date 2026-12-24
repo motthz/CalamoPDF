@@ -610,12 +610,16 @@ _PRESENT = re.compile(r"(?:[A-Z\u00c0-\u00dd][\w'\u2019]+ ){1,3}[A-Z\u00c0-\u00d
 # "ridotto € 4,00"; who gave the degree in bold over it
 _PRICED = re.compile(r"[^\W\d_][\w' \u2019/-]{2,24} (?:[€$£] ?\d[\d.]*(?:,\d\d)?|\d[\d.]*,\d\d ?[€$£])")
 _SCHOOL = re.compile(r"(?:Universit[àa]|Istituto|Politecnico|Liceo|Accademia|Conservatorio|Scuola)\b")
+# what a sign of a timetable stands for
+_LEGEND = re.compile(r"(?:[\u2460-\u2473\u2776-\u277f\u24ea]|[|\u2020\u2021]) \s*[^\W\d_]{2}")
 
 
 def aside(line, then):
     """Is one of these lines a note in brackets that stands by itself, and begins elsewhere (how something is said, in a script)?
     Or the second one an address under what somebody does, or the name of who signs, or are they two names of a list?"""
     said = ["".join(s["text"] for s in l["spans"]).strip() for l in (line, then)]
+    if _LEGEND.match(said[1]):
+        return True
     if all(_PRESENT.match(t) for t in said) or all(_PRICED.fullmatch(t) for t in said) or re.search(r"\S@[\w-]+(?:\.[\w-]+)+$", said[0]) and re.match(r"[A-Z\u00c0-\u00dd]\w", said[1]):
         return True
     bold = [[bool(s["flags"] & 16 or "bold" in s["font"].lower()) for s in l["spans"] if s["text"].strip()] for l in (line, then)]

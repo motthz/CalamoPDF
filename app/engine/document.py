@@ -125,6 +125,8 @@ def _rows(font, line, size, wide):
 
 # what begins a line of its own under a name: the town with its code, the tax number, how to call
 _IN_DISC = re.compile(r"\s*\d{1,2} +(?=\S)")
+# a word cut short, after which a sentence goes on: "difesa dall'avv. | Pasquale Dilena"
+_SHORT = re.compile(r"(?:^|[\s'\u2019(])(?i:avv|dott|prof|ing|arch|geom|rag|sigg?|artt?|pagg?|nn?|cfr|es|ill|on|mons)\.(?:(?:ssa|ra|mo|ma)\.?)?$|(?:^|\s)(?:sig|dott|prof)\.(?:ssa|ra)$")
 _OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|Codice fiscale|[Tt]el[.:]|PEC[ :]|[Ee]-?mail[ :]|\+\d{1,3}[ \d./-]{6,})")
 LIST_MARK = re.compile(r"\s*(\d{1,3}[.)]|\[\d{1,3}\]|[A-Za-z][.)]|[•·▪◦‣●○■▷▶▸►➢➤✓✔❖➔\uf0a7\uf0b7–-])\s")
 
@@ -1306,7 +1308,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         goes = text[-1:] in (":", ";") and first["text"][:1].islower() and last["bbox"].width > size * 25 \
             and (rb.width > size * 25 or sum(abs(n.x1 - last["bbox"].x1) < 0.6 and n.width > size * 25 for n in written) > 2) and abs(last["bbox"].x0 - first["bbox"].x0) < 1.5 \
             and last["bbox"].x1 + size * 0.45 * len(first["text"].split()[0]) > max(ra.x1, rb.x1)
-        if not text or text[-1] in ".:;!?" and not hangs and not goes or abs(size - sb["size"]) > 0.1:
+        if not text or text[-1] in ".:;!?" and not hangs and not goes and not (_SHORT.search(text) and last["bbox"].width > size * 30 and abs(last["bbox"].x0 - first["bbox"].x0) < 1.5) or abs(size - sb["size"]) > 0.1:
             return False
         # a line that Calamo wrote again can have a font that is only like the others
         if F.family_key(sa["font"]) != F.family_key(sb["font"]) and (len(la) + len(lb) < 3 or not first["text"][:1].islower()):
@@ -1324,7 +1326,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         item = LIST_MARK.match(la[0]["text"]) and last["bbox"].width > size * 25 and size * 0.4 < first["bbox"].x0 - la[0]["bbox"].x0 < size * 4 and first["text"][:1].islower()
         raised = any(s["size"] < size * 0.85 for s in first["spans"])                # (the number of a note makes room for itself)
         if not -size * 0.08 < gap - step < size * (0.3 if raised else 0.08) if step > 0 else not size < gap < size * (
-                2.4 if item or last["bbox"].width > size * 30 and (set_in or abs(last["bbox"].x0 - first["bbox"].x0) < 1.5) and first["text"][:1].islower() else 1.7):
+                2.4 if item or last["bbox"].width > size * 30 and (set_in or abs(last["bbox"].x0 - first["bbox"].x0) < 1.5) and (first["text"][:1].islower() or _SHORT.search(text)) else 1.75):
             return False
         if any(0 < first["bbox"].x0 - r.x1 < size * 1.6 and first["bbox"].y0 + size * 0.2 < (r.y0 + r.y1) / 2 < first["bbox"].y1 - size * 0.1 for r in dots):
             return False                            # (the next item of a list, with its dot drawn)
@@ -1342,6 +1344,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             half = A.width > size * 30 and abs(A.x0 - B.x0) < 1.5 and re.search(r"\s[^\W\d_A-Z]+$", text) and (
                 re.fullmatch(r"[A-Z]{2,6}\W*", word) or re.search(r"\s(d[aei]|del|dell[aeo]|dal|dalla|al|alla|nel|nella|il|lo|la|gli|le|un|una|e|con|per|tra|fra|su|sul|sulla)$", text))
             half = half or A.width > size * 20 and abs(A.x0 - B.x0) < 1.5 and re.search(r"(?i)\s(c\.da|via|viale|piazza|p\.za|corso|largo|contrada|vico)$", text)
+            half = half or A.width > size * 30 and abs(A.x0 - B.x0) < 1.5 and _SHORT.search(text)
             # (so do words in bold that begin at the end of a line and go on in the next: "la sig.ra <Irene / Montemurro>, nata")
             other = lambda l, s: any(x["font"] != s["font"] and re.search(r"[^\W\d_]{2}", x["text"]) for x in l["spans"])       # noqa: E731
             half = half or A.width > size * 30 and abs(A.x0 - B.x0) < 1.5 and sa["font"] == sb["font"] and sa.get("color") == sb.get("color") and other(last, sa) and other(first, sb)
@@ -1905,7 +1908,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 common, edges = "right", []
             # beside the big first letter of an article, and then under it: from the left edge
             capped = next((k for k, x in enumerate(left) if x < left[0] - 1), 0)
-            capped = capped if capped and left[0] - brect.x0 > first["size"] * 1.2 and max(left[:capped]) - min(left[:capped]) < 1 \
+            capped = capped if capped and (common != "right" or edges) and left[0] - brect.x0 > first["size"] * 1.2 and max(left[:capped]) - min(left[:capped]) < 1 \
                 and max(left[capped:]) - brect.x0 < 1 and all(b > a for a, b in zip(rows, rows[1:])) and capped > 1 else 0
             if len(lines) == 2 and not style.get("align") and (max(left) - min(left) > 4 or any(re.fullmatch(r"[\s_]{6,}", l["text"]) for l in lines)) and brect.x0 > page.rect.x1 * 0.5 \
                     and max(right) - min(right) < 1.5 and brect.x1 > max(_shown(page, o["bbox"]).x1 for o in self._text_blocks(page) if o.get("type") == 0) - first["size"] * 0.4:

@@ -121,6 +121,7 @@
 - **Tabelle a righe alterne**: i nomi delle colonne e la prima riga, bianca, ora fanno parte della tabella (in Excel mancavano).
 - **Barre di percentuale**: in Word non vengono più disegnate due volte.
 - **Curriculum e guide**: le voci allineate a destra in una colonna stretta restano al loro posto in Word, contatti e prezzi restano uno per riga, e un titolo dopo un numero in un cerchio non gli finisce più addosso quando lo si cambia.
+- **Atti e legende**: una frase che va a capo dopo "avv." o "dott." resta una sola, i segni spiegati sotto un orario restano uno per riga e un indirizzo di tre righe a destra resta contro il margine quando lo si cambia.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.
