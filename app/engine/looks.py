@@ -1674,8 +1674,10 @@ def by_cards(page, items, box, tall, sides=None):
         over, under = [it for it in items if id(it) not in within and box(it)[3] < top + 2], [it for it in items if id(it) not in within and box(it)[1] > low - 2]
         if len(over) + len(under) + len(within) == len(items) and over + under:
             return by_cards(page, over, box, tall, sides) + [it for _, own in sorted(row, key=lambda q: q[0].x0) for it in reading_order(own, box, tall)] + by_cards(page, under, box, tall, sides)
-    for r, own in cards if len(cards) == 1 else []:  # a notice at the right of a table: after its rows, and not between them
-        near = [it for it in items if id(it) not in held and box(it)[3] > r.y0 and box(it)[1] < r.y1]
+    for r, own in cards:                            # a notice at the right of a table: after its rows, and not between them
+        near = [it for it in items if not any(it is q for q in own) and box(it)[3] > r.y0 and box(it)[1] < r.y1]
+        if any(id(it) in held for it in near):
+            continue
         beside = [box(it) for it in near]
         low = min((b[3] - b[1] for b in beside), default=0)
         if (len(own) > 1 or box(own[0])[3] - box(own[0])[1] > low * 2.5) and len(near) > 3 and all(b[2] < r.x0 for b in beside) \

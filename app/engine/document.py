@@ -529,6 +529,26 @@ def _other_cell(page, b):
     return [b]
 
 
+def _under_a_side(page, b):
+    """The parts of a text block that are a paragraph and what is in the first cell of the table under it, near and set in
+    from the side: MuPDF gives them together, and the last words of the one would go into the other."""
+    ls = b.get("lines", []) if b.get("type") == 0 else []
+    if len(ls) < 2 or page.rotation or any(l["dir"][0] < 0.99 for l in ls):
+        return [b]
+    sides = PG.bars(page)
+    for k in range(1, len(ls)):
+        p, q = ls[k - 1]["bbox"], ls[k]["bbox"]
+        if q[1] < p[3] - (p[3] - p[1]) * 0.35:
+            continue
+        own = [(x, a) for x, a, z in sides if p[3] - (p[3] - p[1]) * 0.35 < a < q[1] + (q[3] - q[1]) * 0.35 and z > q[3] - 1]
+        own = [(x, a) for x, a in own if not any(abs(x - o) < 1.5 and s < (p[1] + p[3]) / 2 < e for o, s, e in sides)]         # (none of its sides goes on beside the words over it)
+        if any(x < q[0] + 1 < q[2] < y and abs(a - o) < 1 and any(r.x0 < x + 3 and r.x1 > y - 3 and abs(r.y0 - a) < 2 for r in map(fitz.Rect, (d["rect"] for d in PG.seen(page))))
+               for x, a in own for y, o in own):
+            box = lambda g: (min(l["bbox"][0] for l in g), min(l["bbox"][1] for l in g), max(l["bbox"][2] for l in g), max(l["bbox"][3] for l in g))        # noqa: E731
+            return [dict(b, lines=ls[:k], bbox=box(ls[:k])), *_under_a_side(page, dict(b, lines=ls[k:], bbox=box(ls[k:])))]
+    return [b]
+
+
 def _other_box(page, b):
     """The parts of a text block that are one in a coloured square and one beside it (the number of a day, and what is done
     on it): together only because one follows the other in the file."""
@@ -1256,7 +1276,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         read = (PG.as_seen(PG.together(page.get_text("dict", flags=flags), page, flags), page) if comments else PG.text(page, "dict", flags))["blocks"]
         out = [q for b in PG.close_cells(page, read, flags) for q in _apart(b)]
         out = [q for b in out for q in _other_side(page, b)]
-        out = [q for b in out for q in _other_cell(page, b)]
+        out = [r for b in out for q in _under_a_side(page, b) for r in _other_cell(page, q)]
         out = _choices(page, _whole_rows(page, [q for b in out for q in _other_box(page, b)]))
         for k, b in enumerate(out):
             if b.get("type") == 0 and len(b["lines"]) > 1:

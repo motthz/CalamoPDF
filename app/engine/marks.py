@@ -1092,6 +1092,9 @@ def _columns_again(page, t):
                 continue
             new = [(full[0][j][0], c[1], full[0][j][2], c[3]) for j in range(k, last + 1)]
             said = [ends(q) for q in new]
+            row_ = sorted(w for w in words if c[0] < (w[0] + w[2]) / 2 < c[2] and c[1] < (w[1] + w[3]) / 2 < c[3])
+            if any(p[2] - 1 < x < q[0] + 1 and q[0] - p[2] < (q[3] - q[1]) * 0.35 and abs(p[3] - q[3]) < 2 for x in (r[0] for r in new[1:]) for p in row_ for q in row_):
+                continue                            # (the space between two words of a wide cell, where a line of the others is by chance)
             if None not in said and all(said) and all(
                     abs(e[0] + e[1] - new[j][0] - new[j][2]) < 4 or any(abs(e[0] - o[0]) < 2 or abs(e[1] - o[1]) < 2 for o in known[k + j]) for j, e in enumerate(said)):
                 cells[k:last + 1] = new
