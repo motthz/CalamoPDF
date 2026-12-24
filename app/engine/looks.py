@@ -777,6 +777,13 @@ def drawn_bullets(page):
     if any(sign == "■" for _, sign in out) and len(out) < 400:       # (nor is a coloured square with a sign in it, a warning, the one of a legend)
         said = [fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) * page.rotation_matrix for w in page.get_text("words") if len(w[4]) < 3 and w[4] not in "xXvV✓✔✗✘☑☒"]
         out = [(r, sign) for r, sign in out if sign != "■" or not any(r.contains(q) for q in said)]
+    dark = [r for r, sign in out if sign in "■▪"] if len(out) < 400 else []
+    if len(dark) > 5:                               # (nor are the squares of a code to scan, that touch each other)
+        touch = lambda a, b, far=0.6: a is not b and abs(a.width - b.width) < 0.6 and max(a.x0 - b.x1, b.x0 - a.x1, a.y0 - b.y1, b.y0 - a.y1) < far     # noqa: E731
+        code = [r for r in dark if any(touch(r, q) for q in dark)]
+        if len(code) > 5:
+            gone = {id(r) for r in dark if any(r is q or touch(r, q, r.width * 2.5) for q in code)}
+            out = [(r, sign) for r, sign in out if id(r) not in gone]
     return _ticked(page, out) + _legend(page) if len(out) < 400 else []
 
 

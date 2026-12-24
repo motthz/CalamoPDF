@@ -1010,6 +1010,7 @@ class PdfToolsMixin:
         whole = [h for h in whole if not any(abs(h[0] - q.x0) < 1.5 and abs(h[1] - q.x1) < 1.5 and q.y0 - 1.5 < h[2] < q.y1 + 1.5 for q in twins)
                  and sum(abs(q.y1 - h[2]) < 1.5 and q.x0 > h[1] - 1.5 and q.height > 14 for q in names) < 2]
         ends = [(h[0], heads(*h)) for h in whole]
+        grids_ = [t["bbox"] for t in self._find_tables(index)]          # (the foot of a table is no line to write on)
         abreast += [fitz.Rect(h[0], h[2] - 15, h[1], h[2] - 0.6) for h in whole]
         for k, (x0, x1, y) in enumerate(whole):
             if ends[k][1] or any(low == y and abs(x - x0) < 3 for x, low in ends):
@@ -1031,7 +1032,7 @@ class PdfToolsMixin:
             if any(_overlaps(t, box, 0.25) for t in text_boxes):
                 continue
             if x1 - x0 > page.rect.width * 0.7 and not label_left(box) and not any(f.x0 < x0 - 3 and x1 + 3 < f.x1 and f.y0 < y - 12 and y + 3 < f.y1 for f in boxes) \
-                    and not any(abs(h[0] - x0) < 3 and abs(h[1] - x1) < 3 and 8 < abs(h[2] - y) < 45 for h in whole) \
+                    and not any(abs(h[0] - x0) < 3 and abs(h[1] - x1) < 3 and 8 < abs(h[2] - y) < 45 and not (h[2] < y and any(abs(b.y1 - h[2]) < 1.5 and abs(b.x0 - x0) < 3 and abs(b.x1 - x1) < 3 for b in grids_)) for h in whole) \
                     and not any(w[4].endswith(":") and 0 <= y - w[3] < 30 and not any(abs(v[3] - w[3]) < 2 and v[0] > w[2] for v in words) for w in words):
                 continue                                # from side to side, alone: it divides the page
             # nor a long one in the middle, between two texts that are in the middle too (the foot of a notice)
