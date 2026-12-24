@@ -1454,6 +1454,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             tall = [{round(s["size"], 1) for s in q["spans"] if s["text"].strip()} for q in (l, lines[j + 1])]
             if len(lines) < 5 and len(tall[0]) == len(tall[1]) == 1 and low < high * 0.9 and l["bbox"].width < high * 25 and max(l["spans"], key=lambda s: len(s["text"]))["size"] == high and any(abs(s["bbox"][0] - lines[j + 1]["bbox"].x0) < 1.5 for s in l["spans"]) and not txt.endswith((",", "-")):
                 full = False                        # an article and, small under it, its number and its colour
+            if not l["flows"] and len(lines) < 5 and len(tall[0]) == len(tall[1]) == 1 and abs(high - low) > high * 0.04 and l["bbox"].width < high * 22 \
+                    and re.match(r"\s*[\"\u201c\u00ab]?[A-Z\u00c0-\u00dd]", lines[j + 1]["text"]) and not txt.endswith((",", "-")):
+                full = False                        # a title only a little larger than what is under it
             if not l["flows"] and heavy(l) and not heavy(lines[j + 1]) and lines[j + 1]["text"].strip()[:1].isupper() and not txt.endswith((":", ",")):
                 full = False
             if not l["flows"] and len(lines) == 2 and heavy(l) and not heavy(lines[1]) and max(l["bbox"].width, lines[1]["bbox"].width) < high * (

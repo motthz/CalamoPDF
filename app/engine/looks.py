@@ -1491,7 +1491,9 @@ def by_cards(page, items, box, tall, sides=None):
     for r in (r for r in seen if r.width < 3 and r.height > 60 and x0 + 40 < r.x0 < x1 - 40):
         over, under = [it for it in items if box(it)[3] < r.y0 + 2], [it for it in items if box(it)[1] > r.y1 - 2]
         one, two = ([it for it in items if test(it) and box(it)[3] >= r.y0 + 2 and box(it)[1] <= r.y1 - 2] for test in (lambda it: box(it)[2] < r.x0 + 1, lambda it: box(it)[0] > r.x1 - 1))      # noqa: B023
-        if min(len(one), len(two)) < 3 or len(over) + len(under) + len(one) + len(two) != len(items) or any(q.height < 3 and q.x0 < r.x0 - 5 and q.x1 > r.x1 + 5 and r.y0 - 1 < q.y0 < r.y1 + 1 for q in seen) \
+        # (the stub of a ticket, of another colour, has fewer texts)
+        stub = any(q.width > 60 and abs(q.y0 - r.y0) < 2 and abs(q.y1 - r.y1) < 2 and min(abs(q.x0 - r.x0), abs(q.x1 - r.x1)) < 2 for q in seen)
+        if min(len(one), len(two)) < (2 if stub else 3) or len(over) + len(under) + len(one) + len(two) != len(items) or any(q.height < 3 and q.x0 < r.x0 - 5 and q.x1 > r.x1 + 5 and r.y0 - 1 < q.y0 < r.y1 + 1 for q in seen) \
                 or all(any(abs(box(it)[1] - box(q)[1]) < 3 for q in one) for it in two):           # (the rows of a table, a word and what it means)
             continue
         return [it for part in (over, one, two, under) if part for it in by_cards(page, part, box, tall, sides)]
