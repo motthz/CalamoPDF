@@ -596,6 +596,9 @@ def _set_alike(on, rows, words):
     return alike >= sum(map(bool, on)) * 0.7
 
 
+_TOTAL = re.compile(r"(?i)(sub-?)?total[ei]?\b|saldo|somma|importo")
+
+
 def _lines_apart(words, each):
     """Where the rows written between two lines of a table end, the lines being only under its head and at its foot: a
     line of words is a row when most of the columns have something on it."""
@@ -609,7 +612,8 @@ def _lines_apart(words, each):
         return []
     many = [sum(map(bool, each(row))) for row in rows]
     first = [bool(each(row)[0]) for row in rows]
-    full = [n >= max(2, max(many) * 0.6) and f for n, f in zip(many, first)]
+    total = [n > 1 and f and each(row)[-1] and _TOTAL.match(each(row)[0][0][4]) for n, f, row in zip(many, first, rows)]          # (its name and its amount only)
+    full = [f and (n >= max(2, max(many) * 0.6) or bool(t)) for n, f, t in zip(many, first, total)]
     if sum(full) < 2 or not full[0] and many[0] > 1:
         return []
     out = []
@@ -707,7 +711,7 @@ def _ruled(page, drawn, found):
             end = min(walls, default=low + tall)    # (the frame around it, or a line across the page)
             own = [w for w in inside(low, end) if w[3] < end + 2]
             on = each(own)
-            total = len(cols) > 1 and on[0] and on[-1] and re.match(r"(?i)(sub-?)?total[ei]?\b|saldo|somma|importo", on[0][0][4])
+            total = len(cols) > 1 and on[0] and on[-1] and _TOTAL.match(on[0][0][4])
             if sum(map(len, on)) == len(own) and (total or sum(map(bool, on)) > max(len(cols) * 0.6, 1)) and _set_alike(on, rows, words):
                 foot = max(w[3] for w in own) + max(min(min(w[1] for w in own) - low, 5), 1)
                 rows.append(SimpleNamespace(cells=[(a, low, b, foot) for a, b in cols]))

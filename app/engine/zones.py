@@ -257,15 +257,16 @@ def _signed(band):
 
 def _columns(items):
     """Items divided by the white strips down: [[item]], from the left."""
-    out, reach = [], None
+    out, reach, line = [], None, False              # (line: is it a line that goes so far? What is after it may be nearer)
     big = lambda it: it["kind"] == "zone" or it["kind"] == "image" and it["bbox"][3] - it["bbox"][1] > 200         # noqa: E731
     for it in sorted(items, key=lambda it: it["bbox"][0]):
         b = it["bbox"]
-        if reach is None or b[0] > reach + 6 or b[0] > reach - 1.5 and (big(it) or any(big(o) and o["bbox"][2] > reach - 1 for o in out[-1])):    # (coloured parts touch)
+        if reach is None or b[0] > reach + (3 if line else 6) or b[0] > reach - 1.5 and (big(it) or any(big(o) and o["bbox"][2] > reach - 1 for o in out[-1])):    # (coloured parts touch)
             out.append([it])
         else:
             out[-1].append(it)
-        reach = b[2] if reach is None else max(reach, b[2])
+        if reach is None or b[2] > reach:
+            reach, line = b[2], it["kind"] == "rule"
     return out
 
 
