@@ -1971,6 +1971,62 @@ def _layout_rows(page, ink_lines):
     return out
 
 
+def _whole_tables(page, items):
+    """The rows of the tables of a page, for Excel, with those of the page that are on their columns but in no table: the
+    total under the last line, a white row between two parts on a colour. There, what is in no table is not exported."""
+    tables = [it for it in items if it["kind"] == "table" and len(it["rows"]) > 1]
+    if page.rotation or not tables or any("cells" not in it for it in tables):
+        return [it["rows"] for it in tables]
+    words = [w for w in page.get_text("words") if w[4].strip()]
+    mid = lambda w: ((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)          # noqa: E731
+    inside = lambda w, r: r[0] - 1 < mid(w)[0] < r[2] + 1 and r[1] - 1 < mid(w)[1] < r[3] + 1       # noqa: E731
+    free = [w for w in words if not any(inside(w, it["bbox"]) for it in items if it["kind"] == "table")]
+    out = []
+    for it in tables:
+        x0, top, x1, low = it["bbox"]
+        n = max(map(len, it["cells"]))
+        cols = [min((c["bbox"] for r in it["cells"] if k < len(r) and (c := r[k])), key=lambda b: b[2] - b[0], default=None) for k in range(n)]
+        if n < 3 or None in cols:
+            out.append(it["rows"])
+            continue
+        own = [w for w in words if inside(w, it["bbox"])]
+        sums = [[w for w in own if re.search(r"\d", w[4]) and c[0] - 1 < w[0] and w[2] < c[2] + 1] for c in cols]
+        step = max(sorted(max(c["bbox"][3] - c["bbox"][1] for c in r if c) for r in it["cells"] if any(r))[len(it["cells"]) // 2], 14)
+        rows = list(it["rows"])
+        for down in (False, True):
+            lines = {}
+            for w in free:
+                if x0 - 2 < w[0] and w[2] < x1 + 2 and (mid(w)[1] > low if down else mid(w)[1] < top):
+                    lines.setdefault(next((y for y in lines if abs(y - mid(w)[1]) < 2.5), mid(w)[1]), []).append(w)
+            at, some, whole = low if down else top, [], []
+            for y in sorted(lines, reverse=not down):
+                line = sorted(lines[y])
+                if abs(y - at) > step * 1.7 or any(o is not it and min(at, y) < o["bbox"][1] < max(at, y) and o["bbox"][0] < x1 and o["bbox"][2] > x0 for o in items if o["kind"] == "table"):
+                    break
+                at, parts = y, []
+                for w in line:                      # (the words of one cell are near to each other)
+                    if parts and w[0] - parts[-1][-1][2] < (w[3] - w[1]) * 0.5:
+                        parts[-1].append(w)
+                    else:
+                        parts.append([w])
+                row, right = [""] * n, 0
+                for p in parts:
+                    k = next((k for k, c in enumerate(cols) if c[0] - 2 < (p[0][0] if not row[0] else mid((p[0][0], 0, p[-1][2], 0))[0]) < c[2] + 1), 0)
+                    row[k] = (row[k] + " " + " ".join(w[4] for w in p)).strip()
+                    # an amount, under those of its column
+                    right += k > 0 and re.search(r"\d", p[-1][4]) is not None and p[0][0] > cols[k][0] - 1 and p[-1][2] < cols[k][2] + 1 and sum(
+                        min(abs(q[0] - p[0][0]), abs(q[2] - p[-1][2])) < 1.5 for q in sums[k]) > 1
+                some.append(row)
+                if right > 1 and row[0]:
+                    whole, some = whole + some, []
+            rows = rows + whole if down else whole[::-1] + rows
+            if whole:                               # (they are of this table, and not of the next one too)
+                taken = [w for y in list(sorted(lines, reverse=not down))[:len(whole)] for w in lines[y]]
+                free = [w for w in free if not any(w is q for q in taken)]
+        out.append(rows)
+    return out
+
+
 def to_xlsx(session, path, progress=None):
     wb = Workbook()
     wb.remove(wb.active)
@@ -2022,7 +2078,7 @@ def to_xlsx(session, path, progress=None):
         if progress:
             progress(pi, len(doc))
         items, _ = page_items(session, pi)
-        tables = [it["rows"] for it in items if it["kind"] == "table" and len(it["rows"]) > 1]
+        tables = _whole_tables(page, items)
         for ti, rows in enumerate(tables, start=1):
             ws = wb.create_sheet(f"P{pi + 1} Tabella {ti}"[:31])
             # (a table that goes on from the page before has no head: amounts are in its first row too)
