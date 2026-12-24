@@ -1370,6 +1370,12 @@ def reading_order(items, box, tall):
 
     def split(group):
         two = columns(group)
+        if two and len(two[1]) > 1 and two[1][0] is group[0] and not tall(group[0]):
+            # the total of a table over two boxes that begin together: it is set neither as the texts of the right one nor in its middle
+            first, tops = box(group[0]), [min(box(i)[1] for i in side) for side in (two[0], two[1][1:])]
+            x0, x1 = min(box(i)[0] for i in two[1][1:]), max(box(i)[2] for i in two[1][1:])
+            if abs(tops[0] - tops[1]) < 3 and first[3] < tops[0] and first[0] > x0 + 12 and abs(first[0] + first[2] - x0 - x1) > 24:
+                return None
         if two and len(group) > 3:
             # a line above or below both, that sticks into the strip, is of neither (a caption)
             strip = lambda a, b: min(box(i)[0] for i in b) - max(box(i)[2] for i in a)       # noqa: E731

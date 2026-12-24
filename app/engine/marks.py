@@ -1031,25 +1031,31 @@ def _rows_whole(page, t):
 
 def _notes_across(page, t):
     """The table with the note alone in its row, that goes on across the columns of the others (a detail under an
-    article), in one cell: no line is drawn between them there."""
+    article), in one cell: no line is drawn between them there. So is the name of a part of the table, on its colour laid
+    cell by cell, if a space of it falls just where the columns meet and the other names are in one cell."""
     if len(t.rows) < 3:
         return t
     words, changed, rows, turned = None, False, [], page.rotation
+    fills = [(fitz.Rect(d["rect"]), d["fill"]) for d in page.get_drawings() if d["type"] == "f" and d.get("fill") and d["rect"].width > 3 and d["rect"].height > 6]
+    tint = lambda c: next((f for r, f in reversed(fills) if r.x0 < c[0] + 6 < r.x1 and r.y0 < (c[1] + c[3]) / 2 < r.y1), None)          # noqa: E731
+    whole = {tint(c) for row in t.rows for c in row.cells if c and c[0] < t.bbox[0] + 2 and c[2] > t.bbox[2] - 2} - {None}
     for row in t.rows:
         cells = list(row.cells)
         own = [k for k, c in enumerate(cells) if c]
         rows.append(row)
-        if turned or len(own) < 3 or any(abs(cells[k][1] - cells[own[0]][1]) > 1 or abs(cells[k][3] - cells[own[0]][3]) > 1 for k in own):
+        name = len(own) > 1 and bool(whole) and {tint(cells[k]) for k in own} <= whole
+        if turned or len(own) < 3 and not name or any(abs(cells[k][1] - cells[own[0]][1]) > 1 or abs(cells[k][3] - cells[own[0]][3]) > 1 for k in own):
             continue
         words = words if words is not None else [w for w in page.get_text("words") if w[4].strip()]
         top, low = cells[own[0]][1], cells[own[0]][3]
         inside = sorted((w for w in words if top < (w[1] + w[3]) / 2 < low and t.bbox[0] - 1 < (w[0] + w[2]) / 2 < t.bbox[2] + 1), key=lambda w: w[0])
-        if len(inside) < 4 or len({w[5:7] for w in inside}) > 1 or low - top > 3 * (inside[0][3] - inside[0][1]) \
-                or max(b[0] - a[2] for a, b in zip(inside, inside[1:])) > (inside[0][3] - inside[0][1]) * 0.6:
+        if len(inside) < (2 if name else 4) or len({w[5:7] for w in inside}) > 1 or low - top > 3 * (inside[0][3] - inside[0][1]) \
+                or max(b[0] - a[2] for a, b in zip(inside, inside[1:])) > (inside[0][3] - inside[0][1]) * (0.3 if name else 0.6):
             continue                                # (one sentence, on a line, and nothing else)
         on = [k for k in own if cells[k][0] < inside[-1][2] - 1 and cells[k][2] > inside[0][0] + 1]
         mid = (top + low) / 2
-        if len(on) < 2 or any(cells[on[0]][2] - 1 < x < cells[on[-1]][0] + 1 and a < mid < b for x, a, b in PG.bars(page)):
+        if len(on) < 2 or any(cells[on[0]][2] - 1 < x < cells[on[-1]][0] + 1 and a < mid < b for x, a, b in PG.bars(page)
+                              if not (name and any(min(abs(x - r.x0), abs(x - r.x1)) < 0.3 and abs(a - r.y0) < 1 and abs(b - r.y1) < 1 for r, _ in fills))):
             continue
         cells[on[0]] = (*cells[on[0]][:2], cells[on[-1]][2], low)
         for k in on[1:]:

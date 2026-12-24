@@ -2059,7 +2059,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             for k, l in enumerate(lines):
                 if k == 0 or old[starts[k] - 1] == "\n" or not style.get("align") and not common and self._align(l["ink"], brect) != "left" \
                         and not plain and not LIST_MARK.match(lines[0]["text"]):
-                    parts.append((starts[k], [], "left" if plain else self._align(l["ink"], brect), l))
+                    # (an item of a list as long as to stand in the middle by chance: the one beside it begins where it does)
+                    item = LIST_MARK.match(lines[0]["text"]) and any(0 <= n < len(lines) and abs(lines[n]["ink"].x0 - l["ink"].x0) < 0.6 for n in (k - 1, k + 1))
+                    parts.append((starts[k], [], "left" if plain or item else self._align(l["ink"], brect), l))
                 parts[-1][1].append(l["spans"][0]["origin"][0])
 
             # some short lines ended by hand (the number and the date of a letter), the longest against the margin: a longer one moves them to the left
