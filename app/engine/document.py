@@ -128,6 +128,7 @@ _AT = re.compile(r"\s*\S+\s+(?=\S)")
 _IN_DISC = re.compile(r"\s*\d{1,2} +(?=\S)")
 # a word cut short, after which a sentence goes on: "difesa dall'avv. | Pasquale Dilena"
 _SHORT = re.compile(r"(?:^|[\s'\u2019(])(?i:avv|dott|prof|ing|arch|geom|rag|sigg?|artt?|pagg?|nn?|cfr|es|ill|on|mons)\.(?:(?:ssa|ra|mo|ma)\.?)?$|(?:^|\s)(?:sig|dott|prof)\.(?:ssa|ra)$")
+_TO_STREET = re.compile(r"(?i)\s(c\.da|via|viale|piazza|p\.za|corso|largo|contrada|vico)$")
 _OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|Codice fiscale|[Tt]el[.:]|PEC[ :]|[Ee]-?mail[ :]|\+\d{1,3}[ \d./-]{6,})")
 LIST_MARK = re.compile(r"\s*(\d{1,3}[.)]|\[\d{1,3}\]|[A-Za-z][.)]|[•·▪◦‣●○■▷▶▸►➢➤✓✔❖➔\uf0a7\uf0b7–-])\s")
 
@@ -1327,7 +1328,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         item = LIST_MARK.match(la[0]["text"]) and last["bbox"].width > size * 25 and size * 0.4 < first["bbox"].x0 - la[0]["bbox"].x0 < size * 4 and first["text"][:1].islower()
         raised = any(s["size"] < size * 0.85 for s in first["spans"])                # (the number of a note makes room for itself)
         if not -size * 0.08 < gap - step < size * (0.3 if raised else 0.08) if step > 0 else not size < gap < size * (
-                2.4 if item or last["bbox"].width > size * 30 and (set_in or abs(last["bbox"].x0 - first["bbox"].x0) < 1.5) and (first["text"][:1].islower() or _SHORT.search(text)) else 1.75):
+                2.4 if item or last["bbox"].width > size * 30 and (set_in or abs(last["bbox"].x0 - first["bbox"].x0) < 1.5) and (first["text"][:1].islower() or _SHORT.search(text) or _TO_STREET.search(text)) else 1.75):
             return False
         if any(0 < first["bbox"].x0 - r.x1 < size * 1.6 and first["bbox"].y0 + size * 0.2 < (r.y0 + r.y1) / 2 < first["bbox"].y1 - size * 0.1 for r in dots):
             return False                            # (the next item of a list, with its dot drawn)
@@ -1344,12 +1345,12 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             # (a full line that stops half way, "oltre / IVA", "dell'ing. di / Rocco", says it alone)
             half = A.width > size * 30 and abs(A.x0 - B.x0) < 1.5 and re.search(r"\s[^\W\d_A-Z]+$", text) and (
                 re.fullmatch(r"[A-Z]{2,6}\W*", word) or re.search(r"\s(d[aei]|del|dell[aeo]|dal|dalla|al|alla|nel|nella|il|lo|la|gli|le|un|una|e|con|per|tra|fra|su|sul|sulla)$", text))
-            half = half or A.width > size * 20 and abs(A.x0 - B.x0) < 1.5 and re.search(r"(?i)\s(c\.da|via|viale|piazza|p\.za|corso|largo|contrada|vico)$", text)
+            half = half or A.width > size * 20 and abs(A.x0 - B.x0) < 1.5 and _TO_STREET.search(text)
             half = half or A.width > size * 30 and abs(A.x0 - B.x0) < 1.5 and _SHORT.search(text)
             # (so do words in bold that begin at the end of a line and go on in the next: "la sig.ra <Irene / Montemurro>, nata")
             other = lambda l, s: any(x["font"] != s["font"] and re.search(r"[^\W\d_]{2}", x["text"]) for x in l["spans"])       # noqa: E731
             half = half or A.width > size * 30 and abs(A.x0 - B.x0) < 1.5 and sa["font"] == sb["font"] and sa.get("color") == sb.get("color") and other(last, sa) and other(first, sb)
-            if len(la) < 2 and not half or not word[:1].isalpha() or A.width + B.width * (len(word) + 1) / len(first["text"]) < wide:
+            if len(la) < 2 and not half or not word[:1].isalpha() and not (word[:1].isdigit() and _SHORT.search(text)) or A.width + B.width * (len(word) + 1) / len(first["text"]) < wide:
                 return False
         if A.width < size * (8 if len(la) > 1 or cut_word(text, first["text"]) else 15) or A.width < wide * 0.75:
             return False
@@ -1718,7 +1719,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _how_set(self, page, q, texts):
         """How a line alone (its box q) is set, from what is above and below it: "left", "center",
         "right" or None. texts: the boxes of the lines of the page."""
+        from .looks import drawn_bullets
         by = lambda a, b: abs(a - b) < 0.9                                      # noqa: E731
+        if any(0 < q.x0 - r.x1 < q.height * 1.6 and r.width < q.height * 0.6 and q.y0 + q.height * 0.2 < (r.y0 + r.y1) / 2 < q.y1 - q.height * 0.1 for r, _ in drawn_bullets(page)):
+            return "left"                                   # (the item of a list, after its dot)
         near = [r for r in texts if min(r.y1, q.y1) - max(r.y0, q.y0) < q.height * 0.3 and max(r.y0 - q.y1, q.y0 - r.y1) < q.height * 2.5
                 and r.x0 < q.x1 and r.x1 > q.x0]
         if any(0 <= q.y0 - r.y1 < q.height * 2 and 18 < r.width < page.rect.width * 0.4 and r.height > q.height * 1.5 and abs(r.x0 + r.x1 - q.x0 - q.x1) < 1.2 and abs(r.x0 - q.x0) > 1.5
