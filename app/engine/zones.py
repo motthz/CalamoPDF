@@ -41,17 +41,26 @@ def panels(page, tables):
         return all((r + (-2, -2, 2, 2)).contains(w) for w in some) and len({round((w.y0 + w.y1) / 6) for w in some}) > 1
 
     def button(r):
-        """A coloured strip with a line of words in the middle of it, and nothing else on its row."""
+        """A coloured strip with a line of words in the middle of it, and nothing else on its row, or far from it."""
         nonlocal words
         if not 36 < r.width < 260 or not 14 < r.height < 40:
             return False
         words = [_shown(page, w[:4]) for w in page.get_text("words")] if words is None else words
-        some = [w for w in words if w.y0 < r.y1 and w.y1 > r.y0]
+        some = [w for w in words if w.y0 < r.y1 and w.y1 > r.y0 and w.x1 > r.x0 - 60 and w.x0 < r.x1 + 60]
         return bool(some) and all((r + (-2, -2, 2, 2)).contains(w) for w in some) and r.width - (max(w.x1 for w in some) - min(w.x0 for w in some)) > 12 \
             and abs(min(w.x0 for w in some) - r.x0 - r.x1 + max(w.x1 for w in some)) < 4
+
+    def heading(r):
+        """A low coloured strip, wider than the line of words in it: the name of what is under it."""
+        nonlocal words
+        if r.width < 150 or not 10 < r.height < 14:
+            return False
+        words = [_shown(page, w[:4]) for w in page.get_text("words")] if words is None else words
+        some = [w for w in words if w.x0 < r.x1 and w.x1 > r.x0 and r.y0 < (w.y0 + w.y1) / 2 < r.y1]
+        return bool(some) and all(w.x0 > r.x0 + 1 and w.x1 < r.x1 - 1 for w in some) and r.width - (max(w.x1 for w in some) - min(w.x0 for w in some)) > 12
     for d in PG.seen(page) + _four_sides(page) + _faded(page):
         r = _shown(page, d["rect"]) & page.rect
-        if r.is_empty or r.width < 30 or r.height < 14 or r.height < 24 and r.width < 150 and not (d.get("fill") and button(r)) or r.width < 60 and not d.get("color") and not badge(r) and not button(r) or abs(r) > area * 0.6 and not half(r) and not stub(r):
+        if r.is_empty or r.width < 30 or r.height < 14 and not (d.get("fill") and heading(r)) or r.height < 24 and r.width < 150 and not (d.get("fill") and button(r)) or r.width < 60 and not d.get("color") and not badge(r) and not button(r) or abs(r) > area * 0.6 and not half(r) and not stub(r):
             continue
         # (the frame around a table and its title is one, that of a table alone is a side of its cells)
         if any(abs(r & t) > abs(r) * 0.5 and not (r.x0 < t[0] - 2 and r.x1 > t[2] + 2 and r.y0 < t[1] - 12 and r.y1 > t[3] + 2) or abs(r & t) > 0 and not (r + (-1, -1, 1, 1)).contains(t) for t in tables):

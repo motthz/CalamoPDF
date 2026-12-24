@@ -805,6 +805,9 @@ def _write_zone(word, zone, W, left, usable):
         if not after and x1 - x0 > 100 and any(it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"])) for it in c["items"]):
             full = any(it["kind"] == "text" and _set(_ends(it["block"]["lines"])) == "justify" for it in c["items"])
             after = max(box.x0 + wide - x1 - (1 if full else max((x1 - x0) * 0.04, 6)), 0)               # its lines end where they do on the page
+        # (a line under a title, or a table, goes from side to side)
+        if not (c["fill"] or c["line"]) and x1 - x0 > 150 and box.x0 + wide - x1 < (x1 - x0) * 0.2 and any(it["kind"] in ("rule", "table") and it["bbox"][2] > x1 - 0.6 and it["bbox"][0] < x0 + 0.6 for it in c["items"]):
+            after = max(box.x0 + wide - x1, 0)
         if inner > 0.5 or after > 0.5:
             mar = OxmlElement("w:tcMar")
             for side, v in (("left", inner), ("right", after)):
@@ -1255,6 +1258,16 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
         q = _ends(it["block"]["lines"]) if it["kind"] == "text" else ()
         if len(q) == 2 and 4 < q[0][0] - q[1][0] < 30 and abs(q[0][2] - q[1][2]) < 1.6 and any(abs(q[1][0] - m) < 0.8 for m in margins) and q[1][1] > q[0][3] - 3:
             it["block"] = dict(it["block"], set_in=True)
+    # two lines say little, but if the spaces of the first are wider than those of the last it goes from side to side
+    wide = lambda l: [(q[1].x0 - p[1].x1) / c[1].width for p, c, q in zip(l.get("chars") or (), l["chars"][1:], l["chars"][2:])       # noqa: E731
+                      if c[0] == " " and " " not in (p[0], q[0]) and c[1].width > 0.5]
+    for it in items:
+        q = it["block"]["lines"] if it["kind"] == "text" and not it["block"].get("set_in") else ()
+        if len(q) == 2 and all(l["dir"][0] > 0.99 and l.get("chars") for l in q) and abs(q[0]["bbox"][0] - q[1]["bbox"][0]) < 0.5:
+            one, two = wide(q[0]), wide(q[1])
+            ends = [e[2] for e in _ends(q)]
+            if len(one) > 3 and min(one) > 1.015 and max(two, default=1) < 1.01 and ends[1] < ends[0] and q[1]["bbox"][1] > q[0]["bbox"][3] - 3:
+                it["block"] = dict(it["block"], side="justify")
     items = _one_row(_side_by_side(items))
     tall = [it["bbox"] for it in items if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"]))]
     columns = [(q[0], q[2]) for q in tall if q[0] - left > 20 and q[2] - q[0] < usable * 0.6

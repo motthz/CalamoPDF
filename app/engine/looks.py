@@ -1312,10 +1312,10 @@ def reading_order(items, box, tall):
     return order(items)
 
 
-def by_cards(page, items, box, tall):
+def by_cards(page, items, box, tall, sides=None):
     """reading_order(), but what is in a box drawn on the page (the cards of a catalogue, side by
     side) is read before the next box. Not the cells of a table, that touch each other, nor a
-    coloured column of it, whose rows go on outside."""
+    coloured column of it, whose rows go on outside. sides: where the text of the page begins and ends."""
     from .zones import panels
     if page.rotation or len(items) < 4:
         return reading_order(items, box, tall)
@@ -1326,6 +1326,12 @@ def by_cards(page, items, box, tall):
         rest = [it for it in items if box(it)[1] > r.y0 - 1]
         if len(head) > 1 and len(head) + len(rest) == len(items) and max(box(it)[1] for it in head) < min(box(it)[3] for it in head):
             return sorted(head, key=lambda it: box(it)[0]) + by_cards(page, rest, box, tall)
+    # what is over a line from side to side is read before what is under it (the slip at the foot of a bill)
+    sides = sides or (x0, x1)
+    for r in sorted((d["rect"] for d in PG.seen(page) if d["rect"].height < 3 and d["rect"].x0 < sides[0] + 6 and d["rect"].x1 > sides[1] - 6), key=lambda r: r.y0):
+        head, rest = [it for it in items if box(it)[3] < r.y1 + 1], [it for it in items if box(it)[1] > r.y0 - 1]
+        if len(head) > 1 and len(rest) > 1 and len(head) + len(rest) == len(items):
+            return by_cards(page, head, box, tall, sides) + by_cards(page, rest, box, tall, sides)
     mid = lambda it: fitz.Point((box(it)[0] + box(it)[2]) / 2, (box(it)[1] + box(it)[3]) / 2)       # noqa: E731
     boxes = panels(page, [])
     cards = []
@@ -1546,6 +1552,13 @@ def page_text(page):
                 q is not part and q[0][0].intersects(box) and abs(q[0][0].x1 - b[0].x1) < 2 and q[-1][0].y1 < b[0].y0 + 2 for _, q in blocks):
             blocks[next(k for k, q in enumerate(blocks) if q[1] is part)] = (a[0], [a])
             blocks.append((b[0], [b]))
+    for box, part in list(blocks):                  # the title of a letterhead, and beside it some small lines against the right side: one text
+        if len(part) == 1 and part[0][2]:
+            some = sorted((b for b in blocks if b[0].x0 > box.x1 + 6 and b[0].y1 > box.y0 - box.height * 1.5 and b[0].y0 < box.y1 + box.height * 1.5
+                           and all(l[2] and l[0].height < box.height * 0.75 for l in b[1])), key=lambda b: b[0].y0)
+            if 1 < len(some) < 6 and some[0][0].y0 < box.y0 and some[-1][0].y1 > box.y1 and all(abs(a[0].x1 - b[0].x1) < 1 and abs(b[0].y0 - a[0].y1) < 2.5 for a, b in zip(some, some[1:])):
+                one = (fitz.Rect(min(b[0].x0 for b in some), some[0][0].y0, some[0][0].x1, some[-1][0].y1), [l for b in some for l in b[1]])
+                blocks = [one if b is some[0] else b for b in blocks if not any(b is o for o in some[1:])]
     for box, rows in _grids(page):                  # cells of some lines each: a row of the table on a line all the same
         inside = lambda r: fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2) in box      # noqa: E731,B023
         blocks = [(b, [l for l in part if not inside(l[0])]) for b, part in blocks]
