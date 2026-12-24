@@ -252,6 +252,9 @@ def page_items(session, index, with_background=False):
         boxes = [] if scan else ZN.panels(page, trects)
         leads = [] if scan else [r for r, _, _ in LK.rows_of_dots(page, 7)]         # (between a dish and its price)
         looks = {tuple(round(v, 1) for v in l["bbox"]): l["chars"] for l in written}
+        # (a strip that is a box of its own is written as one)
+        strips = {tuple(round(v, 1) for v in l["bbox"]): l["strip"] for l in written if l.get("strip")
+                  and not any(max(abs(a - b) for a, b in zip(l["strip"], p["bbox"])) < 3 for p in boxes)}
         blocks, turn = [], fitz.Matrix(page.rotation)            # (which way a line goes on the page as it is seen)
         for b in s._text_blocks(page, LK.FLAGS, comments=True):
             if b.get("type") != 0:
@@ -270,6 +273,8 @@ def page_items(session, index, with_background=False):
                             c = chars[0]
                             chars = [(l["initial"], fitz.Rect(l["from"], c[1].y0, c[1].x0, c[1].y1), *c[2:])] + chars
                         lines.append(dict(l, spans=spans, bbox=(l.get("from", lb.x0), *tuple(lb)[1:]), dir=tuple(fitz.Point(l["dir"]) * turn), chars=chars))
+                        if tuple(round(v, 1) for v in lb) in strips:
+                            lines[-1]["strip"] = strips[tuple(round(v, 1) for v in lb)]
             if not lines:
                 continue
             if all(l["dir"][0] > 0.99 for l in lines):

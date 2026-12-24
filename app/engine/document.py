@@ -130,7 +130,7 @@ _IN_DISC = re.compile(r"\s*\d{1,2} +(?=\S)")
 _SHORT = re.compile(r"(?:^|[\s'\u2019(])(?i:avv|dott|prof|ing|arch|geom|rag|sigg?|artt?|pagg?|nn?|cfr|es|ill|on|mons)\.(?:(?:ssa|ra|mo|ma)\.?)?$|(?:^|\s)(?:sig|dott|prof)\.(?:ssa|ra)$")
 _TO_STREET = re.compile(r"(?i)\s(c\.da|via|viale|piazza|p\.za|corso|largo|contrada|vico)$")
 _OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|Codice fiscale|[Tt]el[.:]|PEC[ :]|[Ee]-?mail[ :]|\+\d{1,3}[ \d./-]{6,})")
-LIST_MARK = re.compile(r"\s*(\d{1,3}[.)]|\[\d{1,3}\]|[A-Za-z][.)]|[•·▪◦‣●○■▷▶▸►➢➤✓✔❖➔\uf0a7\uf0b7–-])\s")
+LIST_MARK = re.compile(r"\s*(?![np]\.\s+[A-Z]{0,3}\d)(\d{1,3}[.)]|\[\d{1,3}\]|[A-Za-z][.)]|[•·▪◦‣●○■▷▶▸►➢➤✓✔❖➔\uf0a7\uf0b7–-])\s")
 
 
 def risen(spans):
@@ -1324,11 +1324,13 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         y = lambda l: l["spans"][0]["origin"][1]
         gap = y(first) - y(last)
         step = (y(last) - y(la[0])) / (len(la) - 1) if len(la) > 1 else (y(lb[-1]) - y(first)) / (len(lb) - 1) if len(lb) > 1 else 0
-        set_in = len(la) == 1 and 4 < last["bbox"].x0 - first["bbox"].x0 < size * 6 and first["text"][:1].islower()      # the first line of a paragraph
+        # wide spaces to reach the right side: it is not the last line of its paragraph
+        full = len(la) == 1 and last["bbox"].width > size * 25 and -1.5 < last["bbox"].x0 - first["bbox"].x0 < size * 6 and self._wide_spaces(page, last["bbox"], first["bbox"])
+        set_in = len(la) == 1 and 4 < last["bbox"].x0 - first["bbox"].x0 < size * 6 and (full or first["text"][:1].islower())      # the first line of a paragraph
         item = LIST_MARK.match(la[0]["text"]) and last["bbox"].width > size * 25 and size * 0.4 < first["bbox"].x0 - la[0]["bbox"].x0 < size * 4 and first["text"][:1].islower()
         raised = any(s["size"] < size * 0.85 for s in first["spans"])                # (the number of a note makes room for itself)
         if not -size * 0.08 < gap - step < size * (0.3 if raised else 0.08) if step > 0 else not size < gap < size * (
-                2.4 if item or last["bbox"].width > size * 30 and (set_in or abs(last["bbox"].x0 - first["bbox"].x0) < 1.5) and (first["text"][:1].islower() or _SHORT.search(text) or _TO_STREET.search(text)) else 1.75):
+                2.4 if item or last["bbox"].width > size * 30 and (set_in or abs(last["bbox"].x0 - first["bbox"].x0) < 1.5) and (full or first["text"][:1].islower() or _SHORT.search(text) or _TO_STREET.search(text)) else 1.75):
             return False
         if any(0 < first["bbox"].x0 - r.x1 < size * 1.6 and first["bbox"].y0 + size * 0.2 < (r.y0 + r.y1) / 2 < first["bbox"].y1 - size * 0.1 for r in dots):
             return False                            # (the next item of a list, with its dot drawn)
@@ -1350,7 +1352,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             # (so do words in bold that begin at the end of a line and go on in the next: "la sig.ra <Irene / Montemurro>, nata")
             other = lambda l, s: any(x["font"] != s["font"] and re.search(r"[^\W\d_]{2}", x["text"]) for x in l["spans"])       # noqa: E731
             half = half or A.width > size * 30 and abs(A.x0 - B.x0) < 1.5 and sa["font"] == sb["font"] and sa.get("color") == sb.get("color") and other(last, sa) and other(first, sb)
-            if len(la) < 2 and not half or not word[:1].isalpha() and not (word[:1].isdigit() and _SHORT.search(text)) or A.width + B.width * (len(word) + 1) / len(first["text"]) < wide:
+            half = half or full
+            if len(la) < 2 and not half or not full and not word[:1].isalpha() and not (word[:1].isdigit() and _SHORT.search(text)) or A.width + B.width * (len(word) + 1) / len(first["text"]) < wide:
                 return False
         if A.width < size * (8 if len(la) > 1 or cut_word(text, first["text"]) else 15) or A.width < wide * 0.75:
             return False
@@ -1367,6 +1370,15 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         middle = [(l["bbox"].x0 + l["bbox"].x1) / 2 for l in lines]
         right = [l["bbox"].x1 for l in lines]
         return max(middle) - min(middle) < size * 0.3 or max(right) - min(right) < size * 0.3
+
+    @staticmethod
+    def _wide_spaces(page, one, two):
+        """Are the spaces of this line wider than those of the next?"""
+        gaps = []
+        for r in (one, two):
+            row = sorted(q for w in page.get_text("words") for q in [tuple(_shown(page, w[:4]))] if abs(q[1] - r.y0) < r.height * 0.3 and r.x0 - 1 < q[0] and q[2] < r.x1 + 1)
+            gaps.append([b[0] - a[2] for a, b in zip(row, row[1:])])
+        return len(gaps[0]) > 5 and len(gaps[1]) > 2 and min(gaps[0][1:]) > max(sorted(gaps[1])[len(gaps[1]) // 2], 0) * 1.05
 
     @staticmethod
     def _full_line(page, first, second):

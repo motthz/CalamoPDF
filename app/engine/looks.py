@@ -18,7 +18,7 @@ SIGNS = {"\uf0b7": "•", "\uf0a7": "▪", "\uf0d8": "➢", "\uf0fc": "✓", "\u
          "\uf076": "❖", "\uf0e0": "→", "\uf0e8": "➔", "\uf06e": "■", "\uf06c": "●", "\uf02d": "−", "\uf0fe": "☑", "\uf0fb": "✗"}
 BLANK = re.compile(r"[^\W_].*_{6,}\s*$")          # a line that ends with a blank to fill in
 LED = re.compile(r"[^\s.]\s*(\.{6,}|(\. ){5,})[\s\u2060\u200b]*(\w{1,5}|[€$]?\s*-?\d[\d.,]*\s*[€$%]?)\s*$")           # a line of an index, or of a price list: dots, and a number at the end
-MARK = re.compile(r"^\s*([☐☑•◦▪■●○‣▷▶▸►➤✔∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|\[\d{1,3}\]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
+MARK = re.compile(r"^\s*(?![np]\.\s+[A-Z]{0,3}\d)([☐☑•◦▪■●○‣▷▶▸►➤✔∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|\[\d{1,3}\]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
 _nothing = re.compile("[\u2060\u200b\ufeff]")           # signs without a shape (Typst puts one before the number of a page)
 _control = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
@@ -187,7 +187,8 @@ def rows_of_dots(page, least=15):
 
 def page_lines(page):
     """The lines of the page: {"bbox", "chars": [(character, box, span, look)]}, displayed
-    coordinates; look = (underlined, struck, colour behind or None)."""
+    coordinates; look = (underlined, struck, colour behind or None). "strip": the box of the colour
+    behind a line, if it is wider than the line."""
     rules, areas = _drawn(page)
     text = PG.as_seen(PG.together(page.get_text("rawdict", flags=FLAGS)), page)["blocks"]
     rules, out, seen = _joined(rules + _under_words(page, [l for b in text for l in b.get("lines", [])])), [], None
@@ -223,6 +224,14 @@ def page_lines(page):
                 shade = dark if shade is None and dark and pale(s) else shade
                 done.append((c, r, s, (any(-0.02 * k < y < 0.33 * k for y in on), any(-0.45 * k < y < -0.12 * k for y in on), shade)))
             out.append({"bbox": box, "chars": done})
+            shade = done[0][3][2]
+            if shade is not None and l["dir"][0] > 0.9999 and all(q[3][2] == shade for q in done):       # alone on a strip, wider than its words
+                strip = min((r for r, _ in behind if r.x0 < box.x0 - 3 and r.x1 > box.x1 + 3 and r.y0 < box.y0 + 1.5 and r.y1 > box.y1 - 1.5), key=abs, default=None)
+                if strip and strip.width - box.width > 12 and strip.height < box.height * 2.2:
+                    out[-1]["strip"] = strip
+    for l in out:
+        if l.get("strip") and any(o is not l and fitz.Point((o["bbox"].x0 + o["bbox"].x1) / 2, (o["bbox"].y0 + o["bbox"].y1) / 2) in l["strip"] for o in out):
+            del l["strip"]
     return out
 
 
@@ -1348,6 +1357,13 @@ def by_cards(page, items, box, tall, sides=None):
     rows = [box(it) for it in items if id(it) not in held]
     cards = [(r, own) for r, own in cards if sum(any(abs(box(it)[3] - q[3]) < 1.5 for q in rows) for it in own) < 2]
     held = {id(it) for _, own in cards for it in own}
+    # a row of boxes, with nothing else on it (the days of a week): one after the other, and then what is under them
+    row = max(([(r, own) for r, own in cards if abs(r.y0 - q.y0) < 2 and abs(r.y1 - q.y1) < 2] for q, _ in cards), key=len, default=[])
+    if len(row) > 2 and any(len(own) > 1 for _, own in row):
+        within, top, low = {id(it) for _, own in row for it in own}, row[0][0].y0, row[0][0].y1
+        over, under = [it for it in items if id(it) not in within and box(it)[3] < top + 2], [it for it in items if id(it) not in within and box(it)[1] > low - 2]
+        if len(over) + len(under) + len(within) == len(items) and over + under:
+            return by_cards(page, over, box, tall, sides) + [it for _, own in sorted(row, key=lambda q: q[0].x0) for it in reading_order(own, box, tall)] + by_cards(page, under, box, tall, sides)
     if not any(len(own) > 1 for _, own in cards):   # (the texts in a row of boxes are not columns)
         # (a few words in a strip under all the columns are as wide as the strip)
         strips = {id(own[0]): tuple(r) for r, own in cards if r.width > (x1 - x0) * 0.8}

@@ -227,6 +227,18 @@ def _set_in(lines):
     return first - min(rest) if rest and max(rest) - min(rest) <= 1.6 and 4 < first - min(rest) < 72 else 0
 
 
+def _stretched(lines):
+    """Are the spaces of all these lines wider than those of the last? Then they go from side to side, also if they
+    are only two."""
+    wide = lambda l: [(q[1].x0 - p[1].x1) / c[1].width for p, c, q in zip(l.get("chars") or (), l["chars"][1:], l["chars"][2:])       # noqa: E731
+                      if c[0] == " " and " " not in (p[0], q[0]) and c[1].width > 0.5]
+    if len(lines) < 2 or not all(l["dir"][0] > 0.99 and l.get("chars") for l in lines):
+        return False
+    each, ends = [wide(l) for l in lines], [e[2] for e in _ends(lines)]
+    usual = lambda q: sorted(q)[len(q) // 2] if q else 1        # noqa: E731
+    return all(len(q) > 3 and usual(q) > usual(each[-1]) + 0.02 for q in each[:-1]) and usual(each[-1]) < 1.01 and ends[-1] < min(ends[:-1])
+
+
 def _write_text(word, b, bb, gap, W, left, usable, edges=()):
     """A block of digital text: its paragraphs, with the font, size and colour of every piece."""
     tall_ = 0.0
@@ -262,6 +274,11 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         first_in = _set_in(boxes) if upright and mode in ("left", "justify") and not any(j == "\t" for j, _ in lines) else 0
         if mode == "left" and len(boxes) > 1 and any(all(abs(q[2] - e) < 0.7 for q in boxes[:-1]) for e in edges):
             mode = "justify"                        # two lines say little alone: as the other paragraphs of the page
+        elif mode == "left" and all(k == 0 or j == " " or k == 1 and j == "\t" for k, (j, _) in enumerate(lines)) and _stretched(
+                [l for _, l in (lines[1:] if len(lines) > 1 and lines[1][0] == "\t" else lines)]):
+            mode = "justify"
+            if left + usable - x1 > 6:
+                pf.right_indent = Pt(left + usable - x1)
         sign = _after_sign(lines[0][1]) if upright and mode in ("left", "justify") else None
         if sign and len(b["lines"]) == 1 and x0 > left + usable * 0.5 and _line_text(lines[0][1]).strip()[0] in "\u2013\u2014-":
             sign = None                             # (who said it, under a quotation)
@@ -336,6 +353,12 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
                 tall_ += over
         rows = sum(1 for k, (j, l) in enumerate(lines) if not k or j != "\t" and not (upright and abs(l["bbox"][3] - lines[k - 1][1]["bbox"][3]) < 3))
         tall_ += rows * (pf.line_spacing.pt if isinstance(pf.line_spacing, Pt) or hasattr(pf.line_spacing, "pt") else 1.2 * max(sp["size"] for _, l in lines for sp in l["spans"]))
+        strip = lines[0][1].get("strip") if upright and len(lines) == 1 and lines[0][1].get("chars") else None
+        if strip:                                   # words on a strip of colour: the colour goes from side to side of it
+            l = lines[0][1]
+            shade = l["chars"][0][3][2]
+            lines = [(lines[0][0], dict(l, chars=[(t, r, s, (look[0], look[1], None)) for t, r, s, look in l["chars"]]))]
+            _on_strip(para, strip, shade, boxes[0], left, usable)
         for li, (join, l) in enumerate(lines):
             if l.get("chars") and len(lines) == 1 and upright and mode in ("left", "justify") and LK.BLANK.search(_line_text(l)):
                 l = dict(l, chars=_blanks(l["chars"], pf, left, usable))
@@ -441,6 +464,31 @@ def _rule(para, width, color, side="bottom", alone=False, dots=False, space=2):
         after[0].addprevious(bdr)
     else:
         pr.append(bdr)
+
+
+def _on_strip(para, strip, shade, box, left, usable):
+    """The colour of a strip behind a paragraph of a line (box: its words), as wide and as high as on the page."""
+    pf = para.paragraph_format
+    pf.left_indent, pf.right_indent = Pt(max(strip.x0 - left, 0)), Pt(max(left + usable - strip.x1, 0))
+    over = para._p.getprevious()
+    was = over.pPr.find(qn("w:shd")) if over is not None and over.tag == qn("w:p") and over.pPr is not None else None
+    if was is not None and was.get(qn("w:fill")) == _hex(shade):        # (two alike, one under the other, would be one: a hair of difference)
+        shade = (*shade[:2], shade[2] + (1 if shade[2] < 0.5 else -1) / 255)
+    middle = abs(strip.x0 + strip.x1 - box[0] - box[2]) < 4
+    para.alignment = WD_ALIGN_PARAGRAPH.CENTER if middle else None
+    pf.first_line_indent = None if middle else Pt(max(box[0] - max(strip.x0, left), 0))
+    over, under = max(box[1] - strip.y0, 0), max(strip.y1 - box[3], 0)
+    if pf.space_before:
+        pf.space_before = Pt(max(pf.space_before.pt - over, 0))
+    for side, room in (("bottom", under), ("top", over)):
+        if room > 1:
+            _rule(para, 0.5, shade, side, True, space=round(min(room - 0.5, 31)))
+    pr = para._p.get_or_add_pPr()
+    shd = OxmlElement("w:shd")
+    for k, v in (("val", "clear"), ("color", "auto"), ("fill", _hex(shade))):
+        shd.set(qn("w:" + k), v)
+    after = [e for e in pr if e.tag in {qn("w:" + t) for t in ("tabs", "spacing", "ind", "contextualSpacing", "jc", "rPr")}]
+    after[0].addprevious(shd) if after else pr.append(shd)
 
 
 def _borders(tbl, width, color):
@@ -769,7 +817,8 @@ def _write_zone(word, zone, W, left, usable):
             c = dict(c, items=[it for it in c["items"] if not any(it is o for o in sides.values())])
         else:
             sides = {}
-        said = [it["bbox"] for it in c["items"]]
+        strips = [l["strip"] if l.get("strip") and len(it["block"]["lines"]) == 1 else l["bbox"] for it in c["items"] if it["kind"] == "text" for l in it["block"]["lines"]]
+        said = [it["bbox"] for it in c["items"] if it["kind"] != "text"] + [(max(q[0], box.x0), q[1], min(q[2], box.x1) if q[2] < box.x1 + 3 else q[2], q[3]) for q in strips]
         bars = [it["block"]["bar"] for it in c["items"] if it["kind"] == "text" and it["block"].get("bar")]
         x0, x1 = min(q[0] for q in said) - max((b[0] + b[2] for b in bars), default=0), max(q[2] for q in said)        # (what is in the margin of a cell is not seen)
         inner = 0 if c.get("right") else max(min(x0 - box.x0, 60), 0)
@@ -1258,16 +1307,6 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
         q = _ends(it["block"]["lines"]) if it["kind"] == "text" else ()
         if len(q) == 2 and 4 < q[0][0] - q[1][0] < 30 and abs(q[0][2] - q[1][2]) < 1.6 and any(abs(q[1][0] - m) < 0.8 for m in margins) and q[1][1] > q[0][3] - 3:
             it["block"] = dict(it["block"], set_in=True)
-    # two lines say little, but if the spaces of the first are wider than those of the last it goes from side to side
-    wide = lambda l: [(q[1].x0 - p[1].x1) / c[1].width for p, c, q in zip(l.get("chars") or (), l["chars"][1:], l["chars"][2:])       # noqa: E731
-                      if c[0] == " " and " " not in (p[0], q[0]) and c[1].width > 0.5]
-    for it in items:
-        q = it["block"]["lines"] if it["kind"] == "text" and not it["block"].get("set_in") else ()
-        if len(q) == 2 and all(l["dir"][0] > 0.99 and l.get("chars") for l in q) and abs(q[0]["bbox"][0] - q[1]["bbox"][0]) < 0.5:
-            one, two = wide(q[0]), wide(q[1])
-            ends = [e[2] for e in _ends(q)]
-            if len(one) > 3 and min(one) > 1.015 and max(two, default=1) < 1.01 and ends[1] < ends[0] and q[1]["bbox"][1] > q[0]["bbox"][3] - 3:
-                it["block"] = dict(it["block"], side="justify")
     items = _one_row(_side_by_side(items))
     tall = [it["bbox"] for it in items if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"]))]
     columns = [(q[0], q[2]) for q in tall if q[0] - left > 20 and q[2] - q[0] < usable * 0.6
