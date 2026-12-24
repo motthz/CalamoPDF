@@ -479,6 +479,12 @@ def cells_of(lines, rows):
             got = PG.by_rows(got, lambda c: c[0][1])
             joins = _cell_joins(got, box)
             cells.append({"bbox": box, "lines": got, "joins": joins, "text": _cell_text(got, joins)})
+        # the names of the days with their number under them ("Lun / 2"): if one cell says that the number goes to a line of its own, all do
+        two = [c for c in cells if c and len(c["lines"]) == 2 and re.fullmatch(r"[^\W\d_]{1,12}\.?\s\d{1,4}", " ".join(c["text"].split()))]
+        if len(two) > 2 and len({c["joins"][1] for c in two}) > 1:
+            for c in two:
+                c["joins"] = ["", "\n"]
+                c["text"] = _cell_text(c["lines"], c["joins"])
         out.append(cells)
     return out
 
@@ -1058,6 +1064,8 @@ def fractions(page, lines, taken=()):
         beside = [l for l, some in ink if any(q.y0 < r.y0 < q.y1 and high < q.y1 - q.height * 0.2 and (0 <= r.x0 - q.x1 + 1 < 12 or 0 <= q.x0 - r.x1 + 1 < 12) for q in some)]
         if not over or not under or not beside or any(abs((min(q.x0 for q in s) + max(q.x1 for q in s)) / 2 - mid) > 4 for s in (over, under)):
             continue
+        if any(b.x0 - a.x1 > a.height * 1.6 for s in (over, under) for q in [sorted(s, key=lambda c: c.x0)] for a, b in zip(q, q[1:])):
+            continue                                # (a thing and, far from it, how much of it: a row of a list over its line)
         box = fitz.Rect(r)
         for l, some in ink:
             if any(l is o for o in beside) or any(q is o for q in some for o in over + under):
@@ -1747,6 +1755,24 @@ def page_text(page):
             blocks = [(r | name[0], [first, *ls[1:]]) if b is one else b for b in blocks if b is not name]
     down = _numbered_down(blocks)
     blocks = by_cards(page, blocks, lambda b: b[0], lambda b: tall([l[:2] for l in b[1]]) or any(b is o for o in down))
+    k = 0
+    while k < len(blocks) - 3:                      # some titles on a row, and what is under the first read before what is under the next: each title with its own
+        one, n = blocks[k][0], k
+        while n < len(blocks) and len(blocks[n][1]) == 1 and blocks[n][1][0][2] and abs(blocks[n][0].y0 - one.y0) < 1 and abs(blocks[n][0].y1 - one.y1) < 1 and (n == k or blocks[n][0].x0 > blocks[n - 1][0].x1 + 12):
+            n += 1
+        titles, under = blocks[k:n], []
+        at = n
+        for j in range(len(titles) if len(titles) > 1 else 0):
+            to = titles[j + 1][0].x0 if j + 1 < len(titles) else None
+            under.append([])
+            while at < len(blocks) and blocks[at][0].y0 > one.y1 - 1 and blocks[at][0].x0 > titles[j][0].x0 - 4 and (blocks[at][0].x1 < to - 4 if to else not under[-1] and blocks[at][0].y0 < under[-2][-1][0].y0 if under[-2:-1] and under[-2] else False):
+                under[-1].append(blocks[at])
+                at += 1
+            if not under[-1]:
+                break
+        if len(under) == len(titles) > 1 and all(under) and sum(map(len, under[:-1])) > len(titles):
+            blocks[k:at] = [b for t, u in zip(titles, under) for b in [t, *u]]
+        k = max(n, k + 1)
     out, last, bars, met, over = [], None, None, [], None       # (over: the line above the last one, in the same text)
     def parted(a, b):
         """True if a line of a table is drawn between two texts of a row."""

@@ -130,7 +130,7 @@ _IN_DISC = re.compile(r"\s*\d{1,2} +(?=\S)")
 _SHORT = re.compile(r"(?:^|[\s'\u2019(])(?i:avv|dott|prof|ing|arch|geom|rag|sigg?|artt?|pagg?|nn?|cfr|es|ill|on|mons)\.(?:(?:ssa|ra|mo|ma)\.?)?$|(?:^|\s)(?:sig|dott|prof)\.(?:ssa|ra)$")
 _TO_STREET = re.compile(r"(?i)\s(c\.da|via|viale|piazza|p\.za|corso|largo|contrada|vico)$")
 _OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|Codice fiscale|[Tt]el[.:]|PEC[ :]|[Ee]-?mail[ :]|\+\d{1,3}[ \d./-]{6,})")
-LIST_MARK = re.compile(r"\s*(?![np]\.\s+[A-Z]{0,3}\d)(\d{1,3}[.)]|\[\d{1,3}\]|[A-Za-z][.)]|[•·▪◦‣●○■▷▶▸►➢➤✓✔❖➔\uf0a7\uf0b7–-])\s")
+LIST_MARK = re.compile(r"\s*(?![np]\.\s+[A-Z]{0,3}\d)(\d{1,3}[.)]|\[\d{1,3}\]|[A-Za-z][.)]|(?:x{0,3}(?:ix|iv|vi{1,3}|i{2,3})|x{2,3})[.)]|[•·▪◦‣●○■▷▶▸►➢➤✓✔❖➔\uf0a7\uf0b7–-])\s")
 
 
 def risen(spans):
@@ -1330,7 +1330,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         # wide spaces to reach the right side: it is not the last line of its paragraph
         full = len(la) == 1 and last["bbox"].width > size * 25 and -1.5 < last["bbox"].x0 - first["bbox"].x0 < size * 6 and self._wide_spaces(page, last["bbox"], first["bbox"])
         set_in = len(la) == 1 and 4 < last["bbox"].x0 - first["bbox"].x0 < size * 6 and (full or first["text"][:1].islower())      # the first line of a paragraph
-        item = LIST_MARK.match(la[0]["text"]) and last["bbox"].width > size * 25 and size * 0.4 < first["bbox"].x0 - la[0]["bbox"].x0 < size * 4 and first["text"][:1].islower()
+        one = next((k for k in range(len(la) - 1, 0, -1) if LIST_MARK.match(la[k]["text"])), 0)      # (the last item of a)
+        item = LIST_MARK.match(la[one]["text"]) and last["bbox"].width > size * 25 and size * 0.4 < first["bbox"].x0 - la[one]["bbox"].x0 < size * 4 and first["text"][:1].islower()
+        if item and 0 < one == len(la) - 1:             # (the lines of an item are nearer than the items)
+            step = (y(lb[-1]) - y(first)) / (len(lb) - 1) if len(lb) > 1 else 0
         raised = any(s["size"] < size * 0.85 for s in first["spans"])                # (the number of a note makes room for itself)
         if not -size * 0.08 < gap - step < size * (0.3 if raised else 0.08) if step > 0 else not size < gap < size * (
                 2.4 if item or last["bbox"].width > size * 30 and (set_in or abs(last["bbox"].x0 - first["bbox"].x0) < 1.5) and (full or first["text"][:1].islower() or _SHORT.search(text) or _TO_STREET.search(text)) else 1.75):
@@ -1366,7 +1369,6 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             # from the left edge: the line above has no room for more
             return A.x1 > max(ra.x1, rb.x1) - size * 6
         upto = next((k for k, l in enumerate(lb) if LIST_MARK.match(l["text"]) and abs(l["bbox"].x0 - la[0]["bbox"].x0) < size * 0.6), len(lb))      # (then the next item)
-        one = next((k for k in range(len(la) - 1, 0, -1) if LIST_MARK.match(la[k]["text"])), 0)      # (the last item of a)
         if LIST_MARK.match(la[0]["text"]) and not LIST_MARK.match(first["text"]) and all(abs(l["bbox"].x0 - B.x0) < 1.5 for l in la[one + 1:] + lb[:upto]) \
                 and size * 0.4 < B.x0 - la[one]["bbox"].x0 < size * 4:
             return A.x1 > max(ra.x1, rb.x1) - size * 6          # the item of a list goes on under its text
@@ -2048,6 +2050,13 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             within, between = ([b - a for a, b, st in zip(rows, rows[1:], starts[1:]) if (old[st - 1] == "\n") == hard] for hard in (False, True))
             steps = within and between and not cells and not capped and max(within) - min(within) < 0.6 and max(between) - min(between) < 0.6 and min(between) > max(within) + 0.6
             y = None
+            # (the rows of a list, each over a line of its own: smaller letters stay in their rows)
+            pitch = size_ratio
+            if size_ratio < 1 and len(lines) > 1 and not cells and new_text.count("\n") == old.count("\n") == len(lines) - 1:
+                from .looks import _drawn
+                under = [r.y0 for r, _, _ in _drawn(page)[0] if r.x0 < brect.x0 + 3 and r.x1 > brect.x1 - 3]
+                if all(any(a < q < b for q in under) for a, b in zip(rows, rows[1:])):
+                    pitch = 1
 
             writers, redact, lo, hi = [], [], None, None
             pos = starts[first_dirty]
@@ -2063,7 +2072,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                     y += (between if new_text[pos - 1] == "\n" else within)[0] * size_ratio
                 elif j < len(lines):
                     L = lines[j]
-                    y = first["origin"][1] + (L["base"] - first["origin"][1]) * size_ratio
+                    y = first["origin"][1] + (L["base"] - first["origin"][1]) * pitch
                 else:
                     y = first["origin"][1] + (lines[-1]["base"] - first["origin"][1]) * size_ratio \
                         + lh * (j - len(lines) + 1)

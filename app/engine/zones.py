@@ -613,7 +613,9 @@ def arrange(items, boxes, lines=()):
         # (on the left: only a text as wide as its column)
         beside = lambda band: min(it["bbox"][0] for it in band) >= edge - 2 or all(             # noqa: E731
             it["kind"] == "text" and len(it["block"]["lines"]) > 1 and side - 30 < it["bbox"][2] < edge - 4 for it in band)
-        while n < len(bands) and beside(bands[n]) and bands[n][0]["bbox"][1] - max(it["bbox"][3] for it in part) < 60 \
+        # (boxes that end together: what is under one of them, the number of the page, is not in it)
+        shut = all(len(c) == 1 and c[0]["kind"] == "zone" and len(c[0]["cells"]) == 1 and c[0]["cells"][0]["line"] for c in cols) and len({round(c[0]["bbox"][3]) for c in cols}) == 1
+        while not shut and n < len(bands) and beside(bands[n]) and bands[n][0]["bbox"][1] - max(it["bbox"][3] for it in part) < 60 \
                 and len(_columns(part + bands[n])) == len(cols):           # the longer column goes on below the other
             part += bands[n]
             n += 1

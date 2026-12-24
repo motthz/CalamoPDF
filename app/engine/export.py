@@ -1421,6 +1421,11 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
                     para.paragraph_format.left_indent, para.paragraph_format.right_indent = Pt(max(bb[0] - left, 0)), Pt(max(left + usable - bb[2], 0))
                 elif text_to <= bb[2] + 2 and bb[2] < left + usable * 0.9 and not para.alignment:       # as long as the text, not as the page
                     para.paragraph_format.right_indent = Pt(max(left + usable - bb[2], 0))
+                    stops = para.paragraph_format.tab_stops
+                    if len(stops) == 1 and stops[0].alignment == WD_TAB_ALIGNMENT.LEFT and before is not None and abs(text_to - bb[2]) < 2:       # what is at the end of the line ends there (Word measures a hair more)
+                        lead = stops[0].leader
+                        stops.clear_all()
+                        stops.add_tab_stop(Pt(bb[2] - left), WD_TAB_ALIGNMENT.RIGHT, lead)
                 pf = para.paragraph_format
                 over = Paragraph(para._p.getprevious(), para._parent) if para._p.getprevious() is not None and para._p.getprevious().tag == qn("w:p") else None
                 if over is not None and over._p.pPr is not None and over._p.pPr.find(qn("w:pBdr")) is not None and not over.text.strip():
