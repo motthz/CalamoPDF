@@ -1894,6 +1894,41 @@ def _side_by_side(blocks):
     return blocks
 
 
+_SIGNED = re.compile(r"[\u2022\u25aa\u25cf\u25cb\u25e6\u25a0\u2023\u2013\u27a2\u2713*-]\s+\S")
+
+
+def _two_lists(blocks):
+    """The blocks [(box, lines)] of page_text(): two lists side by side (a slide), each cut in more texts where a line is
+    set a hair lower, are one block each and not read a piece in turn."""
+    signs = lambda b: sum(bool(_SIGNED.match(l[1])) for l in b[1])               # noqa: E731
+    fine = [b for b in blocks if all(l[2] and "\t" not in l[1] for l in b[1])]
+    tops = [b for b in fine if _SIGNED.match(b[1][0][1])]
+    for p in tops[:40]:
+        q = next((q for q in tops if q[0].x0 > p[0].x1 + 9 and abs(q[1][0][0].y0 - p[1][0][0].y0) < 2 and abs(q[1][0][0].height - p[1][0][0].height) < 1), None)
+        if not q or not any(b is p for b in blocks) or not any(b is q for b in blocks):
+            continue
+        groups = []
+        for one, x0, x1 in ((p, p[0].x0 - 2, q[0].x0 - 6), (q, q[0].x0 - 2, 1e9)):
+            group, low = [one], one[0].y1
+            for b in sorted(fine, key=lambda b: b[0].y0):
+                if b is not one and b[0].y0 > one[0].y0 and b[0].x0 > x0 and b[0].x1 < x1 and -b[1][0][0].height * 0.3 < b[0].y0 - low < b[1][0][0].height * 0.5 \
+                        and b[1][0][0].height < one[1][0][0].height + 1:
+                    group.append(b)
+                    low = b[0].y1
+            groups.append(group)
+        area = fitz.Rect(p[0].x0, p[0].y0, max(b[0].x1 for b in groups[1]), max(b[0].y1 for g in groups for b in g))
+        own = [b for g in groups for b in g]
+        if len(own) < 3 or any(sum(map(signs, g)) < 2 for g in groups) or any(b[0].intersects(area) and not any(b is o for o in own) for b in blocks):
+            continue
+        for g in groups:
+            box = fitz.Rect(g[0][0])
+            for b in g:
+                box |= b[0]
+            one = (box, [l for b in g for l in b[1]])
+            blocks = [one if b is g[0] else b for b in blocks if not any(b is o for o in g[1:])]
+    return blocks
+
+
 def _centred(rects):
     """Are some lines one under the other centred on one line, and not of one width?"""
     return max(r.x0 + r.x1 for r in rects) - min(r.x0 + r.x1 for r in rects) < 3 and max(r.x0 for r in rects) - min(r.x0 for r in rects) > 0.8
@@ -1997,7 +2032,7 @@ def page_text(page):
         inside = lambda r: fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2) in box      # noqa: E731,B023
         blocks = [(b, [l for l in part if not inside(l[0])]) for b, part in blocks]
         blocks = [(b, part) for b, part in blocks if part] + [(box, rows)]
-    blocks = question_apart(_side_by_side(blocks), page.rect.width)
+    blocks = question_apart(_two_lists(_side_by_side(blocks)), page.rect.width)
     for one in list(blocks):                        # some labels, and beside them their values: row by row
         labels = one[1]
         if 2 < len(labels) < 15 and all(b[0].y0 > a[0].y0 + a[0].height * 0.6 for a, b in zip(labels, labels[1:])) and all(s and len(t) < 28 and not re.search(r"\d", t) for _, t, s in labels):

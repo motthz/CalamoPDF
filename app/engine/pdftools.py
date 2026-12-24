@@ -996,6 +996,12 @@ class PdfToolsMixin:
                     beside(r.x0, r.x1, y) or label_below(r) and not any(w[0] < r.x1 and w[2] > r.x0 and 0 <= y - w[3] < 10 for w in words)):
                 hlines.append((r.x0, r.x1, y))
         whole = []                                      # (the row of a table may be drawn a cell at a time)
+
+        def sums(y):
+            """Is it the line over the totals of a table?"""
+            row = sorted((w for w in words if -3 < w[1] - y < 10), key=lambda w: w[0])
+            return len(row) > 1 and MK._TOTAL.match(row[0][4]) and re.fullmatch(r"-?[\d.,]*\d[\d.,]*", row[-1][4])
+        hlines = [h for h in hlines if not sums(h[2])]
         for x0, x1, y in sorted(hlines, key=lambda h: (round(h[2]), h[0])):
             if whole and abs(whole[-1][2] - y) < 0.8 and x0 - whole[-1][1] < 1:
                 whole[-1] = (whole[-1][0], max(x1, whole[-1][1]), y)

@@ -8628,6 +8628,59 @@ def t_long_title_near_the_heads():
     ok("Excel: i nomi delle colonne sotto un titolo lungo", ["Data", "Fornitore", "Gennaio", "Febbraio"] in said, said)
 
 
+def t_slide_shapes_lists_and_totals():
+    """The boxes of a slide with arrows between them and their shadows, one picture in Word; two lists side by side, copied
+    one after the other; the line over the totals is not a place to write on."""
+    import io
+    import numpy as np
+    from docx import Document
+    from docx.oxml.ns import qn
+    from PIL import Image
+    from engine import export, looks
+    d = fitz.open()
+    page = d.new_page(width=720, height=405)
+    shade = np.zeros((40, 80, 4), np.uint8)
+    shade[4:36, 4:76, 3] = 255
+    png = io.BytesIO()
+    Image.fromarray(shade, "RGBA").save(png, "PNG")
+    page.insert_text((40, 60), "Come nasce una segnalazione", fontsize=24)
+    for k in range(4):
+        x = 34 + k * 167
+        page.insert_image(fitz.Rect(x - 4, 112, x + 146, 181), stream=png.getvalue(), keep_proportion=False)
+        page.draw_rect((x, 113, x + 142, 176), color=None, fill=(0.76, 0.25, 0.05))
+        page.insert_text((x + 10, 150), f"{k + 1}. Passo", fontsize=18, color=(1, 1, 1))
+        if k < 3:
+            page.insert_image(fitz.Rect(x + 141, 134, x + 168, 158), stream=png.getvalue(), keep_proportion=False)
+            page.draw_rect((x + 145, 136, x + 164, 153), color=None, fill=(1, 0.73, 0.45))
+    page.insert_text((40, 330), "Tempo medio: 2 giorni", fontsize=16)
+    s = Session()
+    s.open_bytes(d.tobytes(), "a.pdf")
+    export.to_docx(s, P("schema.docx"))
+    w = Document(P("schema.docx"))
+    ok("Word: uno schema con le frecce è un'immagine sola", len(list(w.element.body.iter(qn("w:drawing")))) == 1, len(list(w.element.body.iter(qn("w:drawing")))))
+    d = fitz.open()
+    page = d.new_page(width=720, height=405)
+    for x, rows in ((43, (("\u2022 Treno", 0, 24), ("- 2 ore e 10 da Potenza a", 36, 19), ("Salerno", 58, 19), ("- 11,40 euro", 36, 19), ("- si lavora", 36, 19))),
+                    (373, (("\u2022 Autobus", 0, 24), ("- 1 ora e 35", 36, 19), ("- 9 euro, 7 se prenotato", 36, 19), ("- fermata davanti", 36, 19), ("all'ufficio", 58, 19)))):
+        y = 150
+        for n, (word, far, size) in enumerate(rows):
+            page.insert_text((x + far, y), word, fontsize=size, fontname="helv")
+            y += 38 if n == 0 else 22 if rows[n + 1:] and rows[n + 1][1] == 58 else 31
+    said = looks.page_text(page).split("\n")
+    ok("copia: due elenchi affiancati, uno dopo l'altro", "Salerno" in said and said.index("Salerno") < min(k for k, l in enumerate(said) if "Autobus" in l) and "Salerno" == said[2], said)
+    d = fitz.open()
+    page = d.new_page()
+    for k, row in enumerate((("05/04", "Versamento in banca", "", "900.00"), ("", "", "", ""), ("", "Totali", "1,390.55", "1,494.90"))):
+        for x, word in zip((40, 104, 330, 400), row):
+            page.insert_text((x, 200 + k * 14), word, fontsize=9)
+    page.draw_line((104, 218), (448, 218), width=0.6)
+    page.draw_line((104, 219.5), (448, 219.5), width=0.6)
+    s = Session()
+    s.open_bytes(d.tobytes(), "b.pdf")
+    got = [f["name"] for f in s.detect_fields()["fields"]]
+    ok("moduli: la linea sopra i totali non è un campo", not got, got)
+
+
 def t_gray_form_and_heads():
     """A form in black and white has no colours in its fields; the names of the columns are not titles."""
     d = fitz.open()
@@ -9982,6 +10035,7 @@ for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conver
               ("migliaia con la virgola", t_thousands_with_a_comma),
               ("schede con una figura rientrata e IBAN", t_cards_with_a_picture_set_in),
               ("scontrino in Excel", t_receipt_in_excel),
+         ("schemi, elenchi e totali", t_slide_shapes_lists_and_totals),
          ("titolo lungo sopra le colonne", t_long_title_near_the_heads),
          ("biglietto scuro in Word", t_dark_ticket),
          ("nome lungo e importo in Excel", t_long_name_near_its_amount),

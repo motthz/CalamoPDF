@@ -664,6 +664,23 @@ def _as_seen(page, pictures, drawings, blocks, tables, fades=()):
             taken.append(r)
             png = shot(r)
         out.append((r, png))
+    # shapes in a row, each over the edge of the next (boxes with arrows between them, and their shadows): one picture
+    rows = []
+    for r in sorted((r for r, _ in out), key=lambda r: r.x0):
+        row = next((g for g in rows if any(r.intersects(q) and min(r.y1, q.y1) - max(r.y0, q.y0) > min(r.height, q.height) * 0.6
+                                           and min(r.x1, q.x1) - max(r.x0, q.x0) < min(r.width, q.width) * 0.4 for q in g)), None)
+        if row:
+            row.append(r)
+        else:
+            rows.append([r])
+    for row in rows:
+        if len(row) > 2 and any(r == t for r in row for t in taken):
+            box = fitz.Rect(row[0])
+            for r in row:
+                box |= r
+            out = [(r, png) for r, png in out if not any(r == q for q in row)] + [(box, shot(box))]
+            whole = [r for r in whole if not box.contains(r)]
+            taken.append(box)
     if taken:
         kept = []
         for r, b in blocks:
