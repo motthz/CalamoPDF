@@ -355,7 +355,7 @@ def tables(page):
                 found = again
                 break
     drawn += feet
-    known = [_notes_across(page, _entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _rows_under(page, t, drawn, found)))))))
+    known = [_total_under(page, _notes_across(page, _entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _rows_under(page, _cells_of_lines(page, t, drawn), drawn, found))))))), found)
              for t in map(_without_tab, found) if _closed(t, drawn + more) and not _plotted(page, t, drawn) and not _stuck_on(page, t, drawn)]
     more_ = [_names_in_boxes(page, t) for t in _ruled(page, drawn, known)]
     return sorted(known + more_, key=lambda t: (t.bbox[1], t.bbox[0])) if more_ else known
@@ -811,6 +811,75 @@ def _ruled(page, drawn, found):
     return out
 
 
+def _cells_of_lines(page, t, drawn):
+    """A table whose coloured rows (the names of its parts) have fewer cells than the others: these have a line under them,
+    drawn cell by cell, and where its pieces meet there is a side of a cell."""
+    box = fitz.Rect(t.bbox)
+    lines = {}
+    for r in (d["rect"] for d in drawn if d["type"] == "f" and d["rect"].height < 2 and d["rect"].width > 14):
+        if r.x0 > box.x0 - 2 and r.x1 < box.x1 + 2 and box.y0 - 2 < r.y0 < box.y1 + 2:
+            lines.setdefault(round(r.y0), []).append(r)
+    ends = lambda y: sorted({round(q.x0, 1) for k in (-1, 0, 1) for q in lines.get(round(y) + k, [])})        # noqa: E731
+    own = sorted({round(c[0], 1) for row in t.rows for c in row.cells if c})
+    counts = {}
+    for rs in lines.values():
+        rs.sort(key=lambda r: r.x0)
+        if len(rs) > 2 and abs(rs[0].x0 - box.x0) < 2 and abs(rs[-1].x1 - box.x1) < 2 and all(abs(q.x0 - p.x1) < 1 for p, q in zip(rs, rs[1:])):
+            at = tuple(round(r.x0, 1) for r in rs)
+            counts[at] = counts.get(at, 0) + 1
+    grid = max(counts, key=lambda k: (counts[k], len(k)), default=())
+    if len(grid) <= len(own) or counts[grid] < 3 or any(min(abs(x - q) for q in grid) > 1.5 for x in own) or len(t.rows) < 4:
+        return t
+    words = page.get_text("words")
+    fills = [d["rect"] for d in drawn if d["type"] == "f" and d["rect"].height > 6 and d["rect"].width > 6]
+    rows, much = [], 0
+    for row in t.rows:
+        cells = [None] * len(grid)
+        for c in row.cells:
+            if not c:
+                continue
+            first = min(range(len(grid)), key=lambda k: abs(grid[k] - c[0]))
+            inner = [k for k in range(first + 1, len(grid)) if grid[k] < c[2] - 3]
+            sides = [c[0], *(grid[k] for k in inner), c[2]]
+            on = [w for w in words if c[0] - 1 < (w[0] + w[2]) / 2 < c[2] + 1 and c[1] < (w[1] + w[3]) / 2 < c[3]]
+            said = [any(a <= (w[0] + w[2]) / 2 < b for w in on) for a, b in zip(sides, sides[1:])]
+            edges = [ends(c[1]), ends(c[3])]
+            broken = [all(any(abs(x - grid[k]) < 1 for x in e) for k in inner) for e in edges]
+            if inner and (all(broken) and sum(said) > 1 or any(broken) and all(said)) and not any(w[0] < grid[k] - 0.5 and w[2] > grid[k] + 0.5 for w in on for k in inner) \
+                    and not any(r.x0 < grid[k] - 3 and r.x1 > grid[k] + 3 and c[1] < (r.y0 + r.y1) / 2 < c[3] and r.width < box.width - 3 for r in fills for k in inner):
+                much += 1
+                for k, a, b in zip([first, *inner], sides, sides[1:]):
+                    cells[k] = (a, c[1], b, c[3])
+            else:
+                cells[first] = c
+        rows.append(SimpleNamespace(cells=cells))
+    return SimpleNamespace(bbox=t.bbox, rows=rows, row_count=t.row_count, col_count=len(grid)) if much > 2 else t
+
+
+def _total_under(page, t, found):
+    """The total of a table, in the row under its last line, with no line under it: "Total to pay" over some columns, and the
+    sum under those of the last one."""
+    rows = [[c for c in row.cells if c] for row in t.rows]
+    n = max((len(row.cells) for row in t.rows), default=0)
+    if len(rows) < 3 or n < 3 or not rows[-1] or len(t.rows[-1].cells) != n or not t.rows[-1].cells[0] or not t.rows[-1].cells[-1]:
+        return t
+    x0, _, x1, top = t.bbox
+    side = t.rows[-1].cells[-1][0]
+    words = sorted((w for w in page.get_text("words") if w[4].strip()), key=lambda w: w[0])
+    tall = max(c[3] - c[1] for c in rows[-1])
+    own = [w for w in words if top < (w[1] + w[3]) / 2 < top + tall * 1.1 and x0 - 1 < w[0] and w[2] < x1 + 1]
+    name, much = [w for w in own if w[2] < side + 1], [w for w in own if w[0] > side - 1]
+    if not name or not much or len(name) + len(much) != len(own) or not _TOTAL.match(name[0][4]) or not re.search(r"\d", much[-1][4]) or max(w[1] for w in own) > min(w[3] for w in own) - 2 \
+            or any(q[0] - p[2] > (p[3] - p[1]) * 1.2 for p, q in zip(name, name[1:])):
+        return t
+    foot = max(w[3] for w in own) + max(min(min(w[1] for w in own) - top, 5), 1)
+    ends = [max((w[2] for w in words if c[0] - 1 < w[0] and w[2] < c[2] + 1 and c[1] < (w[1] + w[3]) / 2 < c[3]), default=None) for c in (row.cells[-1] for row in t.rows if row.cells[-1])]
+    if sum(e is not None and abs(e - much[-1][2]) < 2 for e in ends) < 2 or any(o is not t and o.bbox[1] < foot and o.bbox[3] > top + 2 and o.bbox[0] < x1 and o.bbox[2] > x0 for o in found):
+        return t
+    cells = [(x0, top, side, foot)] + [None] * (n - 2) + [(side, top, x1, foot)]
+    return SimpleNamespace(bbox=(x0, t.bbox[1], x1, foot), rows=[*t.rows, SimpleNamespace(cells=cells)], row_count=len(t.rows) + 1, col_count=n)
+
+
 def _names_in_boxes(page, t):
     """A table with a coloured box over every column, or over all but the first, and its name in it (a price list):
     that row is of the table too."""
@@ -835,9 +904,11 @@ def _heads_over(page, t):
     a line under it (a timetable): that row is of the table too."""
     x0, y, x1, _ = t.bbox
     first = [c for c in t.rows[0].cells if c]
+    if 1 < len(first) < t.col_count:                # (the name of its first part)
+        first = next(([c for c in row.cells if c] for row in t.rows if all(row.cells) and len(row.cells) == t.col_count), first)
     if len(first) != t.col_count or t.col_count < 3 or len(t.rows) < 3:
         return t
-    high = first[0][3] - first[0][1]
+    high = t.rows[0].cells[0][3] - t.rows[0].cells[0][1] if t.rows[0].cells[0] else first[0][3] - first[0][1]
     every = [w for w in page.get_text("words") if w[4].strip() and x0 - 2 < (w[0] + w[2]) / 2 < x1 + 2]
     words = [w for w in every if y - high * 1.6 < w[1] and w[3] < y + 2]
     low = max((w[3] for w in words), default=0)

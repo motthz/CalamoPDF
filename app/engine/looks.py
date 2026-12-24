@@ -164,6 +164,11 @@ def rules_apart(page, lines, taken):
     return out
 
 
+def lined(page):
+    """Every line drawn across the page, whole or made of dots, longer than 60 points."""
+    return [r for r, _, _ in _joined(_drawn(page)[0]) + rows_of_dots(page) if r.width > 60]
+
+
 def dotted(page, lines, taken):
     """The lines across the page made of dots, each a little square of its own (as the browsers draw them), to write
     on or between two parts: [(box, thickness, colour)]. Not those between a dish and its price."""

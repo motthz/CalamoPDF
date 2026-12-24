@@ -7587,6 +7587,68 @@ def t_title_under_two_columns():
         ok("il titolo sotto due colonne viene dopo, " + name, -1 < at[0] < at[1] < at[2], (at, t))
 
 
+def t_list_with_lines_under():
+    """The ingredients of a dish, a dotted line under each, are a line each also when translated; text that fills ruled paper is a paragraph."""
+    d = fitz.open()
+    page = d.new_page()
+    rows = ["1 rotolo di pasta sfoglia", "250 ml di latte intero", "125 g di zucchero", "20 g di farina", "4 tuorli", "1 stecca di cannella", "scorza di mezzo limone"]
+    for k in range(len(rows)):
+        for n in range(100):
+            page.draw_rect((48 + 1.5 * n, 121.5 + 15.7 * k, 48.75 + 1.5 * n, 122.25 + 15.7 * k), color=None, fill=(0.8, 0.8, 0.8))
+    page.insert_text((48, 118), rows, fontsize=10.5, lineheight=15.7 / 10.5)
+    page.insert_text((230, 118), ["Scaldare il latte con la cannella e la scorza, senza farlo bollire;", "lasciarlo riposare dieci minuti e poi filtrarlo con un colino.", "Cuocere lo zucchero con poca acqua e versarlo a filo nella crema."] * 3, fontsize=10)
+    page = d.new_page()
+    full = ["Siamo arrivati al rifugio dopo sei ore di cammino", "sotto la pioggia, e il custode ci ha dato subito una", "minestra calda e delle coperte asciutte; la mattina", "dopo il cielo era limpido e si vedeva il mare."]
+    for k, t in enumerate(full):
+        page.insert_text((48, 400 + 15.7 * k), t, fontsize=10)
+        page.draw_line((48, 403.5 + 15.7 * k), (292, 403.5 + 15.7 * k), color=(0.6, 0.6, 0.6), width=0.5)
+    s = Session()
+    s.open_bytes(d.tobytes(), "ricetta.pdf")
+    texts = [b["text"] for n in (0, 1) for b in s.blocks(n)["blocks"]]
+    ok("gli ingredienti su righe punteggiate sono una riga ognuno", "\n".join(rows) in texts, texts)
+    ok("il testo che riempie un foglio a righe resta un paragrafo", any("cammino sotto la pioggia" in t for t in texts), texts)
+
+
+def t_table_in_parts_and_true_or_false():
+    """The names of the parts of a table, coloured and of fewer cells, do not take away the columns of the other rows, nor is its total left out in Excel; the questions of a test are a line each."""
+    from engine import export
+    import openpyxl
+    d = fitz.open()
+    page = d.new_page()
+    xs = (48, 112, 298, 425, 498, 547.5)
+    said = [("DATA", "VOCE", "GIUSTIFICATIVO", "VALUTA", "EURO"), ("Viaggio", "318,40"), ("12/03", "Volo Bari-Berlino", "biglietto n. 220-4471", "-", "246,00"), ("12/03", "Treno Berlino-Lipsia", "ricevuta DB", "-", "36,20"),
+            ("15/03", "Treno Lipsia-Berlino", "ricevuta DB", "-", "36,20"), ("Vitto e alloggio", "401,15"), ("12-15/03", "Hotel Am Ring, 3 notti", "fattura 88/2028", "-", "327,00"), ("13/03", "Cena con il cliente", "scontrino", "-", "74,15"),
+            ("Altro", "22,60"), ("14/03", "Stampa di cataloghi", "scontrino", "CHF 21,50", "22,60")]
+    for k, row in enumerate(said):
+        y = 82 + 20.25 * k
+        if len(row) == 2:
+            for a, b in ((48, 498), (498, 547.5)):
+                page.draw_rect((a, y, b, y + 20.25), color=None, fill=(0.945, 0.96, 0.976))
+        for a, b in zip(xs, xs[1:]):
+            last = k == len(said) - 1
+            page.draw_rect((a, y + (18.75 if last else 19.5), b, y + 20.25), color=None, fill=(0.11, 0.3, 0.85) if last else (0.886, 0.91, 0.94))
+    for k, row in enumerate([*said, ("Totale da rimborsare", "742,15")]):
+        y, font = 82 + 20.25 * k, "hebo" if len(row) == 2 else "helv"
+        for n, t in enumerate(row):
+            right = n >= len(row) - 2 and n > 0
+            x = 543 if n == len(row) - 1 else 493.5 if n == 3 else xs[n] + 4.5
+            page.insert_text((x - fitz.get_text_length(t, font, 9.5) if right and n > 2 or n == len(row) - 1 else x, y + 13.5), t, fontname=font, fontsize=9.5)
+    s = Session()
+    s.open_bytes(d.tobytes(), "trasferta.pdf")
+    export.to_xlsx(s, P("trasferta.xlsx"))
+    got = [list(r) for w in openpyxl.load_workbook(P("trasferta.xlsx")).worksheets for r in w.iter_rows(values_only=True)]
+    ok("le righe di sezione non uniscono le colonne", [r[1] for r in got if r[1]][1:] == [r[1] for r in said if len(r) == 5][1:] and all(len(r) == 5 for r in got), got)
+    ok("il totale di una tabella \u00e8 in Excel", got[-1][0] == "Totale da rimborsare" and got[-1][-1] == 742.15, got[-1])
+
+    d = fitz.open()
+    page = d.new_page()
+    page.insert_text((48, 80), ["I patrizi potevano sposare i plebei fin dalla fondazione.   V   F", "Le leggi delle XII Tavole furono scritte nel 451-450 a.C.   V   F"], fontsize=10)
+    s = Session()
+    s.open_bytes(d.tobytes(), "verifica.pdf")
+    texts = [b["text"] for b in s.blocks(0)["blocks"]]
+    ok("le domande vero o falso sono una riga ognuna", "F\nLe leggi" in "\n".join(texts), texts)
+
+
 def t_gray_form_and_heads():
     """A form in black and white has no colours in its fields; the names of the columns are not titles."""
     d = fitz.open()
@@ -8929,6 +8991,8 @@ for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conver
          ("poesia a fronte, scaletta e bonifico", t_poem_running_order_and_bank_form),
          ("un titolo oltre i margini", t_title_grown_past_the_margins),
          ("un titolo sotto due colonne", t_title_under_two_columns),
+         ("un elenco con le righe sotto", t_list_with_lines_under),
+         ("tabella a sezioni e vero o falso", t_table_in_parts_and_true_or_false),
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ("modulo in grigio", t_gray_form_and_heads), ("caselle spuntate", t_ticked_boxes), ("altri programmi", t_other_makers), ("atto giudiziario e pagina web", t_court_act_and_web_page), ("questionario", t_questionnaire), ("riquadri, nomi e dizionario", t_cards_names_and_dictionary), ("estratto conto", t_bank_statement), ("nome di colonna in verticale", t_name_of_a_column_written_upwards), ("due lingue e righe di puntini", t_two_languages_and_dotted_lines), ("programma su due colori", t_programme_on_two_colours), ("modello di pagamento e tasti", t_tax_form_and_keys), ("referto e articolo scientifico", t_laboratory_report_and_paper), ("righe lunghe e margine destro", t_long_lines_and_right_margins), ("pagina di un libro", t_page_of_a_book), ("comunicato stampa e rendiconto", t_press_release_and_accounts), ("circolare e fattura estera", t_school_notice_and_foreign_invoice), ("contratto e scheda tecnica", t_lease_and_data_sheet), ("busta paga e menu di due colonne", t_payslip_and_menu), ("bolletta e regolamento", t_bill_and_rules), ("curriculum e orario", t_curriculum_timetable), ("documento di trasporto, perizia e manifesto", t_delivery_note_survey_poster), ("riparto, programma e autocertificazione", t_shares_programme_declaration), ("capitolato e diffida", t_specification_and_formal_notice), ("biglietto, etichetta e verbale", t_ticket_label_minutes), ("ricevuta, preventivo e tagliando", t_receipt_estimate_coupon), ("tesi, dépliant e questionario", t_thesis_leaflet_questionnaire), ("scansione non letta", t_scan_not_read), ("carattere a passo fisso", t_mono_font_of_a_browser), ("attestato, manuale e compito", t_certificate_manual_homework), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo letto ad alta voce", t_form_read_aloud), ("parole da copiare", t_words_to_copy), ("lavori fermati", t_stopped), ("file cambiato da altri", t_changed_outside), ("parole sui certificati", t_certificate_words), ("da un indirizzo", t_from_an_address), ("lettura lasciata com'è", t_reading_left_right), ("etichette e valori", t_small_label_big_value), ("Word: pagine piene", t_word_full_pages), ("niente da leggere", t_nothing_to_read), ("Word: fattura", t_word_invoice), ("Excel: estratto conto", t_excel_bank_statement), ("pagina stampata da un browser", t_page_with_its_own_scale), ("righe sopra i totali", t_rows_over_totals), ("Word: intestazioni e piè di pagina", t_word_running_heads), ("Word: colonne, indice e tabelle di una relazione", t_word_columns_of_a_report), ("Word da scansioni", t_word_from_scans), ("articoli ed elenchi cambiati", t_edits_of_articles_and_lists), ("campi e titoli di pagine stampate", t_fields_and_titles_of_printed_pages), ("caselle da spuntare", t_boxes_to_tick), ("apici", t_raised_numbers_stay_raised), ("menu e cedolino", t_menu_and_payslip), ("ricetta: due elenchi affiancati", t_two_lists_side_by_side), ("giornale", t_newspaper), ("solo testo: celle vicine", t_text_of_close_cells), ("Word da una presentazione", t_word_from_slides), ("modulo di carta: provincia e note", t_form_born_and_notes), ("file con password e CSV", t_locked_office), ("copie protette", t_copies_stay_locked), ("PDF/A: nascosti", t_pdfa_hidden), ("modulo di carta", t_paper_form), ("modulo di carta: posti", t_paper_form_places), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("Word senza Office", t_word_without_office), ("testo, Markdown e collegamenti", t_text_and_links), ("pagina web intera", t_web_page_whole), ("immagine quadrata", t_square_picture), ("ritaglio di un'immagine", t_crop_picture), ("testo nuovo nella pagina", t_new_text_in_the_page), ("password lunga", t_long_password), ("cartella che non c'è più", t_folder_gone), ("copia tradotta", t_translated_copy), ("immagini uguali", t_same_picture_twice), ("firma di un PDF protetto", t_sign_protected), ("dove arrivano i segnalibri", t_bookmark_places), ("scritte sulla pagina", t_stamps_on_the_page), ("tabella girata", t_table_on_its_side), ("gruppo dopo eliminazione", t_group_after_delete), ("PDF/A uguale", t_pdfa_same_look), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):

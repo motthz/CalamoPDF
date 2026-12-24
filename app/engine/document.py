@@ -133,6 +133,9 @@ _OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s
 LIST_MARK = re.compile(r"\s*(?!P\.\s?IVA|C\.\s?F\.|[npv]\.\s+[A-Z]{0,3}\d)(\d{1,3}[.)]|\[\d{1,3}\]|[A-Za-z][.)]|(?:x{0,3}(?:ix|iv|vi{1,3}|i{2,3})|x{2,3})[.)]|[•·▪◦‣●○■▷▶▸►➢➤✓✔❖➔\u2610\u2611\u2612\uf0a7\uf0b7–-])\s")
 
 
+_CHOICE = re.compile(r"\s(V\W{1,6}F|F\W{1,6}V|[Ss][iì]\W{1,6}[Nn]o|SI\W{1,6}NO|SÌ\W{1,6}NO|[Vv]ero\W{1,6}[Ff]also)\W*$")
+
+
 def risen(spans):
     """The pieces of a line, the small ones above or below it (m\u00b2, the number of a note) with how far
     ("rise") and how large they are beside the others ("share"), and the height of the line itself."""
@@ -1108,7 +1111,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _items(page, blocks):
         """Mark ("item") the lines that begin on their own though they look like the end of a sentence:
         those after a dot drawn on the page, and the lines of some code in a text."""
-        from .looks import cut_word, drawn_bullets, even
+        from .looks import cut_word, drawn_bullets, even, lined
         some = [b for b in blocks if b.get("type") == 0 and len(b["lines"]) > 1 and all(l["dir"][0] > 0.99 for l in b["lines"])]
         if not some or page.rotation:
             return
@@ -1137,6 +1140,17 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 if re.fullmatch(r"[\s_]{6,}", "".join(s["text"] for s in l["spans"])):
                     for m in b["lines"][max(k, 1):k + 2]:
                         m["item"] = True
+        # a line drawn under each, wider than they are: a list (of what a dish is made of), unless they fill it
+        rules = lined(page) if any(len(b["lines"]) > 2 for b in some) else []
+        for b in some if len(rules) > 2 else ():
+            under = []
+            for l, m in zip(b["lines"], b["lines"][1:]):
+                q, say = l["bbox"], "".join(s["text"] for s in m["spans"]).split()
+                word = (m["bbox"][2] - m["bbox"][0]) * (len(say[0]) + 1) / max(sum(len(w) + 1 for w in say), 1) if say else 0
+                under.append(next((r for r in rules if abs(r.x0 - q[0]) < 12 and q[2] + word < r.x1 and q[1] + (q[3] - q[1]) * 0.8 < r.y0 < m["bbox"][1] + (m["bbox"][3] - m["bbox"][1]) * 0.3), None))
+            for m, r in zip(b["lines"][1:], under):
+                if r and sum(o is not None and abs(o.x1 - r.x1) < 1 for o in under) > 1:
+                    m["item"] = True
         texts = [b for b in blocks if b.get("type") == 0 and b["lines"] and b["lines"][0]["dir"][0] > 0.99]
         # what some names on the left are about, a line each
         names = [t["bbox"] for t in texts if len(t["lines"]) == 1]
@@ -1457,7 +1471,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 full = False
             if len(lines) < 5 and len(set(slant[0])) == len(set(slant[1])) == 1 and slant[0][0] != slant[1][0] and set(colour[0]).isdisjoint(colour[1]) and not txt.endswith((",", "-")):
                 full = False                        # a course and, in grey italics, "with laboratory"
-            if j + 1 in days:
+            if j + 1 in days or _CHOICE.search(l["text"]) and lines[j + 1]["text"].strip()[:1].isupper():      # (or the next question of a test)
                 full = False
             if not l["flows"] and len(lines) < 7 and (NEW_LINE.match(lines[j + 1]["text"]) or FIRM.search(txt) and lines[j + 1]["text"].strip()[:1].isupper()) and max(q["bbox"].width for q in lines) < high * 26:
                 full = False                        # (the town of an address, the hours of another day)
