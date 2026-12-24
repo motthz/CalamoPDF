@@ -386,6 +386,11 @@ def _apart(cols):
     most = max(said, key=len)
     foot = lambda l: l["bbox"][3] - l["spans"][0]["size"] * 0.21                # noqa: E731
     odd = [sum(all(abs(foot(l) - foot(m)) > 2.5 for m in most) for l in s) for s in said if s is not most]
+    # (a name in large letters in the middle of the height of some small lines beside it)
+    if len(cols) == 2 and all(said) and min(map(len, said)) == 1 and 1 < len(most) < 5:
+        name = min(said, key=len)[0]
+        if name["spans"][0]["size"] > max(l["spans"][0]["size"] for l in most) * 1.4 and abs(name["bbox"][1] + name["bbox"][3] - most[0]["bbox"][1] - most[-1]["bbox"][3]) < 5:
+            return True
     # what goes on for some lines beside something else (the thing sold and its price)
     from .export import _paragraphs
     flows = any(it["block"].get("lines") and len(_rows(it["block"]["lines"])) > len(_paragraphs(it["block"], True)) for c in cols for it in c)

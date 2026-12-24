@@ -305,6 +305,11 @@ def blanks(page, lines, taken):
     signs = lambda l, x0, x1: (fitz.Rect(x0, l["bbox"].y0, x1, l["bbox"].y1), {k: v for k, v in dict(               # noqa: E731
         l["chars"][0][2], text="_" * max(int((x1 - x0) / (l["chars"][0][2]["size"] * 0.556)), 1), rule=fitz.Rect(r), font="Arial", flags=0).items() if k != "chars"})
     rules = _drawn(page)[0]
+    twin = lambda r: any(max(abs(q.x0 - r.x0), abs(q.x1 - r.x1)) < 1 and 8 < abs(q.y0 - r.y0) < 40 for q, _, _ in rules)       # noqa: E731
+    label = lambda r, reach: any(0 < r.x0 - c[1].x1 < reach and c[0].strip() for l in lines if l["bbox"].y0 + l["bbox"].height * 0.6 < r.y0 < l["bbox"].y1 + l["bbox"].height * 0.3 for c in l["chars"])       # noqa: E731
+    # (the lines of a form in rows and columns, each after its label: these may be far from it)
+    lots = [r for r, t, _ in rules if r.width > 40 and t < 1.6 and twin(r) and label(r, 90)] if len(rules) < 400 else []
+    grid = lambda r: any(q is r for q in lots) and any(q is not r and abs(q.y0 - r.y0) < 1 and min(abs(q.x0 - r.x1), abs(q.x1 - r.x0)) > 20 for q in lots)        # noqa: E731
     for r, t, color in rules:
         if r.width < 14 or t > 1.6 or any(r.x0 < q.x1 + 3 and r.x1 > q.x0 - 3 and r.y0 < q.y1 + 3 and r.y1 > q.y0 - 3 for q in taken):
             continue
@@ -312,7 +317,7 @@ def blanks(page, lines, taken):
         row = [l for l in lines if l["bbox"].y0 + l["bbox"].height * 0.6 < r.y0 < l["bbox"].y1 + l["bbox"].height * 0.3]
         on = [(l, k) for l in row for k, c in enumerate(l["chars"]) if c[0].strip() and r.x0 - 1 < (c[1].x0 + c[1].x1) / 2 < r.x1 + 1]
         # (one of some under each other: a shorter word may be further from it)
-        far = 30 if any(q is not r and max(abs(q.x0 - r.x0), abs(q.x1 - r.x1)) < 1 and 8 < abs(q.y0 - r.y0) < 40 for q, _, _ in rules) else 12
+        far = 90 if grid(r) else 30 if twin(r) else 12
         asks = any(-1 < r.x0 - c[1].x1 < far and c[0].strip() for l in row for c in l["chars"])
         # (the line under a row of a table comes cell by cell, each piece touching the next)
         cell = any(q is not r and abs(q.y0 - r.y0) < 1 and min(abs(q.x0 - r.x1), abs(q.x1 - r.x0)) < 2 for q, _, _ in rules)
@@ -344,7 +349,7 @@ def blanks(page, lines, taken):
         after = any(0 < r.x0 - some[-1].x1 < some[-1].height * 2.2 and len(some) < 45 and not any(
             q is not l and abs(q["bbox"].x0 - l["bbox"].x0) < 3 and min(abs(q["bbox"].y0 - l["bbox"].y1), abs(l["bbox"].y0 - q["bbox"].y1)) < l["bbox"].height * 0.4
             for q in lines) for some, l in zip(words, row) if some)
-        if not near or min(near, key=lambda n: n[0])[0] > (26 if after else 12):
+        if not near or min(near, key=lambda n: n[0])[0] > (90 if grid(r) else 26 if after else 12):
             continue
         l = min(near, key=lambda n: n[0])[1]
         if r.width / (l["chars"][0][2]["size"] * 0.556) >= 2:
@@ -411,7 +416,7 @@ def _cell_joins(lines, box):
             out.append("\n")                        # a name and what is written small under it
             continue
         said = "".join(c[0] for c in k).strip()
-        closed = len(lines) < 4 and re.search(r"(\)|\d\s?(k?g|m?l|cl|hg|%|\u20ac|pz|cm|mm))$", said) and said.count("(") == said.count(")") and said[:1].isupper() and word[:1].isupper() and max(len(said.split()), len(text.split())) < 7     # ("Frittata (2 uova)", "Bieta 200 g")
+        closed = len(lines) < 4 and re.search(r"(\)|\d\s?(k?g|m?l|cl|hg|%|\u20ac|pz|cm|mm))$", said) and said.count("(") == said.count(")") and said[:1].isupper() and (word[:1].isupper() or word.isdigit()) and max(len(said.split()), len(text.split())) < 7     # ("Frittata (2 uova)", "Bieta 200 g")
         # (the town of an address, the hours of another day)
         closed = closed or len(lines) < 5 and (NEW_LINE.match(text) or OWN_LINE.match(text) or FIRM.search(said) and word[:1].isupper())
         out.append(" " if same or cut_word("".join(c[0] for c in k), text) or not (fits or closed or MARK.match(text)) else "\n")
@@ -923,6 +928,21 @@ def apart(lines, box=lambda l: l["bbox"], text=lambda l: "".join(s["text"] for s
                                                          for a, b in zip(part, part[1:])) else part for part in rows]
 
 
+def big_beside(parts):
+    """These parts of a text, with a price in large letters written far from some small lines, in the middle of their height, on its own."""
+    out = []
+    for part in parts:
+        big = max(part, key=lambda l: l["spans"][0]["size"])
+        rest = [l for l in part if l is not big]
+        if 1 < len(rest) < 5 and big["spans"][0]["size"] > max(l["spans"][0]["size"] for l in rest) * 1.4 \
+                and abs(big["bbox"][1] + big["bbox"][3] - min(l["bbox"][1] for l in rest) - max(l["bbox"][3] for l in rest)) < 5 \
+                and max(big["bbox"][0] - max(l["bbox"][2] for l in rest), min(l["bbox"][0] for l in rest) - big["bbox"][2]) > 40:
+            out += [[dict(l, item=True) if k else l for k, l in enumerate(rest)], [big]]
+        else:
+            out.append(part)
+    return out
+
+
 def after_blanks(blocks):
     """[(box, block)] with a full row that has some blanks to fill in ("Il giorno ____, in Potenza, ... incontrati il")
     and the lines it goes on with, that stand a little further down, as one text."""
@@ -1318,6 +1338,10 @@ def reading_order(items, box, tall):
                     few, many = (right, left) if a else (left, right)
                     at = lambda i: (box(i)[1], (box(i)[1] + box(i)[3]) / 2, box(i)[3])       # noqa: E731
                     if sum(all(abs(v - w) > 3 for j in many for v, w in zip(at(i), at(j))) for i in few) > 1:
+                        return left, right
+                    # or one of more lines, as wide as the long ones, that begins and ends where none of those does
+                    wide, line = max(box(j)[2] - box(j)[0] for j in many), min(box(j)[3] - box(j)[1] for j in group)
+                    if wide > 150 and any(box(i)[3] - box(i)[1] > line * 1.7 and abs(box(i)[2] - box(i)[0] - wide) < wide * 0.08 and all(abs(v - w) > 3 for j in many for v, w in zip(at(i), at(j))) for i in few):
                         return left, right
                 elif min(len(left), len(right)) > 3:
                     # lines with wide spaces between them, each a paragraph of its own: two lists

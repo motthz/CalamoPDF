@@ -747,7 +747,9 @@ class PdfToolsMixin:
             close = any(abs(w[0] - r.x0) < 12 and w[3] <= r.y0 + 2 and r.y0 - w[3] < 10
                         and not any(abs(v[3] - w[3]) < 3 and -1 < w[0] - v[2] < 12 for v in words)
                         # (nor the name of a blank on its own row)
-                        and not any(c.y0 < w[3] - 2 < c.y1 and -2 < c.x0 - w[2] < 45 for _, c, _ in cands) for w in words)
+                        and not any(c.y0 < w[3] - 2 < c.y1 and -2 < c.x0 - w[2] < 45 for _, c, _ in cands)
+                        # (nor what is written on the line above, as long as this one)
+                        and not any(abs(x0 - r.x0) < 3 and abs(x1 - r.x1) < 3 and -1 < y - w[3] + 2 < 5 and r.y1 - y > 8 for x0, x1, y in hlines) for w in words)
             under = label_below(r)
             if close and under and any(abs(c.y0 - r.y0) < 2 and abs(c.width - r.width) < 2 and c.x0 > r.x1 for c in abreast):
                 close = False                       # two who sign side by side, each under a line
@@ -758,7 +760,7 @@ class PdfToolsMixin:
                     return said                     # a row of equal lines, each with its name over its beginning
             return label_left(r) or (label_above(r) if close else "") or under or label_left(r, 160) or label_above(r)
 
-        abreast = []                                    # the lines to write on, each with the room over it
+        abreast, hlines = [], []                        # the lines to write on, each with the room over it; all the lines drawn across
 
         for b in raw.get("blocks", []):
             if b.get("type") != 0:
@@ -815,7 +817,7 @@ class PdfToolsMixin:
                         k += 1
 
         # lines to write on and empty boxes, drawn as vectors
-        hlines, vlines, boxes = [], [], []
+        vlines, boxes = [], []
 
         def beside(x0, x1, y):
             """A short line to write on: right after a word, at the foot of its letters."""
@@ -888,8 +890,14 @@ class PdfToolsMixin:
         # a table of data, mostly written (a time sheet): its empty cells, with a colour of their own, ask for nothing
         full = [t["bbox"] for t in self._find_tables(index) if len(t["rows"]) > 6 and len(t["rows"][0]) > 4 and _mostly_written(t["rows"], chars)] if boxes and not real.rotation else []
         grids = [t["bbox"] + (-1, -1, 1, 1) for t in self._find_tables(index) if len(t["rows"]) > 2 and len(t["rows"][0]) > 6] if boxes and not real.rotation else []
+        # (the empty corner of a table, with names along its top and down its side)
+        said = lambda c: c is not None and any(p in c for p in chars)                       # noqa: E731
+        corners = [t["rows"][0][0] for t in self._find_tables(index) if len(t["rows"]) > 2 and len(t["rows"][0]) > 2 and t["rows"][0][0] and not said(t["rows"][0][0])
+                   and all(said(c) for c in t["rows"][0][1:]) and all(r and said(r[0]) for r in t["rows"][1:])] if boxes and not real.rotation else []
         paints = [(fitz.Rect(d["rect"]), tuple(d["fill"])) for d in drawings if d.get("fill") and min(d["fill"]) < 0.97 and 5.5 < d["rect"].width < 21 and abs(d["rect"].width - d["rect"].height) < 1]
         for r in boxes:
+            if any(max(abs(a - b) for a, b in zip(q, r)) < 3 for q in corners):
+                continue
             if r.height <= 34 and any((fitz.Rect(q) + (-2, -2, 2, 2)).contains(r) for q in full):
                 continue
             if 6 <= r.width <= 20 and 6 <= r.height <= 20 and abs(r.width - r.height) < 3:
