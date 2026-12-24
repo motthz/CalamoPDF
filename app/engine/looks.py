@@ -106,7 +106,7 @@ def _under_words(page, lines):
     """The rows of little squares the browsers draw under some words, dotted: [(box, thickness, colour)]. Not a longer
     one, to write on (dotted)."""
     out = []
-    for box, thick, color in _rows_of_dots(page):
+    for box, thick, color in rows_of_dots(page):
         for l in lines:
             b = _shown(page, l["bbox"])
             if b.x0 - 1 < box.x0 and box.x1 < b.x1 + 1 and b.y1 - b.height * 0.35 < box.y0 < b.y1 + 2:
@@ -157,7 +157,7 @@ def dotted(page, lines, taken):
     """The lines across the page made of dots, each a little square of its own (as the browsers draw them), to write
     on or between two parts: [(box, thickness, colour)]. Not those between a dish and its price."""
     out = []
-    for box, thick, color in _rows_of_dots(page):
+    for box, thick, color in rows_of_dots(page):
         if box.width > 60 and not any(box.x0 < q[2] + 3 and box.x1 > q[0] - 3 and box.y0 < q[3] + 3 and box.y1 > q[1] - 3 for q in taken) \
                 and (any(box.x0 - 3 < l["bbox"].x0 and l["bbox"].x1 < box.x1 + 3 and l["bbox"].y1 - l["bbox"].height * 0.3 < box.y0 < l["bbox"].y1 + 3 and l["bbox"].width < box.width - 6 for l in lines)    # (under what is written on it)
                      or not any(l["bbox"].y0 < box.y0 < l["bbox"].y1 + 2 and l["bbox"].x0 < box.x1 + 20 and l["bbox"].x1 > box.x0 - 20 for l in lines)):
@@ -165,7 +165,7 @@ def dotted(page, lines, taken):
     return out
 
 
-def _rows_of_dots(page, least=15):
+def rows_of_dots(page, least=15):
     """Little squares in a row, more than so many: [(box, thickness, colour)]."""
     rows, out = {}, []
     for d in PG.seen(page, True):
@@ -395,7 +395,7 @@ def _cell_joins(lines, box):
         said = "".join(c[0] for c in k).strip()
         closed = len(lines) < 4 and re.search(r"(\)|\d\s?(k?g|m?l|cl|hg|%|\u20ac|pz|cm|mm))$", said) and said.count("(") == said.count(")") and said[:1].isupper() and word[:1].isupper() and max(len(said.split()), len(text.split())) < 7     # ("Frittata (2 uova)", "Bieta 200 g")
         # (the town of an address, the hours of another day)
-        closed = closed or len(lines) < 5 and NEW_LINE.match(text)
+        closed = closed or len(lines) < 5 and (NEW_LINE.match(text) or OWN_LINE.match(text))
         out.append(" " if same or cut_word("".join(c[0] for c in k), text) or not (fits or closed or MARK.match(text)) else "\n")
     return out
 
@@ -1074,6 +1074,9 @@ def verse(rows):
 NEW_LINE = re.compile(r"\s*(?:\d{5}\s+[A-Z\u00c0-\u00dd][\w'\u2019]+(?:\s+[\w'\u2019]+){0,3}(?:\s+\(?[A-Z]{2}\)?)?\s*$"
                       r"|(?i:lun|mar|mer|gio|ven|sab|dom)(?:edi|edì|coledi|coledì|ato|enica|erdi|erdì|tedi|tedì|vedi|vedì|\.)?(?:\s*(?:[-\u2013,/ae]|e)\s*(?i:lun|mar|mer|gio|ven|sab|dom)\w*\.?)*:?\s+(?:\d{1,2}[:.]\d\d|chius))")
 
+# how to take a medicine ("S: ..."), or where and when something was written
+OWN_LINE = re.compile(r"\s*(?:[A-Z]:\s+\S|[A-Z\u00c0-\u00dd][\w'\u2019]+,?\s(?:l[i\u00ec]\s|il\s)?\d{1,2}[/.]\d{1,2}[/.]\d{2,4}\s*$)")
+
 
 # the day of an appointment, at the beginning of its line: "19 dicembre, ore 18: ..."
 _DAY = re.compile(r"\s*(?:\d{1,2}[\u00b0\u00ba]?\s+(?i:gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic|jan|may|jun|jul|aug|sep|oct|dec)[a-z]*(?:\s+\d{4})?|\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?)\s*(?:[,:\u2013-]|ore\b)")
@@ -1231,6 +1234,14 @@ def reading_order(items, box, tall):
                     more = columns(rest)
                     if more and box(it)[0] < max(box(i)[2] for i in more[0]) - 9 and box(it)[2] > min(box(i)[0] for i in more[1]) + 9:
                         return None
+        if two and len(group) > 5:
+            # what stands one over the other in the middle, over all the columns, comes before them (who directs, in a chart)
+            first, last = min(box(i)[0] for i in group), max(box(i)[2] for i in group)
+            foot = min(min(box(i)[1] for i in side) for side in sorted(two, key=lambda s: min(box(i)[1] for i in s))[1:])
+            over = [i for i in group if box(i)[3] <= foot + 1]
+            low = max((box(i)[3] for i in over), default=foot)
+            if over and all(abs(box(i)[0] + box(i)[2] - first - last) < max(12, (last - first) * 0.06) for i in over) and all(box(i)[1] >= low - 1 for i in group if not any(i is o for o in over)):
+                return None
         return two
 
     def columns(group):

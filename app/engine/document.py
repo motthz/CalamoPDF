@@ -1378,7 +1378,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
     def _paragraph(lines, block_rect):
         """Join visual lines into paragraph text. Returns (text, styles, starts)
         where styles[i] is the span of char i and starts[j] the char offset of line j."""
-        from .looks import BLANK, LED, NEW_LINE, by_hand, dated, ended_by_hand, raised_number, set_right, voices, aside
+        from .looks import BLANK, LED, NEW_LINE, OWN_LINE, by_hand, dated, ended_by_hand, raised_number, set_right, voices, aside
         chars, styles, starts, named, days = [], [], [], voices(lines), dated([l["text"] for l in lines])
         # an address: its lines are near to the same length, but they do not go on
         own = len(lines) > 2 and not any(l["flows"] for l in lines) and by_hand([(l["bbox"], l["text"]) for l in lines])
@@ -1400,7 +1400,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             txt = l["text"].rstrip()
             full = not own and (l["bbox"].width >= block_rect.width * 0.82 or l["flows"])
             high, low = (max((s["size"] for s in q["spans"] if s["text"].strip()), default=1) for q in (l, lines[j + 1]))
-            if LED.search(txt) or BLANK.search(txt) or id(lines[j + 1]) in named or aside(l, lines[j + 1]):
+            if LED.search(txt) or BLANK.search(txt) or id(lines[j + 1]) in named or OWN_LINE.match(lines[j + 1]["text"]) or aside(l, lines[j + 1]):
                 full = False                        # an entry of an index, a thing and its price
             if not l["flows"] and max(high, low) > min(high, low) * 1.25:
                 full = False                        # a title and what is under it

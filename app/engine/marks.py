@@ -988,8 +988,8 @@ def find(page, lines, flags):
                 continue
             found.append({"kind": "rule", "rect": r, "d": d, "others": [q for q in rows if q is not r],
                           "thick": max(r.height, (d.get("width") or 0) if d.get("color") else 0)})
-    from .looks import _rows_of_dots
-    for r, thick, color in _rows_of_dots(page, 5):          # (a dotted underline, as the browsers draw it)
+    from .looks import rows_of_dots
+    for r, thick, color in rows_of_dots(page, 5):          # (a dotted underline, as the browsers draw it)
         if area.y0 < r.y0 < area.y1 and r.x0 > area.x0 and r.x1 < area.x1:
             found.append({"kind": "rule", "rect": r + (0, 0, 0, thick), "d": {"fill": color}, "others": [], "thick": thick, "dots": True})
     for l in page.get_links():

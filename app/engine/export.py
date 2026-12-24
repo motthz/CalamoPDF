@@ -345,9 +345,9 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
                 join = " "                          # (the number of the page, a little further than the dots)
             if join == "\t" and (not hang or li > 1) and l["bbox"][0] - left > 1:            # side by side: where it was
                 if all(j == " " for j, _ in lines[li + 1:]) and not LK.LED.search(_line_text(l)) and boxes[-1][2] - left > usable * 0.95 and abs(boxes[-1][3] - boxes[li][3]) < 4:       # up to the margin: it would not fit
-                    pf.tab_stops.add_tab_stop(Pt(min(boxes[-1][2] - left, usable)), WD_TAB_ALIGNMENT.RIGHT)
+                    pf.tab_stops.add_tab_stop(Pt(min(boxes[-1][2] - left, usable)), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS if l.get("led") else WD_TAB_LEADER.SPACES)
                 else:
-                    pf.tab_stops.add_tab_stop(Pt(l["bbox"][0] - left))
+                    pf.tab_stops.add_tab_stop(Pt(l["bbox"][0] - left), WD_TAB_ALIGNMENT.LEFT, WD_TAB_LEADER.DOTS if l.get("led") else WD_TAB_LEADER.SPACES)
             pieces = LK.runs(l["chars"]) if l.get("chars") else [(LK.plain(sp["text"]), sp, (False, False, None)) for sp in l["spans"]]
             if li:
                 if join == " ":

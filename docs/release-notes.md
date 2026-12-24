@@ -127,6 +127,7 @@
 - **Programmi con gli orari**: modificando o traducendo una voce di più righe, il testo resta allineato accanto al suo orario.
 - **Atti con le righe molto distanziate**: una frase che va a capo dopo "via" o "n." resta un paragrafo solo. Una voce di elenco da sola in cima a una colonna non finisce più sopra il suo punto quando si allunga.
 - **Lettere e contratti**: in Word una linea larga quanto la pagina non si accorcia più sopra un piè di pagina breve, e i pulsanti piccoli restano pulsanti. Il nome di chi ha firmato, in grassetto, ha la sua riga. Tra i campi riconosciuti, una linea per firmare sotto una casella già spuntata prende il nome scritto sotto.
+- **Ricette, organigrammi e menu**: "S: 1 compressa…" e "Melfi, 22/12/2026" restano righe a sé. Nel testo di un organigramma chi dirige viene prima degli uffici. In Word i puntini tra un piatto e il suo prezzo restano.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.
