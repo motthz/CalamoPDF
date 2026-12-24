@@ -2070,6 +2070,14 @@ def page_text(page):
         if len(under) == len(titles) > 1 and all(under) and sum(map(len, under[:-1])) > len(titles):
             blocks[k:at] = [b for t, u in zip(titles, under) for b in [t, *u]]
         k = max(n, k + 1)
+    for one in list(blocks):                        # a title under some columns, read with the first of them: it goes before its own text
+        r, k = one[0], next(k for k, b in enumerate(blocks) if b is one)
+        n = next((j for j in range(k + 1, len(blocks)) if blocks[j][0].y1 > r.y0), None)
+        if n is None or n == k + 1 or len(one[1]) > 1 or not one[1][0][2] or len(one[1][0][1]) > 60 or re.search(r"[.,;:]$|\t", one[1][0][1]):
+            continue
+        over = min((r.y0 - b[0].y1 for b in blocks if b is not one and b[0].y1 < r.y0 + 1 and b[0].x0 < r.x1 and b[0].x1 > r.x0), default=0)
+        if 0 <= blocks[n][0].y0 - r.y1 < r.height * 2 and r.height < over and -4 < blocks[n][0].x0 - r.x0 < 40 and not any(b[0].y1 > r.y0 and b[0].y0 < r.y1 for b in blocks if b is not one):
+            blocks.insert(n - 1, blocks.pop(k))
     blocks = _day_after_day(blocks)
     out, last, bars, met, over = [], None, None, [], None       # (over: the line above the last one, in the same text)
     def parted(a, b):
