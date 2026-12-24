@@ -1925,6 +1925,8 @@ def _layout_rows(page, ink_lines):
                 if all(abs(p[0][0] + p[-1][2] - c[0] - c[1]) < 3 for p, c in zip(parts, near)):
                     grid[k] = [(p[0][0], p[-1][2], LK.shown(" ".join(x[4] for x in p))) for p in parts]
                     break
+    if all(len(row) == 1 for row in grid):          # (a page of paragraphs, with some titles in the middle)
+        return [[row[0][2]] for row in grid]
     # the columns, from the rows with more cells: what is over or under a cell, however it is lined
     # up (12,50 under 1.212,50), is in its column
     columns, place = [], {}
