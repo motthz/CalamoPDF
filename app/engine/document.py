@@ -1340,7 +1340,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if not -size * 0.08 < gap - step < size * (0.3 if raised else 0.08) if step > 0 else not size < gap < size * (
                 2.4 if item or last["bbox"].width > size * 30 and (set_in or abs(last["bbox"].x0 - first["bbox"].x0) < 1.5) and (full or first["text"][:1].islower() or _SHORT.search(text) or _TO_STREET.search(text)) else 1.75):
             return False
-        if step <= 0 and not item and gap > size * 1.75 and last["bbox"].x1 + size * (0.55 * len(first["text"].split(" ")[0]) + 1) < max((n.x1 for n in written), default=0):
+        # (how far to the right the lines go: not a title in the middle that grew past the margins)
+        edge = max((n.x1 for n in written if n.x0 > last["bbox"].x0 - size), default=0)
+        if step <= 0 and not item and gap > size * 1.75 and last["bbox"].x1 + size * (0.55 * len(first["text"].split(" ")[0]) + 1) < edge:
             return False                            # (far under it, and that line had room for more: another paragraph)
         if any(0 < first["bbox"].x0 - r.x1 < size * 1.6 and first["bbox"].y0 + size * 0.2 < (r.y0 + r.y1) / 2 < first["bbox"].y1 - size * 0.1 for r in dots):
             return False                            # (the next item of a list, with its dot drawn)
@@ -1375,7 +1377,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
         if abs(ra.x0 - rb.x0) < 1.5 and abs(A.x0 - ra.x0) < 1.5 and abs(B.x0 - ra.x0) < 1.5:
             # from the left edge: the line above has no room for more
             return A.x1 > max(ra.x1, rb.x1) - size * 6
-        if len(la) == 1 and 0 < B.x0 - A.x0 < size * 0.6 and first["text"][:1].islower() and A.width > size * 30 and A.x1 > max(n.x1 for n in written) - size \
+        if len(la) == 1 and 0 < B.x0 - A.x0 < size * 0.6 and first["text"][:1].islower() and A.width > size * 30 and A.x1 > edge - size \
                 and sa["font"] != sb["font"] and all(abs(l["bbox"].x0 - A.x0) < size * 0.6 for l in lb):
             return True                             # (what is written in a form, a little further in on its line)
         upto = next((k for k, l in enumerate(lb) if LIST_MARK.match(l["text"]) and abs(l["bbox"].x0 - la[0]["bbox"].x0) < size * 0.6), len(lb))      # (then the next item)
