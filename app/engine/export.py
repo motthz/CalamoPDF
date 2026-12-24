@@ -280,6 +280,8 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
                 pf.right_indent = Pt(-off * 2)
         elif mode == "right" and 3 < left + usable - x1 < usable - (x1 - x0) * 1.4:
             pf.right_indent = Pt(left + usable - x1)
+        elif mode == "right" and (whole == "right" or len(b["lines"]) == 1) and left + usable - x1 > 3 and usable > (bb[2] - bb[0]) * 1.03 + 3:       # (nearly as wide as its column)
+            pf.right_indent = Pt(min(left + usable - x1, usable - (bb[2] - bb[0]) * 1.03))
         if hang:                                    # the item of a list: its sign, then the text set in
             text_x = lines[1][1]["bbox"][0]
             pf.left_indent = Pt(max(text_x - left, 6))
