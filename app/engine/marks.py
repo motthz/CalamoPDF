@@ -504,6 +504,36 @@ def _stripes(page, fills, drawn):
                     row.append((k, box))
             for k, box in row:
                 out.append(dict(drawn[k], rect=box, items=[("re", box, 1)]))
+    # bands of some rows each (a risk and, under it, what is done about it): the white ones between them, and the last
+    bands = []
+    for row in rows:
+        if bands and abs(row[0][1].y0 - bands[-1][-1][0][1].y1) < 1.5 and row[0][2] == bands[-1][-1][0][2] and all(c[2] == row[0][2] for c in row):
+            bands[-1].append(row)
+        else:
+            bands.append([row])
+    alike = lambda a, b: len(a) == len(b) > 1 and len({len(r) for r in a}) > 1 and all(same(p, q) for p, q in zip(a, b))       # noqa: E731
+    for n, a in enumerate(bands):
+        after = bands[n + 1] if n + 1 < len(bands) else None
+        before = bands[n - 1] if n else None
+        top, tall = a[-1][0][1].y1, a[-1][0][1].y1 - a[0][0][1].y0
+        if after and alike(a, after):
+            low = after[0][0][1].y0
+        elif before and alike(before, a):
+            low = top + tall
+        else:
+            continue
+        if not tall * 0.6 < low - top < tall * 2:
+            continue
+        words = words or [fitz.Rect(w[:4]) for w in page.get_text("words")]
+        own = [w for w in words if top < (w.y0 + w.y1) / 2 < low and a[0][0][1].x0 - 1 < w.x0 and w.x1 < max(c[1].x1 for c in a[0]) + 1]
+        feet = [top + (r[0][1].y1 - a[0][0][1].y0) for r in a[:-1]] + [low]
+        if any(w.y0 + w.height * 0.3 < y < w.y1 - w.height * 0.3 for w in own for y in feet) or not all(any(p < (w.y0 + w.y1) / 2 < q for w in own) for p, q in zip([top, *feet], feet)) \
+                or sum(any(c[1].x0 - 1 < w.x0 and w.x1 < c[1].x1 + 1 and w.y1 < feet[0] + 1 for w in own) for c in a[0]) < 2:
+            continue
+        for row, p, q in zip(a, [top, *feet], feet):
+            for k, r, _ in row:
+                box = fitz.Rect(r.x0, p, r.x1, q)
+                out.append(dict(drawn[k], rect=box, items=[("re", box, 1)]))
     # the first row, if it is white and the names of the columns over it have only a line under them
     if len(rows) > 1 and same(rows[0], rows[1]):
         first = sorted(rows[0], key=lambda c: c[1].x0)

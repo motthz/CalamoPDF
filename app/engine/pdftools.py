@@ -771,6 +771,8 @@ class PdfToolsMixin:
             if over and any(abs(w[3] - over[-1][3]) < 3 and 0 <= w[0] - over[-1][2] < 8 or abs(w[3] - over[0][3]) < 3 and 0 <= over[0][0] - w[2] < 8 for w in words):
                 over = []                           # (a part of a longer row)
             if over and not taken and over[0][4][0] not in CHECK_CHARS + TICKED and abs(over[0][0] + over[-1][2] - r.x0 - r.x1) < 12:
+                if row[0][4].lower().strip("()") == "firma" and len(row) == 1 and all(0 <= b[0] - a[2] < 8 for a, b in zip(over, over[1:])):
+                    return " ".join(w[4] for w in over).strip(" :")[:40]        # ("(firma)" under it: who signs is over)
                 return ""                           # (it is over the line)
             t = " ".join(w[4] for w in row).strip(" :")[:40]
             return t.strip("()") if t[0] == "(" else t
@@ -962,6 +964,13 @@ class PdfToolsMixin:
                 if not any(_overlaps(t, inner, 0.2) for t in text_boxes) and (r.height <= 60 or label(r) and r.width > 150 and not any(
                         r.intersects(q) for q in pictures) and not any(q != r and q in r for q in boxes)):
                     cands.append(("area" if r.height > 34 else "text", inner, label(r)))
+        # lines of dots drawn one by one: with who signs under them, or right after the name of what is to be written
+        for r, _, _ in LK.rows_of_dots(page):
+            y = (r.y0 + r.y1) / 2
+            row = [w for w in words if w[1] < y < w[3] + 3]
+            if r.width >= 50 and not any(-1 < w[0] - r.x1 < 20 or w[0] < r.x1 - 2 and w[2] > r.x0 + 2 for w in row) and (
+                    beside(r.x0, r.x1, y) or label_below(r) and not any(w[0] < r.x1 and w[2] > r.x0 and 0 <= y - w[3] < 10 for w in words)):
+                hlines.append((r.x0, r.x1, y))
         whole = []                                      # (the row of a table may be drawn a cell at a time)
         for x0, x1, y in sorted(hlines, key=lambda h: (round(h[2]), h[0])):
             if whole and abs(whole[-1][2] - y) < 0.8 and x0 - whole[-1][1] < 1:
@@ -1016,7 +1025,7 @@ class PdfToolsMixin:
                 continue
             if x1 - x0 > page.rect.width * 0.7 and not label_left(box) and not any(f.x0 < x0 - 3 and x1 + 3 < f.x1 and f.y0 < y - 12 and y + 3 < f.y1 for f in boxes) \
                     and not any(abs(h[0] - x0) < 3 and abs(h[1] - x1) < 3 and 8 < abs(h[2] - y) < 45 for h in whole) \
-                    and not any(w[4].endswith(":") and 0 <= y - w[3] < 30 for w in words):
+                    and not any(w[4].endswith(":") and 0 <= y - w[3] < 30 and not any(abs(v[3] - w[3]) < 2 and v[0] > w[2] for v in words) for w in words):
                 continue                                # from side to side, alone: it divides the page
             # nor a long one in the middle, between two texts that are in the middle too (the foot of a notice)
             if abs(x0 + x1 - page.rect.width) < 6 and x1 - x0 > page.rect.width * 0.5:
