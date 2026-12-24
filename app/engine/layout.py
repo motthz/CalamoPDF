@@ -250,6 +250,7 @@ def page_items(session, index, with_background=False):
                     items[-1]["dots"] = "dashed"
             items += [{"kind": "rule", "bbox": list(r), "width": t, "color": color, "dots": True} for r, t, color in LK.dotted(page, written, trects)]
         boxes = [] if scan else ZN.panels(page, trects)
+        boxes += [] if scan else ZN.label_columns(page, trects, boxes)
         leads = [] if scan else [(r, c) for r, _, c in LK.rows_of_dots(page, 7)]         # (between a dish and its price)
         looks = {tuple(round(v, 1) for v in l["bbox"]): l["chars"] for l in written}
         # (a strip that is a box of its own is written as one)

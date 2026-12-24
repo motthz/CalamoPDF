@@ -972,6 +972,11 @@ class PdfToolsMixin:
                     and not any(abs(h[0] - x0) < 3 and abs(h[1] - x1) < 3 and 8 < abs(h[2] - y) < 45 for h in whole) \
                     and not any(w[4].endswith(":") and 0 <= y - w[3] < 30 for w in words):
                 continue                                # from side to side, alone: it divides the page
+            # nor a long one in the middle, between two texts that are in the middle too (the foot of a notice)
+            if abs(x0 + x1 - page.rect.width) < 6 and x1 - x0 > page.rect.width * 0.5:
+                near = [[w for w in words if test(w)] for test in (lambda w: 0 < y - w[3] < 24, lambda w: 0 < w[1] - y < 24)]        # noqa: B023
+                if all(some and abs(min(w[0] for w in some) + max(w[2] for w in some) - x0 - x1) < 6 and min(w[0] for w in some) > x0 + 12 for some in near):
+                    continue
             # a short line in the middle, between two verses or two parts of the text
             over = max((w for w in words if w[3] < y and w[0] < x1 and w[2] > x0), key=lambda w: w[3], default=None)
             for w in sorted((w for w in words if over and abs(w[3] - over[3]) < 2), key=lambda w: w[0]):

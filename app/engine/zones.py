@@ -101,6 +101,32 @@ def panels(page, tables):
     return sorted((p for p in out if p["line"] or p["fill"] and min(p["fill"]) < 0.985), key=lambda p: -abs(p["bbox"]))
 
 
+def label_columns(page, tables, boxes):
+    """The names of some data one under the other, each on the same colour ("Cliente", "Veicolo"), with what they are beside
+    them: the ground of these names as one box, as panels() gives them."""
+    from .document import _shown
+    pieces = {}
+    for d in PG.seen(page):
+        r = _shown(page, d["rect"])
+        if d.get("fill") and not d.get("color") and len(d["items"]) == 1 and d["items"][0][0] == "re" and 40 < r.width < 150 and 10 < r.height < 24 and min(d["fill"]) < 0.985:
+            pieces.setdefault((round(r.x0), round(r.x1), tuple(d["fill"])), []).append(r)
+    if not pieces:
+        return []
+    words, out = [_shown(page, w[:4]) for w in page.get_text("words")], []
+    for (_, _, fill), some in pieces.items():
+        some.sort(key=lambda r: r.y0)
+        runs = [[some[0]]]
+        for r in some[1:]:
+            runs[-1].append(r) if abs(r.y0 - runs[-1][-1].y1) < 1.2 else runs.append([r])
+        for run in runs:
+            box = fitz.Rect(run[0].x0, run[0].y0, run[0].x1, run[-1].y1)
+            on = lambda r, w: r.y0 < (w.y0 + w.y1) / 2 < r.y1                                                   # noqa: E731
+            if len(run) > 1 and all(any(on(r, w) and w.x0 > r.x0 and w.x1 < r.x1 for w in words) and any(on(r, w) and 0 < w.x0 - r.x1 < 20 for w in words) for r in run) \
+                    and not any(box.intersects(t) for t in tables) and not any(box.intersects(p["bbox"]) and not p["bbox"].contains(box) for p in boxes):
+                out.append({"bbox": box, "fill": fill, "line": None, "faded": False, "cap": None})
+    return out
+
+
 def _faded(page):
     """The boxes filled with a colour that fades into another (get_drawings() does not tell of them; they
     come as pictures without data): [{"rect", "mean": their colour, on the whole}]."""
@@ -461,6 +487,17 @@ def _filled_in(items):
         lines.sort(key=lambda q: q[1]["bbox"][0])
         over = [[q for q in lines if r["bbox"][0] - 2 < q[1]["bbox"][0] and q[1]["bbox"][2] < r["bbox"][2] + 2] for r in row]
         free = [q for q in lines if not any(q is o for some in over for o in some)]
+        # (a name and its value over each line, side by side with others: "Batteria ...... OK    Fari ...... OK")
+        if len(row) > 1 and not free and max(map(len, over)) > 1 and min(map(len, over)) > 0 and all(b["bbox"][0] - a["bbox"][2] > 3 for a, b in zip(row, row[1:])):
+            cells = []
+            for r, some in zip(row, over):
+                box = fitz.Rect(some[0][1]["bbox"])
+                for _, l in some:
+                    box |= l["bbox"]
+                it = dict(some[0][0], bbox=list(box), block=dict(some[0][0]["block"], lines=[l for _, l in some], bbox=tuple(box)))
+                cells.append({"bbox": _whole([it, r]), "items": [it, r], "fill": None, "line": None})
+            items = [it for it in items if not any(it is o for o in said + row)] + [{"kind": "zone", "bbox": list(_whole(said + row)), "cells": cells}]
+            continue
         # (each line has one value on it and a label before it; not the amounts over their total)
         if any(len(some) != 1 or r["bbox"][2] - r["bbox"][0] < 40 or not any(0 < r["bbox"][0] - q[1]["bbox"][2] < 90 for q in free) for r, some in zip(row, over)) \
                 or any(q[1]["bbox"][0] < r["bbox"][2] and q[1]["bbox"][2] > r["bbox"][0] for q in free for r in row) or not row[0].get("dots") and sum(it["kind"] == "rule" for it in items) < 2:

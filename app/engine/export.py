@@ -375,7 +375,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         rows = sum(1 for k, (j, l) in enumerate(lines) if not k or j != "\t" and not (upright and abs(l["bbox"][3] - lines[k - 1][1]["bbox"][3]) < 3))
         tall_ += rows * (pf.line_spacing.pt if isinstance(pf.line_spacing, Pt) or hasattr(pf.line_spacing, "pt") else 1.2 * max(sp["size"] for _, l in lines for sp in l["spans"]))
         strip = lines[0][1].get("strip") if upright and len(lines) == 1 and lines[0][1].get("chars") else None
-        if strip:                                   # words on a strip of colour: the colour goes from side to side of it
+        if strip and lines[0][1]["chars"][0][3][2] is not None:     # (not when it is the colour of its cell) words on a strip of colour: the colour goes from side to side of it
             l = lines[0][1]
             shade = l["chars"][0][3][2]
             lines = [(lines[0][0], dict(l, chars=[(t, r, s, (look[0], look[1], None)) for t, r, s, look in l["chars"]]))]
@@ -791,7 +791,7 @@ def _write_zone(word, zone, W, left, usable):
             free = q.x0 - (last["bbox"].x1 if last["fill"] or last["line"] else max(it["bbox"][2] for it in last["items"]))
             if len(rows) > 1 and all(it["kind"] == "text" for it in c["items"]) and (_set(rows) == "right" or min(e[2] for e in rows) > left + usable - 2) and free > 30:
                 cells[k] = dict(c, bbox=q + (-min(free * 0.4, 40), 0, 0, 0), right=True)
-            elif free > 30 and q.x1 > left + usable - 3 and any(q.width - (e[2] - e[0]) < 3 for e in rows):       # (who signs, in the middle: as wide as the cell)
+            elif free > 30 and q.x1 > left + usable - 3 and not any(it["kind"] == "text" and (_stretched(it["block"]["lines"]) or _set(_ends(it["block"]["lines"])) == "justify") for it in c["items"]) and any(q.width - (e[2] - e[0]) < 3 for e in rows):       # (who signs, in the middle: as wide as the cell)
                 cells[k] = dict(c, bbox=q + (-6, 0, 6, 0))
     for c, then in zip(cells, cells[1:] + [None]):
         a, b = c["bbox"].x0, c["bbox"].x1
