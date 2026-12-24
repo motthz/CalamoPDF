@@ -298,7 +298,7 @@ def _facing(cols):
 def _goes_on(cols):
     """Are these the columns of an article, a text that goes on from the foot of one to the top of the
     next? In Word it is one text, easier to change than one cut in cells."""
-    if len(cols) < 2:
+    if len(cols) < 2 or any(it["kind"] == "text" and it["block"].get("bar") for c in cols[1:] for it in c):       # (notes, each with its bar)
         return False
     wide, sizes = [], set()
     top = min(it["bbox"][1] for c in cols for it in c)

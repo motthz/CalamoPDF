@@ -492,12 +492,13 @@ def side_bars(page, items, panels):
     # (the two sides of a frame are no bars: the outline of a table without lines between its columns)
     bars = [b for b in bars if not any(q is not b and q[2] == b[2] and abs(q[0].y0 - b[0].y0) < 1.5 and abs(q[0].y1 - b[0].y1) < 1.5 and abs(q[1] - b[1]) < 0.5
                                        and any(it["kind"] == "rule" and it["bbox"][0] < min(q[0].x0, b[0].x0) + 3 and it["bbox"][2] > max(q[0].x1, b[0].x1) - 3 and b[0].y0 - 3 < it["bbox"][1] < b[0].y1 + 3 for it in items) for q in bars)]
-    for r, wide, color in bars:
+    for r, wide, color in sorted(bars, key=lambda b: b[0].x0):
         own = [it for it in items if it["kind"] == "text" and all(l["dir"][0] > 0.99 for l in it["block"]["lines"]) and 0 < it["bbox"][0] - r.x1 < 24
                and min(it["bbox"][3], r.y1) - max(it["bbox"][1], r.y0) > (it["bbox"][3] - it["bbox"][1]) * 0.8]
-        # (it is of these texts only: not a line between two columns)
+        # (it is of these texts only: not a line between two columns. A note beside another, that has the same bar, is)
         if own and max(it["bbox"][3] for it in own) - min(it["bbox"][1] for it in own) > r.height * 0.45 and not any(
-                it["kind"] in ("text", "image") and 0 <= r.x0 - it["bbox"][2] < 24 and it["bbox"][1] < r.y1 and it["bbox"][3] > r.y0 for it in items):
+                it["kind"] in ("text", "image") and 0 <= r.x0 - it["bbox"][2] < 24 and it["bbox"][1] < r.y1 and it["bbox"][3] > r.y0
+                and (it.get("block") or {}).get("bar", (0, 0))[:2] != (wide, color) for it in items):
             for it in own:
                 it["block"] = dict(it["block"], bar=(wide, color, it["bbox"][0] - r.x1))
 
@@ -611,7 +612,8 @@ def aside(line, then):
     said = ["".join(s["text"] for s in l["spans"]).strip() for l in (line, then)]
     if said[0][:1].isupper() and line["bbox"][2] - line["bbox"][0] < 24 * (line["bbox"][3] - line["bbox"][1]) and re.search(r"[^\W\d_]{4}$", said[0]):
         slant = [{bool(s["flags"] & 2) for s in l["spans"] if s["text"].strip()} for l in (line, then)]
-        if _STREET.fullmatch(said[1]) or _TITLED.fullmatch(said[1]) and slant in ([{True}, {False}], [{False}, {True}]):
+        if _STREET.fullmatch(said[1]) or _TITLED.fullmatch(said[1]) and (slant in ([{True}, {False}], [{False}, {True}])
+                                                                         or re.fullmatch(r"(?:(?:Il|La|Lo)\s|L['\u2019]\s?)[A-Z\u00c0-\u00dd][\w'\u2019.]+(?:\s[\w'\u2019.]+){0,4}", said[0])):
             return True
     return abs(line["bbox"][0] - then["bbox"][0]) > line["bbox"][3] - line["bbox"][1] and any(t[:1] == "(" and t[-1:] == ")" and t.count("(") == 1 for t in said)
 
