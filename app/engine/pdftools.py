@@ -629,6 +629,14 @@ class PdfToolsMixin:
                     out += [(c + (1.5, 1.5, -1.5, -1.5), f"{asked[:39 - len(name[:16])].strip()} {name[:16]}" if asked else f"{name[:36 if first[0] else 20]} {its}") for k, (c, name) in enumerate(zip(r, names))
                             if c and not full[n][k] and c.width >= 20 and c.height >= 10]
                 continue
+            boxes = [fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2) for r, sign in LK.drawn_bullets(page) if sign == "\u2610"] if len(full) > 1 and wide > 2 else ()
+            if boxes and len(first) == wide and all(first) and all(len(r) == wide and any(c and p in c for c in q for p in boxes) for r, q in zip(full[1:], t["rows"][1:])):
+                # each thing with its box to tick, and columns without a word ("Quantità", "Motivo")
+                write = lambda c: " ".join(w[4] for w in said if (fitz.Point(w[0] + w[2], w[1] + w[3]) / 2) * page.rotation_matrix in c)      # noqa: E731
+                for k, c in enumerate(t["rows"][0]):
+                    if c and not any(r[k] or q[k] is None or any(p in q[k] for p in boxes) for r, q in zip(full[1:], t["rows"][1:])):
+                        out += [(q[k] + (1.5, 1.5, -1.5, -1.5), f"{write(c)[:36]} {n}") for n, q in enumerate(t["rows"][1:], 1) if q[k].width >= 20 and q[k].height >= 10]
+                continue
             if t.get("ruled") or any(not any(r) for r in full):        # (only lines under its rows: what is empty is not a box)
                 continue
             for k in range(1, wide):
@@ -724,7 +732,18 @@ class PdfToolsMixin:
                 return own[0]                       # (the number in a circle)
             row = sorted([w for w in words if w[2] <= r.x0 and min(w[3], r.y1) - max(w[1], r.y0) > 0.4 * (w[3] - w[1])], key=lambda w: w[0])
             n = next((k for k in range(1, len(row)) if row[k][0] - row[k - 1][2] > 8), len(row))
-            return label_right(r) or label_left(r, 15) or " ".join(w[4] for w in row[:n]).strip(" :;,.")[:40]
+            return label_right(r) or label_left(r, 15) or " ".join(w[4] for w in row[:n]).strip(" :;,.")[:40] or label_row(r)
+
+        def label_row(r):
+            """What the row says after a box that is alone in the first cell of a table ("Maglione in lana")."""
+            at = (r.tl + r.br) / 2
+            row = next((row for t in self._find_tables(index) for row in t["rows"] if any(c and at in c for c in row)), ())
+            for c in sorted((c for c in row if c and c.x0 > at.x), key=lambda c: c.x0):
+                own = [w for w in words if fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) in c]
+                if own:
+                    y = min(w[3] for w in own)
+                    return " ".join(w[4] for w in sorted(own) if w[3] - y < 3).strip(" :;,.")[:40]
+            return ""
 
         def label_above(r):
             above = [w for w in words if w[3] <= r.y0 + 2 and r.y0 - w[3] < 18 and w[0] < r.x1 and w[2] > r.x0]

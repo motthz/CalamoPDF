@@ -104,8 +104,8 @@ _DOTS = re.compile(r"(\. ?){6,}\s*$")
 def _bare_number(lines, sign, first):
     """Is this the number of an item of a list, alone and without a dot, with the text of the item set in beside it?"""
     left = first["bbox"][0]
-    return bool(re.fullmatch(r"\d{1,2}", _line_text(sign).strip())) and left - sign["bbox"][2] > first["spans"][0]["size"] * 0.4 and left - sign["bbox"][0] < 45 \
-        and re.match(r"\s*[^\W\d_]{2}", _line_text(first)) is not None \
+    return bool(re.fullmatch(r"\d{1,2}(?:\.\d{1,2}){0,3}", _line_text(sign).strip())) and left - sign["bbox"][2] > first["spans"][0]["size"] * 0.4 and left - sign["bbox"][0] < 45 \
+        and re.match(r"\s*[^\W\d_](?:[^\W\d_]|['\u2019]|\s+[^\W\d_]{2})", _line_text(first)) is not None \
         and all(l is sign or abs(l["bbox"][0] - (left if l["spans"][0]["text"].strip()[:1].isalpha() else sign["bbox"][0])) < 1.5 for l in lines)
 
 
