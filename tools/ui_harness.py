@@ -131,6 +131,8 @@ class FakeWindow:
     def destroy(self):
         pass
 
+    minimize = destroy
+
 
 src = open(os.path.join(ROOT, "tools", "dev_server.py"), encoding="utf-8").read().replace(
     "api = main.Api()", 'api = main.Api(); api._window = FakeWindow(); api._settings["tutorialDone"] = True')

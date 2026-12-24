@@ -8,7 +8,7 @@ const CM = 72 / 2.54;                    // PDF points in a centimetre
 const GRID = CM / 2;                     // the grid snaps every half centimetre
 
 // ---------------------------------------------------------------- tabs
-const tabKey = t => t ? (t.path || "") + "|" + t.i : "";
+const tabKey = t => t ? String(t.sid) : "";
 async function refreshTabs() {
   let t;
   try { t = await call("tabs"); } catch (e) { return; }
@@ -26,31 +26,37 @@ async function refreshTabs() {
     else if (+el.dataset.i !== t.active) switchTab(+el.dataset.i);
   });
   $$(".doc-tab", bar).forEach(el => el.onauxclick = e => { if (e.button === 1) closeTab(+el.dataset.i); });
+  // with many documents the tabs are longer than the window: the open one is always in sight
+  const on = $(".doc-tab.active", bar);
+  if (on) on.scrollIntoView({ block: "nearest", inline: "nearest" });
   $(".doc-tab-new", bar).onclick = () => cmd("open");
-  if (S.side) fillSideSelect();
+  if (S.side) {
+    // the document beside is followed by what it is, not by its place among the tabs
+    const beside = t.tabs.find(x => x.sid === S.side.sid);
+    if (beside) S.side.tab = beside.i;
+    else if (S.side.sid != null) return closeSide();
+    fillSideSelect();
+  }
 }
 function saveTabState() {
-  if (!S.tabs || !S.doc) return;
-  const cur = S.tabs.tabs[S.tabs.active];
-  S.tabState[tabKey(cur)] = { zoom: S.zoom, scroll: $("#pages").scrollTop, page: S.current };
+  if (!S.doc || !S.pages.length) return;
+  S.tabState[tabKey(S.doc)] = { zoom: S.zoom, scroll: $("#pages").scrollTop, page: S.current, fit: S.autoFit };
 }
 async function switchTab(i) {
-  await closeEditor(true); closePop(); stopSpeak();
-  saveTabState();
+  await commitPending(); closePop(); stopSpeak();
   await guarded(async () => {
     const info = await call("switch_tab", i);
     await refreshTabs();
     if (!info) return;
     S.quietLoad = true;
     try { loadDoc(info); } finally { S.quietLoad = false; }
-    const st = S.tabState[tabKey(S.tabs.tabs[S.tabs.active])];
-    if (st) { S.zoom = st.zoom; layoutPages(); $("#pages").scrollTop = st.scroll; setCurrent(st.page); }
   });
 }
 async function closeTab(i) {
   if (!S.tabs) return;
+  await commitPending();                           // a text or a field half written makes the document "changed"
   const t = S.tabs.tabs[i];
-  if (t && t.dirty) {
+  if (t && (t.dirty || (i === S.tabs.active && S.doc && S.doc.dirty))) {
     if (i !== S.tabs.active) await switchTab(i);
     if (!(await confirmDiscard())) return;
   }
@@ -58,28 +64,41 @@ async function closeTab(i) {
   await guarded(async () => {
     const r = await call("close_tab", i);
     delete S.tabState[tabKey(t)];
-    if (S.side && S.side.tab === i) closeSide();
     await refreshTabs();
     if (r.info) { S.quietLoad = true; try { loadDoc(r.info); } finally { S.quietLoad = false; } }
     else showWelcome();
   });
 }
 function showWelcome() {
-  S.doc = null; S.pages = [];
+  if (!$("#findbar").hidden) cmd("findClose");
+  closeEditor(false); closePop();
+  if (S.modalDone) S.modalDone(null);
+  S.doc = null; S.pages = []; S.docGen = (S.docGen || 0) + 1;
   $("#pages").innerHTML = ""; $("#thumbs").innerHTML = "";
   closeSide();
   setDocUI(false);
   document.title = "Calamo PDF Studio";
-  $("#docName").textContent = ""; $("#dirtyDot").hidden = true;
+  $("#docName").textContent = $("#docName").title = ""; $("#dirtyDot").hidden = true;
   $("#docTabs").hidden = true; $("#stage").classList.remove("has-tabs");
+  $("#stPage").textContent = "—"; $("#stTool").textContent = "";
+  refreshRecent();
 }
 // every way of opening a document ends in loadDoc: the tab bar follows
 const _loadDoc = loadDoc;
 loadDoc = function (info) {
   if (S.multi) S.multi = [];
-  const r = _loadDoc(info);
-  refreshTabs();
-  if (S.side) loadSide();
+  stopSpeak();
+  saveTabState();                      // opening a document leaves another one: where it was
+  const r = _loadDoc(info), st = S.tabState[tabKey(info)], wrap = $("#pages");
+  if (st) {
+    if (!st.fit) { S.zoom = st.zoom; S.autoFit = false; layoutPages(); }
+    setCurrent(Math.min(st.page, S.pages.length - 1));
+  }
+  // at once: a scroll still running on the document before would go on over this one
+  wrap.scrollTo({ top: st ? st.scroll : 0, behavior: "instant" });
+  updateMulti();
+  refreshTabs().then(() => { if (S.side) loadSide(); });
+  if (!$("#findbar").hidden) searchAgain();
   return r;
 };
 const _updateInfo = updateInfo;
@@ -90,7 +109,7 @@ updateInfo = function (info) {
 };
 // closing the window (or restarting to update): every document with changes is asked about
 confirmDiscardAll = async function () {
-  await closeEditor(true);
+  await commitPending();
   let dirty = [];
   try { dirty = await call("dirty_tabs"); } catch (e) { /* none */ }
   for (const i of dirty) {
@@ -100,16 +119,25 @@ confirmDiscardAll = async function () {
   return true;
 };
 
+// something is being written: closing from outside (Alt+F4, the taskbar) must ask here first
+document.addEventListener("input", e => {
+  if (S.writing || !S.doc || !e.target.closest || !e.target.closest(".editor, .fill-in, #inkPop, #tableModal")) return;
+  S.writing = true;
+  call("writing").catch(() => { S.writing = false; });
+}, true);
+$("#docTabs").addEventListener("wheel", e => { if (!e.deltaX) e.currentTarget.scrollLeft += e.deltaY; }, { passive: true });
+
 // ---------------------------------------------------------------- side by side
 async function fillSideSelect() {
   const sel = $("#side2Tab");
   const others = S.tabs.tabs.filter(x => x.i !== S.tabs.active && x.pages);
   if (!others.length) { closeSide(); return; }
   if (!others.some(x => x.i === S.side.tab)) S.side.tab = others[0].i;
+  S.side.sid = S.tabs.tabs[S.side.tab].sid;
   sel.innerHTML = others.map(x => `<option value="${x.i}">${esc(x.name)}</option>`).join("");
   sel.value = String(S.side.tab);
 }
-$("#side2Tab").onchange = e => { S.side.tab = +e.target.value; loadSide(); };
+$("#side2Tab").onchange = e => { S.side.tab = +e.target.value; S.side.sid = S.tabs.tabs[S.side.tab].sid; loadSide(); };
 async function loadSide() {
   if (!S.side) return;
   await fillSideSelect();
@@ -194,9 +222,10 @@ function presentGo(d) {
   const n = Math.min(Math.max(S.pres.i + d, 0), S.pages.length - 1);
   if (n !== S.pres.i) { S.pres.i = n; presentRender(); }
 }
-function presentStart() {
+async function presentStart() {
   if (!S.doc) return;
-  closeEditor(true); closePop();
+  await closeEditor(true); closePop();            // (the slides show what was being written)
+  if (!S.doc) return;
   if (S.sel) selectObj(null);           // the keys of the slides must not reach it
   S.pres = { i: Math.max(S.current, 0) };
   $("#present").hidden = false;
@@ -232,14 +261,17 @@ document.addEventListener("keydown", e => {
     e.preventDefault(); e.stopImmediatePropagation();
     return;
   }
-  if (e.key === "F5" && S.doc && !e.target.closest("textarea, [contenteditable]")) { e.preventDefault(); e.stopImmediatePropagation(); presentStart(); return; }
-  if (!S.doc || e.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (e.key === "F5" && S.doc && !topModal() && !e.target.closest("textarea, [contenteditable]")) { e.preventDefault(); e.stopImmediatePropagation(); presentStart(); return; }
+  if (topModal()) return;
+  if (!S.doc) return;
+  // these belong to the window: they work while writing too (what is written goes in first)
   if (e.ctrlKey && e.key.toLowerCase() === "w") { e.preventDefault(); e.stopImmediatePropagation(); if (S.tabs) closeTab(S.tabs.active); }
   if (e.ctrlKey && e.key === "Tab" && S.tabs && S.tabs.tabs.length > 1) {
     e.preventDefault(); e.stopImmediatePropagation();
     const n = S.tabs.tabs.length;
     switchTab((S.tabs.active + (e.shiftKey ? n - 1 : 1)) % n);
   }
+  if (e.target.closest("input, textarea, select, [contenteditable]")) return;
   if (e.key === "Escape" && S.speak) stopSpeak();
 }, true);
 
@@ -257,11 +289,14 @@ function fillVoices() {
   else if (S.settings && S.settings.voice && v.some(x => x.name === S.settings.voice)) sel.value = S.settings.voice;
 }
 if (synth) { synth.onvoiceschanged = fillVoices; setTimeout(fillVoices, 300); }
-$("#speakVoice").onchange = e => saveSetting("voice", e.target.value);
+$("#speakVoice").onchange = e => { saveSetting("voice", e.target.value); sayAgain(); };
+const SPEAK = { turn: null };
 async function startSpeak(page) {
   if (!synth) return toast("La lettura ad alta voce non è disponibile su questo computer.", "warn");
   stopSpeak(true);
+  const turn = SPEAK.turn = {};
   const items = await call("reading_order", page).catch(() => []);
+  if (SPEAK.turn !== turn) return;                 // stopped, or started elsewhere, meanwhile
   S.speak = { page, items, k: 0, paused: false };
   $("#speakBar").hidden = false;
   $("#speakPlay").textContent = "❚❚";
@@ -279,10 +314,11 @@ function speakNext() {
   try { if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "it-IT"; } catch (e) { u.lang = (v && v.lang) || "it-IT"; }
   u.rate = +$("#speakRate").value || 1;
   const gen = sp;
-  u.onend = () => { if (S.speak === gen && !gen.paused) { gen.k++; speakNext(); } };
+  // (an utterance cut off to be said again also "ends")
+  u.onend = () => { if (S.speak === gen && gen.utter === u && !gen.paused) { gen.k++; speakNext(); } };
   u.onerror = e => {
     // the voice cannot speak at all (no sound output, a broken voice): say so instead of going silent
-    if (["synthesis-failed", "audio-hardware", "synthesis-unavailable", "voice-unavailable"].includes(e.error) && S.speak === gen) {
+    if (["synthesis-failed", "audio-hardware", "synthesis-unavailable", "voice-unavailable"].includes(e.error) && S.speak === gen && gen.utter === u) {
       stopSpeak();
       return toast("La voce scelta non riesce a parlare: controlla l'uscita audio o scegli un'altra voce.", "warn");
     }
@@ -312,24 +348,34 @@ function highlightSpeak(page, bbox) {
   if (top < wrap.scrollTop + 60 || top > wrap.scrollTop + wrap.clientHeight - 120) wrap.scrollTo({ top: top - wrap.clientHeight / 3, behavior: "smooth" });
 }
 function stopSpeak(keepBar) {
+  SPEAK.turn = null;
   if (!S.speak && keepBar) return;
   if (S.speak) S.speak = null;
-  try { synth && synth.cancel(); } catch (e) { /* nothing to stop */ }
+  try { if (synth) { synth.cancel(); synth.resume(); } } catch (e) { /* nothing to stop */ }
   $$(".speak-hl").forEach(n => n.remove());
   if (!keepBar) { $("#speakBar").hidden = true; $("#btnSpeak").classList.remove("on"); }
 }
 $("#speakPlay").onclick = () => {
   const sp = S.speak;
   if (!sp) return;
-  if (sp.paused) { sp.paused = false; synth.resume(); $("#speakPlay").textContent = "❚❚"; if (!synth.speaking) speakNext(); }
+  if (sp.paused) { sp.paused = false; synth.resume(); $("#speakPlay").textContent = "❚❚"; if (!synth.speaking || !sp.utter) speakNext(); }
   else { sp.paused = true; synth.pause(); $("#speakPlay").textContent = "▶"; }
 };
 $("#speakStop").onclick = () => stopSpeak();
-$("#speakRate").onchange = () => { const sp = S.speak; if (sp && !sp.paused) { const k = sp.k; synth.cancel(); sp.k = k; setTimeout(speakNext, 50); } };
+// another speed or voice: the paragraph is said again with it
+function sayAgain() {
+  const sp = S.speak;
+  if (!sp) return;
+  sp.utter = null;
+  synth.cancel();
+  setTimeout(() => { if (S.speak === sp && !sp.paused && !sp.utter) speakNext(); }, 50);
+}
+$("#speakRate").onchange = sayAgain;
 
 // ---------------------------------------------------------------- tables
 const TB = { page: 0, id: null, cells: [] };
 async function tableEdit() {
+  $$(".table-pick").forEach(n => n.remove());
   const page = S.current;
   const list = await call("tables", page);
   if (!list.length) return toast("Non trovo tabelle con le righe disegnate in questa pagina.", "warn");
@@ -375,7 +421,8 @@ async function tableApply(quiet) {
   const r = await call("edit_table", TB.page, TB.id, ch);
   TB.cells = r.cells; TB.id = r.id;
   await afterChange();
-  if (!quiet) toast(`Tabella aggiornata (${ch.length} ${ch.length === 1 ? "cella" : "celle"})`, "ok");
+  if (r.warning) toast(r.warning, "warn");
+  else if (!quiet) toast(`Tabella aggiornata (${ch.length} ${ch.length === 1 ? "cella" : "celle"})`, "ok");
   return true;
 }
 async function tableRow(r, op) {
@@ -389,37 +436,50 @@ async function tableRow(r, op) {
   }, op === "add" ? "Aggiungo la riga…" : "Tolgo la riga…");
 }
 $("#tableApply").onclick = () => guarded(async () => { await tableApply(); renderTable(); });
-$("#tableCancel").onclick = $("#tableClose").onclick = () => { $("#tableModal").hidden = true; };
+// closing with cells changed and not applied: asked, never lost in silence
+async function closeTable() {
+  if (tableChanges().length) {
+    const r = await modal("Applicare le modifiche alla tabella?", "Hai cambiato delle celle senza premere Applica.",
+      [["Torna alla tabella", null, "ghost"], ["Non applicare", "no", "ghost"], ["Applica", "yes", "primary"]]);
+    if (!r) return;
+    if (r === "yes" && !(await guarded(() => tableApply()))) return;
+  }
+  $("#tableModal").hidden = true;
+}
+MODAL_CLOSE.tableModal = closeTable;
+$("#tableCancel").onclick = $("#tableClose").onclick = closeTable;
 
 // ---------------------------------------------------------------- OCR, translation, conversions
 async function ocrAll() {
   const n = S.pages.length;
-  let words = 0, read = 0, failed = false;
+  let words = 0, done = 0, failed = false, stopped = false;
+  const stop = () => { stopped = true; call("cancel_analysis").catch(() => {}); };
   try {
-    for (let i = 0; i < n; i++) {
-      busy(`Rendo cercabile il documento… pagina ${i + 1} di ${n}`, i / n);
+    for (let i = 0; i < n && !stopped; i++) {
+      busy(`Rendo cercabile il documento… pagina ${i + 1} di ${n}`, i / n, stop);
       const info = await call("info");
-      if (!(info.analyzed || []).includes(i)) { await call("analyze", i); read++; }
+      if (!(info.analyzed || []).includes(i)) await call("analyze", i);
       const r = await call("make_searchable", i);
-      words += r.written;
+      words += r.written; done++;
     }
-  } catch (e) { failed = true; toast(e.message, "err"); }
+  } catch (e) { failed = true; if (!stopped) toast(e.message, "err"); }
   finally { busy(false); }
   S.inkCache = {};
   await afterChange();
   renderInkList();
-  if (!failed) toast(words ? `Documento cercabile: ${plural(words, "parola aggiunta", "parole aggiunte")} (Ctrl+F per cercare).` : "Il documento era già cercabile.", "ok");
+  if (stopped && done < n) toast(`Interrotto: ${done} ${done === 1 ? "pagina controllata" : "pagine controllate"} su ${n}, ${plural(words, "parola aggiunta", "parole aggiunte")}.`);
+  else if (!failed) toast(words ? `Documento cercabile: ${plural(words, "parola aggiunta", "parole aggiunte")} (Ctrl+F per cercare).` : "Il documento era già cercabile.", "ok");
 }
 async function translateDoc() {
   const lang = $("#trLang").value;
   const name = $("#trLang").selectedOptions[0] ? $("#trLang").selectedOptions[0].textContent : lang;
-  const ok = await modal("Tradurre il documento?", `Calamo crea una copia in ${name.toLowerCase()} in una nuova scheda; l'originale resta com'è. Il testo viene inviato al servizio di traduzione di Google.`,
+  const ok = await modal("Tradurre il documento?", `Calamo crea una copia in ${name.toLowerCase()} in una nuova scheda; l'originale resta com'è. Il testo viene inviato al servizio di traduzione di Google (o a MyMemory, se Google non risponde).`,
     [["Annulla", false, "ghost"], ["Traduci", true, "primary"]]);
   if (!ok) return;
   await guarded(async () => {
     const r = await call("translate_doc", lang);
     loadDoc(r.info);
-    toast(`Copia tradotta: ${plural(r.translated, "testo riscritto", "testi riscritti")}. Controllala e salvala.`, "ok");
+    toast(`Copia tradotta: ${plural(r.translated, "testo riscritto", "testi riscritti")}. ${r.left ? `${plural(r.left, "testo è rimasto", "testi sono rimasti")} nella lingua di prima. ` : ""}Controllala e salvala.`, r.left ? "warn" : "ok");
   }, "Traduzione…");
 }
 async function fillTranslateLangs() {
@@ -437,8 +497,10 @@ segSwitch($("#filesMode"), "m", m => {
   $("#imgGo").disabled = !S.doc;
 });
 const HOW = { office: "con Microsoft Office", libreoffice: "con LibreOffice", builtin: "con la conversione di Calamo (solo testo e tabelle)" };
-$("#convFiles").onclick = () => guarded(async () => {
-  const r = await call("convert_files");
+$("#convFiles").onclick = () => convertInto("convert_files");
+const convertDropped = paths => convertInto("convert_paths", paths);
+const convertInto = (...what) => guarded(async () => {
+  const r = await call(...what);
   if (!r) return;
   $("#filesModal").hidden = true;
   loadDoc(r.info);
@@ -451,7 +513,7 @@ $("#convUrlGo").onclick = () => guarded(async () => {
   const r = await call("convert_url", url);
   $("#filesModal").hidden = true;
   loadDoc(r.info);
-  toast("Pagina web convertita in PDF.", "ok");
+  toast("Ora è un PDF. Salvalo per tenerlo.", "ok");
 }, "Scarico la pagina…");
 $("#convUrl").onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") $("#convUrlGo").click(); };
 $("#imgPages").onkeydown = e => e.stopPropagation();
@@ -467,7 +529,7 @@ Object.assign(COMMANDS, {
     await refreshTabs();
     const others = S.tabs.tabs.filter(x => x.i !== S.tabs.active && x.pages);
     if (!others.length) return toast("Apri un altro PDF (si apre in una nuova scheda) per affiancarlo e trascinare le pagine tra i due.", "warn");
-    S.side = { tab: others[0].i };
+    S.side = { tab: others[0].i, sid: others[0].sid };
     $("#sidebar2").hidden = false;
     $(".workspace").classList.add("side2");
     loadSide();
@@ -541,6 +603,14 @@ function snapDrag(P, rect, d, self) {
 }
 function clearGuides(P) { $$(".guide", P ? P.overlay : document).forEach(n => n.remove()); }
 
+// a simple click on a text or a drawing chooses it alone
+function pickOne(P, kind, id) {
+  selectObj(null);
+  const it = itemsOf(P).find(x => x.kind === kind && String(x.id) === String(id));
+  S.multi = it ? [{ page: P.i, ...it }] : [];
+  S.pages.forEach(drawOverlay);
+  updateMulti();
+}
 // Maiusc+clic: choose several elements of a page
 function multiSelectDown(P, e) {
   if (S.tool !== "select" || !e.shiftKey) return false;

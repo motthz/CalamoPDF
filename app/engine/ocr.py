@@ -15,6 +15,7 @@ import pymupdf as fitz
 
 from .storage import load_json, save_json
 from . import writers as WR
+from .pages import by_rows
 from .writers import line_features, unread_lines
 
 OCR_DPI = 300
@@ -278,9 +279,25 @@ def _merge_passes(first, second):
     return first + extra
 
 
+def _all_digital(page):
+    """Is there surely nothing to read on this page? Only digital text and straight lines: no
+    picture, no comment, no curve or slanting stroke (a signature, letters drawn as shapes)."""
+    if page.get_images() or page.get_image_info() or next(page.annots(), None) is not None:
+        return False
+    if any(f[2] == "Type3" for f in page.get_fonts()) or "\ufffd" in page.get_text():
+        return False
+    for d in page.get_drawings():
+        for it in d["items"]:
+            if it[0] != "re" and not (it[0] == "l" and min(abs(it[1].x - it[2].x), abs(it[1].y - it[2].y)) < 0.1):
+                return False
+    return True
+
+
 def prepare_page(page, include_native=False):
     """Everything the reading needs from the document (taken under the document lock):
     the page image and where the digital text is. The reading itself runs without it."""
+    if not include_native and _all_digital(page):
+        return None
     zoom = OCR_DPI / 72.0
     longest = max(page.rect.width, page.rect.height) * zoom
     if longest > 9800:
@@ -312,6 +329,8 @@ def read_page(job, learning, lang_tag=None, reader=None, lexicon=None, prefer=No
       that makes most sense in Italian (lexicon) is kept;
     * ink nobody could read comes back as "unread" lines for the user to read.
     Every line carries its measured features ('feat') and a first guess of 'kind'."""
+    if job is None:                            # a page of digital text
+        return []
     rgb, zoom = job["rgb"], job["zoom"]
     native = [fitz.Rect(r) for r in job["native"]]
     angle = skew_angle(rgb)
@@ -415,8 +434,7 @@ def read_page(job, learning, lang_tag=None, reader=None, lexicon=None, prefer=No
         l["text"] = text
         if learned:
             l["source"] = "learned"
-    result.sort(key=lambda l: (round(l["bbox"][1] / 6), l["bbox"][0]))
-    return result
+    return by_rows(result, lambda l: l["bbox"], 6)
 
 
 def read_region(job, rects, learning, lang_tag=None, reader=None, lexicon=None, prefer=None, line_h=None):
@@ -603,7 +621,6 @@ def _join_pieces(lines, rgb, zoom, border=None):
                 continue
             if l.get("cell") != m.get("cell"):
                 continue                       # two cells of a table: never one line
-                continue
             a, b = m["bbox"], l["bbox"]
             inter = min(a[3], b[3]) - max(a[1], b[1])
             h = max(a[3] - a[1], b[3] - b[1])
@@ -745,7 +762,8 @@ _WORD_RE = re.compile(r"""^([(\["']*)(.*?)([)\]"'.,;:!?%€]*)$""", re.S)
 
 def fix_numbers(word):
     """'2O24' -> '2024', 'l5/O3' -> '15/03': inside a token that is mostly digits,
-    letters that look like digits are read as digits."""
+    letters that look like digits are read as digits. Not the ones that belong there: "A4 e B5",
+    "via Roma 12/B", "la 5B", "10 s", "5l"."""
     m = _WORD_RE.match(word)
     pre, core, post = m.group(1), m.group(2), m.group(3)
     if not core:
@@ -755,7 +773,14 @@ def fix_numbers(word):
     other = sum(1 for c in core if not (c.isdigit() or c in DIGIT_LOOKALIKE or c in _NUM_SEP))
     if digits == 0 or other > 0 or digits < look:
         return word
-    return pre + "".join(DIGIT_LOOKALIKE.get(c, c) for c in core) + post
+    long = digits >= 3 and not re.fullmatch(r"\d+[/-]?[A-Za-z]|[A-Z][/-]?\d+", core)       # a date, an amount
+    near = lambda k: 0 <= k < len(core) and (core[k].isdigit() or core[k] in "OoIl|!")          # noqa: E731
+
+    def read(k, c):
+        if c in "Oo|!" or c in "Il" and k < len(core) - 1 or long or near(k - 1) and near(k + 1):
+            return DIGIT_LOOKALIKE.get(c, c)
+        return c
+    return pre + "".join(read(k, c) for k, c in enumerate(core)) + post
 
 
 # digits the OCR typically reads in place of handwritten letters
@@ -803,17 +828,25 @@ def english_share(text):
 
 
 _ELISION = {"l", "un", "dell", "all", "dall", "nell", "sull", "coll", "quest", "quell", "c", "d", "s", "m", "t",
-            "v", "n", "tutt", "anch", "dov", "com", "bell", "sant", "nessun", "qual", "cos"}
-_SEP = r"\s*[/|Il(),.\\-]\s*"
-_DATE = re.compile(r"(?<![\d/])(\d{1,2})" + _SEP + r"(\d{1,2})" + _SEP + r"(\d{4}|\d{2})(?![\d/])")
-_DATE_GLUED = re.compile(r"(?<![\d/])(\d{2})(\d{2})" + r"\s*[/|Il1(),.]\s*" + r"(\d{4}|\d{2})(?![\d/])")
+            "v", "n", "tutt", "anch", "dov", "com", "bell", "sant", "nessun", "qual", "cos", "mezz", "senz", "nient",
+            "neanch", "trent", "vent", "cent", "sott", "dev", "quand", "quant", "ch", "alcun", "ciascun", "qualcun"}
+_SEP = r"(\s*[/|Il(),.\\-]\s*)"
+_DATE = re.compile(r"(?<![\d/.,-])(\d{1,2})" + _SEP + r"(\d{1,2})" + _SEP + r"(\d{4}|\d{2})(?![\d/]|[.,-]\d)")
+_DATE_GLUED = re.compile(r"(?<![\d/.,-])(\d{2})(\d{2})" + r"\s*[/|Il1(),.]\s*" + r"((?:19|20)\d\d)(?![\d/])")
+
+
+def _day(d, mo, y, asis):
+    return f"{d}/{mo}/{y}" if 1 <= int(d) <= 31 and 1 <= int(mo) <= 12 else asis
 
 
 def _date(m):
-    d, mo, y = int(m.group(1)), int(m.group(2)), m.group(3)
-    if 1 <= d <= 31 and 1 <= mo <= 12:
-        return f"{m.group(1).zfill(2)}/{m.group(2).zfill(2)}/{y}"
-    return m.group(0)
+    """A date whose signs were read wrong ("27 ( 12 , 2025"). One written with dots or hyphens,
+    the number of a paragraph (3.2.10), a list (10, 11, 12) stay as they are."""
+    d, a, mo, b, y = m.groups()
+    signs = a.strip() + b.strip()
+    if a == b and a in ("-", ".", "/") or signs in ("..", "--") or "/" not in signs and not re.fullmatch(r"(19|20)\d\d", y):
+        return m.group(0)
+    return _day(d, mo, y, m.group(0))
 
 
 def tidy(text):
@@ -825,28 +858,31 @@ def tidy(text):
         return text
     t = " ".join(text.split())
     t = _DATE.sub(_date, t)
-    t = _DATE_GLUED.sub(_date, t)
+    t = _DATE_GLUED.sub(lambda m: _day(*m.groups(), m.group(0)), t)
     t = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", t)                     # 05 / 01 -> 05/01
     t = re.sub(r"\s+([,.;:!?%)\]»])", r"\1", t)                       # no space before , . ; : ! ? )
     t = re.sub(r"([(\[«])\s+", r"\1", t)                              # nor after (
     t = re.sub(r"([,;:!?])(?=[^\s\d,.;:!?)\]»\"'/-])", r"\1 ", t)        # a space after , ; : ! ?
     t = re.sub(r"\.{4,}", "...", t)
     t = re.sub(r"([,;:!?])\1+", r"\1", t)                               # ",," -> ","
-    t = re.sub(r"([,;:])\.|\.([,;:])", lambda m: m.group(1) or m.group(2), t)
-    # apostrophes: an elision joins the next word, a stray one goes
+    t = re.sub(r"([,;:])\.(?!\.)", r"\1", t)                              # (but "ecc.," is right)
+    t = re.sub("['\u2019\u2018`]", "'", t)
+    # "I'utente": a capital I read for the l of an elision
+    t = re.sub(r"(?<![\w'])I\s*'\s*(?=[aeiouhàèéìòùAEIOU])", "l'", t)
+    # apostrophes: an elision joins the next word ("l ' utente"); the ones written against their
+    # words are right (mezz'ora, l'11, perche', '90, 'ciao'), a stray one goes
+
     def apo(m):
         w, nxt = m.group(1), m.group(2)
-        if w.lower() in _ELISION and nxt and nxt[0].lower() in "aeiouhàèéìòù":
-            return f"{w}'{nxt}"
-        if w.lower() == "po":
-            return f"{w}' {nxt}" if nxt else f"{w}'"
-        return f"{w} {nxt}" if nxt else w
-    # "I'utente": a capital I read for the l of an elision
-    t = re.sub(r"(?<![\w'])I\s*['’`]\s*(?=[aeiouhàèéìòùAEIOU])", "l'", t)
-    t = re.sub(r"(\w+)\s*['’`]\s*(\w*)", apo, t)
+        return f"{w}'{nxt}" if w.lower() in _ELISION and nxt[0].lower() in "aeiouhàèéìòù0123456789" else f"{w} ' {nxt}"
+    t = re.sub(r"(?<![\w'])(\w+) ?' (\w+)", lambda m: apo(m) if m.group(1).lower() in _ELISION else m.group(0), t)
+    t = re.sub(r"(?<![\w'])([Pp]o) '", r"\1'", t)
     # what is left of marks on their own: specks of the paper, not writing
     toks = [w for w in t.split(" ") if re.search(r"[\w€%&@#°()]", w) or w in ("-", "–", "/", "+", "=", "...")]
     t = " ".join(toks)
+    alone = re.findall(r"(?<!\w)'(?=\w)(?!\d\d(?!\d))", t)              # opened and never closed
+    if len(alone) % 2 and not re.search(r"\w'(?!\w)", t):
+        t = re.sub(r"(?<!\w)'(?=\w)(?!\d\d(?!\d))", "", t)
     if t.count('"') % 2:
         t = t.replace('"', "")                                         # an unpaired quote
     t = re.sub(r"\(\)", "", t)
@@ -905,6 +941,34 @@ def _segments(ink, min_mass):
     return [s for s in segs if ink[:, s[0]:s[1]].sum() >= min_mass]
 
 
+def _typeset(xs, tops, bots, ref):
+    """True if the letters of a line stand all on one line and end at two or three heights only."""
+    k, q = np.polyfit(xs, bots, 1)
+    for _ in range(3):                       # the line of the letters without a tail
+        off = np.abs(bots - (k * xs + q))
+        near = off <= max(float(np.percentile(off, 65)), 0.5)
+        if near.sum() < 3:
+            break
+        k, q = np.polyfit(xs[near], bots[near], 1)
+    if (np.abs(bots - (k * xs + q)) <= max(0.04 * ref, 1.0)).mean() < 0.75:
+        return False
+    left, same = tops - k * xs, 0
+    for _ in range(3):
+        if len(left):
+            groups = [(left >= v) & (left <= v + 0.07 * ref) for v in left]
+            most = max(groups, key=lambda g: g.sum())
+            same += int(most.sum())
+            left = left[~most]
+    return same >= 0.85 * len(tops)
+
+
+def _all_words(text):
+    """True if a line was read without a doubt: made of words of the dictionary."""
+    from .lexicon import LEXICON
+    words = re.findall(r"[^\W\d_]{3,}", text)
+    return bool(words) and all(LEXICON.known(w) for w in words)
+
+
 def hand_score(rgb, text=""):
     """0..1: how much a line crop looks handwritten (1) rather than printed (0).
 
@@ -949,10 +1013,12 @@ def hand_score(rgb, text=""):
         res = np.abs(v - (k * xs + q))
         return float(np.percentile(res, 60)) / ref
 
-    base = float(np.clip((spread(bots) - 0.035) / 0.09, 0, 1))      # baseline drift
+    base = float(np.clip((spread(bots) - 0.035) / 0.09, 0, 1))             # baseline drift
     top = float(np.clip((spread(tops) - 0.10) / 0.18, 0, 1))        # x-height irregularity
     # cursive writing joins letters: many characters per connected column block
     per_seg = n_chars / len(segs)
     joined = float(np.clip((per_seg - 1.35) / 1.2, 0, 1))
     shape = 0.5 * base + 0.25 * top + 0.25 * joined
+    if not joined and len(segs) > 6 and _typeset(xs, tops, bots, ref) and _all_words(text):
+        return min(shape, PRINT_BELOW - 0.01)                       # a coloured title: no pen writes this straight
     return float(max(shape, 0.85 * joined, colour))

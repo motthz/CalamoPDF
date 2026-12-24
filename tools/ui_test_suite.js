@@ -9,6 +9,7 @@ const OUT = path.join(WORK, "out");
 const Q = (...v) => fs.writeFileSync(path.join(WORK, "next.json"), JSON.stringify(v));
 let failed = 0;
 const ok = (name, cond, extra = "") => { console.log((cond ? "PASS " : "FAIL ") + name + (extra !== "" ? "  [" + extra + "]" : "")); if (!cond) failed++; };
+const made = async name => { for (let k = 0; k < 40 && !fs.existsSync(path.join(OUT, name)); k++) await new Promise(r => setTimeout(r, 250)); return fs.existsSync(path.join(OUT, name)); };      // a slow machine takes longer
 
 (async () => {
   const b = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
@@ -110,7 +111,7 @@ const ok = (name, cond, extra = "") => { console.log((cond ? "PASS " : "FAIL ") 
   ok("verifica del documento", (await p.$$("#checkList .chk")).length >= 10);
   Q("modulo-pdfa.pdf");
   await p.click('#checkList ~ [data-cmd="savePdfa"]'); await W(4000);
-  ok("salva PDF/A", fs.existsSync(path.join(OUT, "modulo-pdfa.pdf")), await toasts());
+  ok("salva PDF/A", await made("modulo-pdfa.pdf"), await toasts());
 
   // ---- digital signature: certificate, sign into a new box, check
   await p.click("#tabs [data-tab=security]"); await W(600);
@@ -134,9 +135,10 @@ const ok = (name, cond, extra = "") => { console.log((cond ? "PASS " : "FAIL ") 
 
   // ---- export, sheets
   Q("slide.pptx"); await p.click('[data-cmd="exportMenu"]'); await p.click('[data-cmd="exportPptx"]'); await W(4000);
-  ok("esporta PowerPoint", fs.existsSync(path.join(OUT, "slide.pptx")));
+  ok("esporta PowerPoint", await made("slide.pptx"));
   Q("pagina.html"); await p.click('[data-cmd="exportMenu"]'); await p.click('[data-cmd="exportHtml"]'); await W(2000);
-  ok("esporta pagina web", fs.existsSync(path.join(OUT, "pagina.html")));
+  const html = await made("pagina.html");
+  ok("esporta pagina web", html, html ? "" : JSON.stringify({ avvisi: await toasts(), occupato: await ev(() => !document.querySelector("#busy").hidden), cartella: fs.readdirSync(OUT) }));      // says why
   await p.click("#tabs [data-tab=page]"); await W(500);
   await p.selectOption("#nupKind", "2x1"); await p.click('[data-cmd="makeNup"]'); await W(3000);
   ok("2 pagine per foglio in una nuova scheda", await ev(() => S.doc.pages.length === 2 && S.doc.pages[0].w > S.doc.pages[0].h), await ev(() => S.doc.pages.map(x => [Math.round(x.w), Math.round(x.h)])));
@@ -198,7 +200,7 @@ const ok = (name, cond, extra = "") => { console.log((cond ? "PASS " : "FAIL ") 
   await p.click('[data-cmd="markAdd"]'); await modalInput("Inizio", "Aggiungi");
   ok("aggiungi un segnalibro", (await ev(async () => (await call("bookmarks")).length)) >= 1);
   const nm = (await p.$$("#marksList .mark")).length;
-  await p.hover("#marksList .mark >> nth=0"); await p.click('#marksList .mark >> nth=0 >> [data-a="del"]'); await W(1000);
+  await p.click("#marksList .mark >> nth=0"); await W(300); await p.click('#marksList .mark >> nth=0 >> [data-a="del"]'); await W(1000);
   ok("elimina un segnalibro", (await p.$$("#marksList .mark")).length === nm - 1 || (nm === 1 && (await p.$$("#marksList .mark")).length === 0));
   await p.click('#sideSwitch [data-side="pages"]');
 
@@ -210,12 +212,36 @@ const ok = (name, cond, extra = "") => { console.log((cond ? "PASS " : "FAIL ") 
   await p.waitForSelector("#modal:not([hidden])"); await p.fill("#modalInput", "abc"); await p.click('#modalActions button:text-is("Apri")'); await W(2500);
   ok("apre il PDF protetto", await ev(() => S.doc.name === "protetto.pdf" && S.doc.protected));
   Q("libero.pdf"); await p.click('[data-cmd="unlockCopy"]'); await W(1500);
-  ok("copia senza password", fs.existsSync(path.join(OUT, "libero.pdf")));
+  ok("copia senza password", await made("libero.pdf"));
   await p.click('[data-cmd="removePassword"]'); await modalBtn("Togli");
   ok("togli la password dal documento", await ev(() => !S.doc.protected));
   fs.writeFileSync(path.join(WORK, "rotto.pdf"), fs.readFileSync(path.join(WORK, "modulo.pdf")).subarray(0, 3000));
   Q("rotto.pdf", "riparato.pdf"); await p.click("#btnHub"); await p.fill("#hubSearch", "ripara"); await p.keyboard.press("Enter"); await W(3000);
   ok("ripara un PDF", await ev(() => S.doc.name === "riparato.pdf"), await toasts());
+
+  // ---- windows, keys and state (1.7.4)
+  const inside = sel => ev(sel => { const r = document.querySelector(sel).getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }, sel);
+  await p.setViewportSize({ width: 1000, height: 640 }); await W(500);
+  await p.click("#btnPrint"); await W(200);
+  ok("menu di stampa dentro la finestra piccola", await inside("#printMenu"));
+  await p.keyboard.press("Escape"); await W(100);
+  ok("Esc chiude il menu di stampa", await ev(() => document.querySelector("#printMenu").hidden));
+  await ev(() => openSigModal()); await W(200);
+  ok("finestra della firma intera nella finestra piccola", await inside("#sigModal .modal"));
+  await p.keyboard.press("Escape"); await W(100);
+  ok("Esc chiude la finestra della firma", await ev(() => document.querySelector("#sigModal").hidden));
+  await p.setViewportSize({ width: 1480, height: 920 }); await W(500);
+  Q("modulo.pdf"); await p.keyboard.press("Control+o"); await W(1500);
+  await ev(() => cmd("detectFields")); await W(2000); await ev(() => setTool("fill")); await W(600);
+  await p.click(".fill-in.fk-text >> nth=0"); await p.keyboard.type("Anna"); await p.keyboard.press("Tab"); await W(900);
+  ok("Tab passa al campo dopo e ci resta", await ev(() => document.activeElement === document.querySelectorAll(".fill-in.fk-text")[1]));
+  await ev(() => { document.activeElement.blur(); setTool("edit"); });
+  await ev(() => cmd("deletePage")); await W(200); await p.keyboard.press("Escape"); await W(200);
+  ok("Esc risponde Annulla", await ev(() => document.querySelector("#modal").hidden));
+  fs.writeFileSync(path.join(WORK, "finto.pdf"), "non sono un pdf");
+  await ev(() => openBatch()); Q("modulo.pdf|finto.pdf"); await p.click("#batchAdd"); await W(600);
+  ok("un file illeggibile non ferma gli altri", (await p.$$("#batchList .merge-item")).length >= 1 && (await toasts()).includes("finto.pdf"), await toasts());
+  await p.keyboard.press("Escape");
 
   // ---- the guide
   await p.click('.titlebar [data-cmd="tutorial"]'); await W(400);

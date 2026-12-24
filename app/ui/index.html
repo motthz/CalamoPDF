@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="it" data-theme="dark">
+<html lang="it" data-theme="dark" class="starting">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -30,6 +30,8 @@
     <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
     <symbol id="i-compare" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="16" rx="1"/><rect x="14" y="4" width="7" height="16" rx="1"/><path d="M12 2v20"/></symbol>
+    <symbol id="i-cut" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></symbol>
+    <symbol id="i-paste" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></symbol>
     <symbol id="i-files" viewBox="0 0 24 24"><path d="M15 2H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z"/><path d="M15 2v5h5M4 7v13a2 2 0 0 0 2 2h10"/></symbol>
     <symbol id="i-speak" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></symbol>
     <symbol id="i-present" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/><path d="m10 7 5 3-5 3z"/></symbol>
@@ -109,6 +111,9 @@
     <symbol id="i-check-c" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
     <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/></symbol>
     <symbol id="i-print" viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-2"/><path d="M6 14h12v7H6z"/></symbol>
+    <symbol id="i-rect" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="1"/></symbol>
+    <symbol id="i-ellipse" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="6.5"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M10 5h9v9"/></symbol>
     <symbol id="i-learn" viewBox="0 0 24 24"><path d="M22 10 12 5 2 10l10 5z"/><path d="M6 12v5c3 2 9 2 12 0v-5"/></symbol>
   </defs>
 </svg>
@@ -235,9 +240,9 @@
             <button data-k="underline" title="Sottolinea"><span><u>S</u>ottolinea</span></button>
             <button data-k="strike" title="Barra"><s>Barra</s></button>
             <button data-k="note" title="Nota: clicca dove lasciarla"><svg><use href="#i-note"/></svg>Nota</button>
-            <button data-k="rect" title="Rettangolo">▭</button>
-            <button data-k="ellipse" title="Ellisse">◯</button>
-            <button data-k="arrow" title="Freccia">➚</button>
+            <button data-k="rect" title="Rettangolo"><svg><use href="#i-rect"/></svg></button>
+            <button data-k="ellipse" title="Ellisse"><svg><use href="#i-ellipse"/></svg></button>
+            <button data-k="arrow" title="Freccia"><svg><use href="#i-arrow"/></svg></button>
           </div>
           <div class="swatches" id="annColors"></div>
         </div>
@@ -330,10 +335,10 @@
           <p class="lead">Modifica i PDF come un documento Word. Anche ciò che è scritto a mano.</p>
           <div class="welcome-actions">
             <button class="btn primary lg" data-cmd="open"><svg><use href="#i-open"/></svg><span>Apri un PDF</span></button>
-            <button class="btn ghost lg" data-cmd="newDoc"><svg><use href="#i-file-new"/></svg><span>Nuovo documento</span></button>
+            <button class="btn ghost lg" data-cmd="newDoc" title="Una pagina bianca  Ctrl+N"><svg><use href="#i-file-new"/></svg><span>Nuovo documento</span></button>
             <button class="btn ghost lg" data-cmd="toolsHub"><svg><use href="#i-apps"/></svg><span>Tutti gli strumenti</span></button>
           </div>
-          <p class="hint">oppure trascina qui un file PDF</p>
+          <p class="hint">oppure trascina qui un PDF, un documento Word o un'immagine</p>
           <div class="recent" id="recentWrap" hidden>
             <div class="recent-title">Recenti</div>
             <div class="recent-list" id="recentList"></div>
@@ -453,7 +458,7 @@
 
         <div class="section-title"><svg><use href="#i-files"/></svg>Pagine del documento</div>
         <div class="card form">
-          <button class="btn ghost sm" data-cmd="mergePdf" data-need-doc><svg><use href="#i-plus"/></svg>Inserisci altri PDF dopo questa pagina…</button>
+          <button class="btn ghost sm" data-cmd="mergePdf" data-need-doc><svg><use href="#i-plus"/></svg>Inserisci altri PDF qui…</button>
           <label>Pagine (es. 1-3, 5)<input id="pageSpec" placeholder="1-3, 5" spellcheck="false"></label>
           <div class="row gap wrap">
             <button class="btn ghost sm" data-cmd="extractPages" data-need-doc><svg><use href="#i-export"/></svg>Estrai in un nuovo PDF…</button>
@@ -465,7 +470,7 @@
         <div class="section-title"><svg><use href="#i-table"/></svg>Tabelle</div>
         <div class="card form">
           <p class="muted small">Cambia il testo delle celle, aggiungi o togli righe mantenendo l'aspetto della tabella.</p>
-          <button class="btn ghost sm" data-cmd="tableEdit" data-need-doc><svg><use href="#i-table"/></svg>Modifica una tabella di questa pagina…</button>
+          <button class="btn ghost sm" data-cmd="tableEdit" data-need-doc><svg><use href="#i-table"/></svg>Modifica una tabella…</button>
         </div>
 
         <div class="section-title"><svg><use href="#i-text"/></svg>Stile per il nuovo testo</div>
@@ -476,8 +481,8 @@
             <label>Colore<input id="newColor" type="color" value="#111111"></label>
           </div>
           <div class="row gap">
-            <button class="toggle" id="newBold"><svg><use href="#i-bold"/></svg></button>
-            <button class="toggle" id="newItalic"><svg><use href="#i-italic"/></svg></button>
+            <button class="toggle" id="newBold" title="Grassetto"><svg><use href="#i-bold"/></svg></button>
+            <button class="toggle" id="newItalic" title="Corsivo"><svg><use href="#i-italic"/></svg></button>
           </div>
         </div>
       </div>
@@ -606,7 +611,7 @@
             <label class="grow">Lingua<select id="trLang"></select></label>
             <button class="btn ghost sm self-end" data-cmd="translate" data-need-doc><svg><use href="#i-translate"/></svg>Crea copia tradotta</button>
           </div>
-          <p class="muted small">L'impaginazione resta la stessa: ogni testo viene riscritto nel suo riquadro, la scrittura a mano letta con la stessa calligrafia. Il testo viene inviato al servizio di traduzione di Google.</p>
+          <p class="muted small">L'impaginazione resta la stessa: ogni testo viene riscritto nel suo riquadro, la scrittura a mano letta con la stessa calligrafia. Il testo viene inviato al servizio di traduzione di Google (o a MyMemory, se Google non risponde).</p>
         </div>
         <div class="section-title"><svg><use href="#i-numbers"/></svg>Intestazione, numeri di pagina e filigrana</div>
         <div class="card form">
@@ -649,8 +654,8 @@
         <div class="section-title"><svg><use href="#i-feather"/></svg>Alleggerisci e colori</div>
         <div class="card form">
           <div class="row gap">
-            <label class="grow">Qualità immagini<select id="optQuality"><option value="alta">Alta (stampa)</option><option value="media" selected>Media</option><option value="bassa">Bassa (email)</option></select></label>
-            <button class="btn ghost sm self-end" data-cmd="optimize" data-need-doc><svg><use href="#i-feather"/></svg>Salva copia leggera…</button>
+            <label class="grow">Immagini<select id="optQuality"><option value="alta">Alta (stampa)</option><option value="media" selected>Media</option><option value="bassa">Bassa (email)</option></select></label>
+            <button class="btn ghost sm self-end" data-cmd="optimize" data-need-doc><svg><use href="#i-feather"/></svg>Copia leggera…</button>
           </div>
           <button class="btn ghost sm" data-cmd="grayscale" data-need-doc><svg><use href="#i-contrast"/></svg>Converti in bianco e nero</button>
         </div>
@@ -697,6 +702,7 @@
         </div>
         <div class="section-title">Scorciatoie da tastiera</div>
         <div class="card shortcuts">
+          <div><kbd>N</kbd> Naviga e copia</div><div><kbd>Q</kbd> Crea campi</div>
           <div><kbd>M</kbd> Modifica testo</div><div><kbd>T</kbd> Nuovo testo</div>
           <div><kbd>H</kbd> Scrivi a mano</div><div><kbd>A</kbd> Annota</div>
           <div><kbd>C</kbd> Compila modulo</div><div><kbd>F</kbd> Firma</div>
@@ -704,6 +710,7 @@
           <div><kbd>X</kbd> Oscura</div><div><kbd>L</kbd> Collegamenti</div>
           <div><kbd>K</kbd> Ritaglia</div><div><kbd>R</kbd> Segna scritta</div>
           <div><kbd>Ctrl</kbd>+<kbd>P</kbd> Stampa</div><div><kbd>Ctrl</kbd>+<kbd>F</kbd> Trova</div>
+          <div><kbd>Ctrl</kbd>+<kbd>G</kbd> Vai a pagina</div><div><kbd>F5</kbd> Presenta</div>
           <div><kbd>Ctrl</kbd>+<kbd>K</kbd> Strumenti</div><div><kbd>Ctrl</kbd>+<kbd>Z</kbd> Annulla</div>
         </div>
         <div class="section-title">Guida</div>
@@ -716,9 +723,9 @@
   </main>
 
   <footer class="statusbar">
-    <span id="stPage">—</span>
+    <button class="st-page" id="stPage" data-cmd="goPage" data-need-doc data-tip="Vai alla pagina…  Ctrl+G">—</button>
     <span class="st-sep"></span>
-    <span id="stTool">Modifica</span>
+    <span id="stTool"></span>
     <span class="grow"></span>
     <span class="st-task" id="stTask" hidden><span class="spinner xs"></span><span id="stTaskText"></span><span class="st-bar"><i id="stTaskBar"></i></span><button class="st-cancel" id="stTaskCancel" title="Interrompi la lettura">Interrompi</button></span>
     <span id="stMsg"></span>
@@ -727,9 +734,9 @@
 
 <!-- Floating editor toolbar -->
 <div class="edit-bar" id="editBar" hidden>
-  <select id="ebFont"></select>
-  <input id="ebSize" type="number" min="4" max="200" step="0.5">
-  <input id="ebColor" type="color">
+  <select id="ebFont" title="Carattere"></select>
+  <input id="ebSize" title="Dimensione (punti)" type="number" min="4" max="200" step="0.5">
+  <input id="ebColor" title="Colore" type="color">
   <button class="toggle" id="ebBold" title="Grassetto"><svg><use href="#i-bold"/></svg></button>
   <button class="toggle" id="ebItalic" title="Corsivo"><svg><use href="#i-italic"/></svg></button>
   <span class="eb-sep"></span>
@@ -744,7 +751,7 @@
 
 <!-- Handwriting popover -->
 <div class="popover" id="inkPop" hidden>
-  <div class="pop-head"><svg><use href="#i-pen"/></svg><b id="inkPopTitle">Testo scritto a mano</b><button class="icon-btn danger" id="inkRemove" title="Non è una scritta: togli questa riga (non verrà più proposta)"><svg><use href="#i-trash"/></svg></button><button class="icon-btn" data-cmd="inkClose"><svg><use href="#i-x"/></svg></button></div>
+  <div class="pop-head"><svg><use href="#i-pen"/></svg><b id="inkPopTitle">Testo scritto a mano</b><button class="icon-btn danger" id="inkRemove" title="Non è una scritta: togli questa riga (non verrà più proposta)"><svg><use href="#i-trash"/></svg></button><button class="icon-btn" data-cmd="inkClose" title="Chiudi (Esc)"><svg><use href="#i-x"/></svg></button></div>
   <img class="ink-crop" id="inkCrop" alt="">
   <div class="pop-section" id="readSection">
     <label class="pop-label">Calamo ha letto <span class="src-badge" id="inkSrc"></span></label>
@@ -780,7 +787,7 @@
 <!-- Letter marking -->
 <div class="modal-back" id="lettersModal" hidden>
   <div class="modal letters-modal">
-    <div class="pop-head"><svg><use href="#i-letters"/></svg><b>Segna lettere e numeri</b><button class="icon-btn" data-cmd="lettersClose"><svg><use href="#i-x"/></svg></button></div>
+    <div class="pop-head"><svg><use href="#i-letters"/></svg><b>Segna lettere e numeri</b><button class="icon-btn" data-cmd="lettersClose" title="Chiudi"><svg><use href="#i-x"/></svg></button></div>
     <p class="muted small">Ogni riquadro è una lettera o un numero di questa pagina. Clicca un riquadro e digita il carattere (passa da solo al successivo).
       Trascina i bordi per spostarli, trascina su uno spazio vuoto per aggiungere un riquadro, <kbd>Canc</kbd> per eliminarlo.</p>
     <div class="letters-stage" id="lettersStage">
@@ -809,8 +816,8 @@
 <!-- Glyph samples -->
 <div class="modal-back" id="glyphModal" hidden>
   <div class="modal glyph-modal">
-    <div class="pop-head"><b id="glyphTitle"></b><button class="icon-btn" data-cmd="glyphClose"><svg><use href="#i-x"/></svg></button></div>
-    <p class="muted small">Gli esempi segnati da te (bordo dorato) hanno la precedenza; quelli tratteggiati vengono da una calligrafia ricordata. Elimina quelli sbagliati.</p>
+    <div class="pop-head"><b id="glyphTitle"></b><button class="icon-btn" data-cmd="glyphClose" title="Chiudi"><svg><use href="#i-x"/></svg></button></div>
+    <p class="muted small">Gli esempi segnati da te (bordo colorato) hanno la precedenza; quelli tratteggiati vengono da una calligrafia ricordata. Elimina quelli sbagliati.</p>
     <div class="glyph-variants" id="glyphVariants"></div>
   </div>
 </div>
@@ -841,6 +848,7 @@
     <h3 id="modalTitle"></h3>
     <p id="modalText"></p>
     <input id="modalInput" class="modal-input" hidden spellcheck="false" autocomplete="off">
+    <textarea id="modalText2" class="modal-input" hidden rows="4" spellcheck="false"></textarea>
     <div class="modal-actions" id="modalActions"></div>
   </div>
 </div>
@@ -1013,6 +1021,7 @@
   <div class="busy-card">
     <div class="spinner"></div>
     <div><div id="busyText">Elaborazione…</div><div class="bar"><i id="busyBar"></i></div></div>
+    <button class="btn ghost sm" id="busyStop" hidden>Interrompi</button>
   </div>
 </div>
 
@@ -1023,6 +1032,7 @@
 <script src="tools.js"></script>
 <script src="more.js"></script>
 <script src="suite.js"></script>
+<script src="select.js"></script>
 <script src="context.js"></script>
 </body>
 </html>
