@@ -504,17 +504,24 @@ def _codes(page, tables, said):
     from .document import _shown
     out = []
     for d in PG.seen(page):
-        r = _shown(page, d["rect"])
+        r, ink = _shown(page, d["rect"]), d.get("fill")
+        if not ink and d.get("color") and len(d["items"]) == 1 and d["items"][0][0] == "l" and r.width < 0.1:       # (a bar can be a thick line)
+            thick = min(d.get("width") or 1, 5) / 2
+            r, ink = r + (-thick, 0, thick, 0), d["color"]
         held = any(t.contains(r) and abs(r) < abs(t) * 0.2 for t in tables)
-        if not d.get("fill") or max(d["fill"]) > 0.4 or not held and not (r.height > 12 and r.width < r.height * 0.4):
+        if not ink or max(ink) > 0.4 or not held and not (r.height > 12 and r.width < r.height * 0.4):
             continue
         near, own = r + (-max(6, min(r.height * 0.2, 12)), -1, max(6, min(r.height * 0.2, 12)), 1), [r, len(d["items"]), abs(r), held]
         if len(out) > 300:
             return []
-        for q in [q for q in out if q[0].intersects(near) and (held or abs(q[0].y0 - r.y0) < 1 and abs(q[0].y1 - r.y1) < 1)]:
+        for q in [q for q in out if q[0].intersects(near) and (held or abs(q[0].y0 - r.y0) < 1 and (abs(q[0].y1 - r.y1) < 1 or abs(q[0].y1 - r.y1) < min(q[0].height, r.height) * 0.35))]:
             out.remove(q)
             own = [own[0] | q[0], own[1] + q[1], own[2] + q[2], held]
         out.append(own)
+    for one in out:                                 # (some bars go down between the figures under the others: these stay text)
+        under = [b.y0 for b in said if one[0].intersects(b)]
+        if under and one[1] > 14 and not one[3] and min(under) > one[0].y0 + one[0].height * 0.6:
+            one[0] = fitz.Rect(one[0].x0, one[0].y0, one[0].x1, min(under))
     return [r for r, n, ink, _ in out if n > 14 and min(r.width, r.height) >= 12 and ink > abs(r) * 0.15 and not any(r.intersects(b) for b in said)]
 
 

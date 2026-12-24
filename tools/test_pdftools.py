@@ -8529,6 +8529,105 @@ def t_title_under_the_columns():
     ok("tabellone: il titolo sta con il suo elenco", said[said.index("Marcatori") + 1].startswith("1. Youssef"), said)
 
 
+def t_signs_in_excel():
+    """The dots of a list written with a font of signs are dots in Excel too, not empty boxes."""
+    from engine import export
+    d = fitz.open()
+    page = d.new_page()
+    page.insert_text((60, 100), "Ingredienti", fontsize=11)
+    page.insert_font(fontname="F0", fontbuffer=fitz.Font("helv").buffer)
+    for k, t in enumerate(("500 g di farina", "320 ml di acqua")):
+        page.insert_text((60, 120 + k * 14), "\u2022", fontname="F0", fontsize=11)
+        page.insert_text((78, 120 + k * 14), t, fontsize=11)
+    was = page.get_text
+    page.get_text = lambda *a, **k: [(*w[:4], w[4].replace("\u2022", "\uf0b7"), *w[5:]) for w in was(*a, **k)] if a[:1] == ("words",) else was(*a, **k)
+    got = str(export._layout_rows(page, []))
+    ok("Excel: i punti di un elenco restano punti", "\u2022" in got and "\uf0b7" not in got, got)
+
+
+def t_long_name_near_its_amount():
+    """A small table without lines: the longest name nearly touches its first amount, that is in the cell of the amounts all the same."""
+    from engine import export
+    d = fitz.open()
+    page = d.new_page()
+    for k, row in enumerate((("Merce", "1753", "1761"), ("Mulo", "38", "44"), ("Tela, canna", "0,60", "0,75"), ("Sale, tomolo", "1,20", "1,90"))):
+        page.insert_text((60, 100 + k * 16), row[0], fontsize=9)
+        for x, t in zip((136, 166), row[1:]):
+            page.insert_text((x - fitz.get_text_length(t, fontsize=9), 100 + k * 16), t, fontsize=9)
+    got = [[v for v in r if v] for r in export._layout_rows(page, [])]
+    ok("Excel: l'importo vicino a un nome lungo ha la sua cella", got[-1] == ["Sale, tomolo", "1,20", "1,90"], got)
+
+
+def t_barcodes_in_word():
+    """The bars of a code in the frame of a label, some of them longer between the figures: a picture in Word, the
+    figures text; so are bars drawn as thick lines."""
+    from engine import layout
+    for thick in (False, True):
+        d = fitz.open()
+        page = d.new_page()
+        page.draw_rect((50, 40, 380, 200))
+        page.insert_text((62, 90), "Ornella Vaccaro", fontsize=15)
+        x = 220.0
+        for k in range(30):
+            wide = (1, 2, 3)[k * 7 % 3]
+            low = 170 if k in (0, 1, 14, 15, 28, 29) and not thick else 160
+            if thick:
+                page.draw_line((x + wide / 2, 130), (x + wide / 2, low), width=wide)
+            else:
+                page.draw_rect((x, 130, x + wide, low), color=None, fill=(0, 0, 0))
+            x += wide + 1.5
+        if not thick:
+            page.insert_text((230, 170), "001234", fontsize=9)
+            page.insert_text((280, 170), "567897", fontsize=9)
+        s = Session()
+        s.open_bytes(d.tobytes(), "a.pdf")
+        items = layout.page_items(s, 0)[0]
+        shots = [fitz.Rect(it["bbox"]) for it in items if it["kind"] == "image"]
+        ok("codice a barre in Word" + (", fatto di linee" if thick else ""), len(shots) == 1 and shots[0].width > 90 and 25 < shots[0].height < 36, [str(r) for r in shots])
+
+
+def t_dark_ticket():
+    """A dark ticket with a white box and a number in it: in Word the number keeps some white behind it."""
+    from docx import Document
+    from docx.oxml.ns import qn
+    from engine import export
+    d = fitz.open()
+    page = d.new_page(width=420, height=200)
+    page.draw_rect(page.rect, color=None, fill=(0.12, 0.16, 0.35))
+    page.insert_text((20, 40), "Notte bianca", fontsize=20, color=(1, 1, 1))
+    page.insert_text((20, 60), "sabato 27 luglio, ore 20:30", fontsize=11, color=(1, 1, 1))
+    page.draw_rect((300, 90, 405, 160), color=None, fill=(1, 1, 1))
+    page.insert_text((320, 150), "NB-0114-7731", fontsize=8)
+    s = Session()
+    s.open_bytes(d.tobytes(), "a.pdf")
+    export.to_docx(s, P("notte.docx"))
+    runs = [r for r in Document(P("notte.docx")).element.body.iter(qn("w:r")) if "0114" in "".join(t.text or "" for t in r.iter(qn("w:t")))]
+    light = [h.get(qn("w:fill")) for r in runs for h in r.iter(qn("w:shd"))]
+    ok("biglietto scuro: il numero nel riquadro bianco si legge", runs and light[:1] and light[0].upper() == "FFFFFF", light)
+
+
+def t_long_title_near_the_heads():
+    """A long title just over the names of the columns: the names stay in the table (they were lost in Excel)."""
+    from openpyxl import load_workbook
+    from engine import export
+    d = fitz.open()
+    page = d.new_page()
+    page.insert_text((40, 60), "Partitario dei fornitori, gennaio e febbraio 2030", fontsize=13, fontname="hebo")
+    rows = [("Data", "Fornitore", "Gennaio", "Febbraio"), ("07/01/30", "Molino Tandoi", "2.310,00", "12,50"), ("15/01/30", "Dileo", "418,50", "418,50"),
+            ("02/02/30", "Energia Sud", "77,10", "1.206,33"), ("Totali", "", "2.805,60", "1.637,33")]
+    for k, row in enumerate(rows):
+        y = 72 + k * 14
+        for x, word in zip((42, 130, 250, 340), row):
+            page.insert_text((x, y), word, fontsize=9, fontname="hebo" if k in (0, 4) else "helv")
+        for x0, x1 in ((40, 125), (125, 245), (245, 335), (335, 420)):
+            page.draw_rect((x0, y + 3.5, x1, y + 4), color=None, fill=(0.5, 0.5, 0.5))
+    s = Session()
+    s.open_bytes(d.tobytes(), "a.pdf")
+    export.to_xlsx(s, P("partitario.xlsx"))
+    said = [[c.value for c in r] for r in load_workbook(P("partitario.xlsx")).active.iter_rows()]
+    ok("Excel: i nomi delle colonne sotto un titolo lungo", ["Data", "Fornitore", "Gennaio", "Febbraio"] in said, said)
+
+
 def t_gray_form_and_heads():
     """A form in black and white has no colours in its fields; the names of the columns are not titles."""
     d = fitz.open()
@@ -9883,6 +9982,11 @@ for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conver
               ("migliaia con la virgola", t_thousands_with_a_comma),
               ("schede con una figura rientrata e IBAN", t_cards_with_a_picture_set_in),
               ("scontrino in Excel", t_receipt_in_excel),
+         ("titolo lungo sopra le colonne", t_long_title_near_the_heads),
+         ("biglietto scuro in Word", t_dark_ticket),
+         ("nome lungo e importo in Excel", t_long_name_near_its_amount),
+         ("codici a barre in Word", t_barcodes_in_word),
+         ("segni di un elenco in Excel", t_signs_in_excel),
          ("titolo sotto le colonne", t_title_under_the_columns),
          ("importi tra parentesi e prezzo di una scheda", t_small_amounts_in_brackets_and_price),
          ("parola sotto la lettera grande", t_last_word_under_the_initial),

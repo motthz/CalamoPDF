@@ -803,9 +803,12 @@ def _ruled(page, drawn, found):
         for w in sorted(near, key=lambda w: -w[3]):
             if head and min(q[1] for q in head) - w[3] > (w[3] - w[1]) * 0.35:
                 break
-            if head and w[3] < min(q[1] for q in head) + 1 and w[3] - w[1] > max(q[3] - q[1] for q in head) * 1.1 and sum(map(bool, each(head))) > 1 \
-                    and sum(map(bool, each([q for q in near if abs(q[3] - w[3]) < 1]))) < 2:
-                break                               # (the title of the table, close to its first row)
+            level = sorted(q for q in near if abs(q[3] - w[3]) < 1)
+            if head and w[3] < min(q[1] for q in head) + max((w[3] - w[1]) * 0.35, 1) and sum(map(bool, each(head))) > 1:
+                phrase = all(q[0] - p[2] < (w[3] - w[1]) * 0.5 for p, q in zip(level, level[1:]))
+                across = phrase and sum(map(len, each(level))) < len(level) and sum(map(len, each(head))) == len(head)
+                if across or w[3] - w[1] > max(q[3] - q[1] for q in head) * 1.1 and (phrase or sum(map(bool, each(level))) < 2):
+                    break                           # (the title of the table, close to its first row)
             head.append(w)
         on = each(head)
         if head and levels[0] - max(w[3] for w in head) < tall * 0.7 and sum(map(len, on)) == len(head) and sum(map(bool, on)) > max(len(cols) * 0.5, 1) and _set_alike(on, rows, words):

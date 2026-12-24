@@ -1855,7 +1855,7 @@ def _cell(v):
 def _layout_rows(page, ink_lines):
     """No ruled tables: rebuild a grid from word positions."""
     ups = LK.powers(page)
-    words = [(*w[:4], ups.get(w[4], w[4]), *w[5:]) for w in page.get_text("words")]
+    words = [(*w[:4], ups.get(w[4]) or "".join(LK.SIGNS.get(c, c) for c in w[4]), *w[5:]) for w in page.get_text("words")]        # (the dot of a list, in a font of signs)
     for l in (l for b in PG.together(page.get_text("rawdict", flags=LK.FLAGS))["blocks"] for l in b.get("lines", []) if l.get("wide") and l["dir"][0] > 0.99):
         box, own = fitz.Rect(l["bbox"]), [[]]       # (set wide, "T I T L E": a word is one)
         for c in (c for s in l["spans"] for c in s["chars"]):
@@ -1928,7 +1928,7 @@ def _layout_rows(page, ink_lines):
     # (what there is in 100 g and in a portion, near to each other: "1,6 g   0,6 g")
     both = lambda p, w: re.fullmatch(r"g|mg|kg|ml|cl|kcal|kJ|%|\u20ac|mm|cm|m", p[4]) and re.match(r"\d", w[4])           # noqa: E731
 
-    def divide(row, starts=(), cuts=()):
+    def divide(row, starts=(), cuts=(), ends=()):
         gaps = [q[0] - p[2] for p, q in zip(row, row[1:])]
         if len(row) > 4 and max(gaps) < min(gaps) * 1.15 and (sum(w[4].islower() for w in row) > len(row) * 0.6
                                                               or len(row) > 9 and sum(bool(re.search(r"[a-zà-ÿ]{4}", w[4])) for w in row) > 2):
@@ -1944,7 +1944,8 @@ def _layout_rows(page, ink_lines):
             if phone(cells[-1][-1], w) or gap < letter * 1.4:
                 cells[-1].append(w)
             elif gap > h * 1.2 or gap > h * 0.4 and not (prose and all(gap * 0.65 < q for q in gaps[max(k - 1, 0):k] * (len(cells[-1]) > 1) + gaps[k + 1:k + 2]) and gap < 1.3 * max([gaps[max(k - 1, 0)], *gaps[k + 1:k + 2]])) and sum(abs(x - w[0]) < 1.5 for x in starts) > 1 \
-                    or gap > h * 0.4 and (amount(w) and amount(cells[-1][-1]) or len(row) < 13 and len(cells[-1]) > 1 and re.search(r"\d$", cells[-1][-2][4]) and both(cells[-1][-1], w) or sum(cells[-1][-1][2] < x < w[0] for x in cuts) > 1):
+                    or gap > h * 0.4 and (amount(w) and amount(cells[-1][-1]) or len(row) < 13 and len(cells[-1]) > 1 and re.search(r"\d$", cells[-1][-2][4]) and both(cells[-1][-1], w) or sum(cells[-1][-1][2] < x < w[0] for x in cuts) > 1
+                                       or amount(w) and re.search(r"[^\W\d]{3}$", cells[-1][-1][4]) and sum(abs(e - w[2]) < 0.6 and s > cells[-1][-1][2] for s, e in ends) > 1):
                 cells.append([w])
             else:
                 cells[-1].append(w)
@@ -1953,8 +1954,10 @@ def _layout_rows(page, ink_lines):
     # (and where, in three rows or more, a word begins after a gap that is no space: lists close to each other, their numbers on the right)
     gapped = [q[0] for row in rows for p, q in zip(row, row[1:]) if q[0] - p[2] > max(q[3] - q[1], 4) * 0.8 and re.search(r"\d[%€]?$", p[4]) and q[4][:1].isalpha()]
     starts += [x for x in gapped if sum(abs(x - o) < 1 for o in gapped) > 2]
+    # (the first of the amounts of a row, near to a long name: it ends where those above it do)
+    ends = [(c[0][0], c[0][2]) for row in rows for c in divide(row)[1:] if len(c) == 1 and amount(c[0])]
     cuts = [(p[-1][2] + q[0][0]) / 2 for row in rows for c in [divide(row)] for p, q in zip(c, c[1:]) if amount(p[-1]) and amount(q[0])]       # between two columns of numbers
-    grid = [[(c[0][0], c[-1][2], LK.shown(" ".join(x[4] for x in c))) for c in divide(row, starts, cuts)] for row in rows]
+    grid = [[(c[0][0], c[-1][2], LK.shown(" ".join(x[4] for x in c))) for c in divide(row, starts, cuts, ends)] for row in rows]
     # (some short words in large letters, near to each other, and under each what it is: "20 min", "facile" over "tempo", "difficoltà")
     for k, row in enumerate(rows):
         for near in (grid[k - 1] if k else (), grid[k + 1] if k + 1 < len(grid) else ()):

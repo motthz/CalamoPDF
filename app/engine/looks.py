@@ -242,6 +242,7 @@ def page_lines(page):
     if areas or any(pale(s) for b in text for l in b.get("lines", []) for s in l["spans"]):      # what is really seen: an area may be cut or covered
         pix = page.get_pixmap(dpi=108, alpha=False, colorspace=fitz.csRGB)
         seen = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, 3)
+    night = seen is not None and all(max(seen[y, x]) < 130 for y in (2, -3) for x in (2, -3))        # (a sheet coloured dark)
     for b in text:
         for l in b.get("lines", []):
             box = _shown(page, l["bbox"])
@@ -262,12 +263,17 @@ def page_lines(page):
                 part = seen[max(int(box.y0 * 1.5), 0):int(box.y1 * 1.5) + 1, max(int(box.x0 * 1.5), 0):int(box.x1 * 1.5) + 1].reshape(-1, 3)
                 dark = tuple(float(round(v / 255, 2)) for v in np.median(part, 0)) if len(part) else None
                 dark = dark if dark and max(dark) < 0.8 or dark and min(dark) < 0.5 else None
+            elif night and max(max(s["color"] >> 16, s["color"] >> 8 & 255, s["color"] & 255) for _, _, s, _ in chars) < 130:
+                # dark words in a light box of a dark sheet: without the light they would not be seen
+                part = seen[max(int(box.y0 * 1.5), 0):int(box.y1 * 1.5) + 1, max(int(box.x0 * 1.5), 0):int(box.x1 * 1.5) + 1].reshape(-1, 3)
+                light = tuple(float(round(v / 255, 2)) for v in np.median(part, 0)) if len(part) else (0,)
+                dark = light if min(light) > 0.6 else None
             for c, r, s, base in chars:
                 x, k = (r.x0 + r.x1) / 2, s["size"]
                 on = [(q.y0 + q.y1) / 2 - base for q, _ in near if q.x0 - 0.5 <= x <= q.x1 + 0.5]
                 under = [color for q, color in behind if q.x0 <= x <= q.x1 and q.y0 <= base - k * 0.3 <= q.y1]
                 shade = _behind(seen, r, under) if under else None
-                shade = dark if shade is None and dark and pale(s) else shade
+                shade = dark if shade is None and dark and (pale(s) or min(dark) > 0.6) else shade
                 done.append((c, r, s, (any(-0.02 * k < y < 0.33 * k for y in on), any(-0.45 * k < y < -0.12 * k for y in on), shade)))
             out.append({"bbox": box, "chars": done})
             shade = done[0][3][2]
