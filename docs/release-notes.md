@@ -146,6 +146,7 @@
 - **Schede di lavoro e annunci**: in Word i nomi dei dati tengono il loro fondo colorato, i controlli affiancati restano ciascuno sulla sua riga di puntini e i paragrafi giustificati di una colonna non sporgono; la riga al piede di un annuncio non diventa un campo.
 - **Orari e totali**: i giorni e le ore di uno sportello restano nella loro riga anche dopo una modifica, e la casella lasciata vuota in una riga di totali non diventa più un campo da compilare
 - **Referti, verifiche e programmi**: la striscia colorata con il nome di un gruppo di righe («Emocromo») è una riga della tabella in Word e in Excel; la frase da completare sotto una domanda, e l'ora e il luogo in grigio sotto un appuntamento, restano a capo
+- **Lettere e conteggi**: in Word il destinatario di una lettera resta a destra anche quando è scritto più in basso del mittente; due tabelle affiancate con un titolo ciascuna si leggono una dopo l'altra
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

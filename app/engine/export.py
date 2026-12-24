@@ -1339,7 +1339,7 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
     items = _one_row(_side_by_side(items))
     tall = [it["bbox"] for it in items if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"]))]
     columns = [(q[0], q[2]) for q in tall if q[0] - left > 20 and q[2] - q[0] < usable * 0.6
-               and any(p[2] < q[0] + 3 and p[2] - p[0] > (q[2] - q[0]) * 0.6 for p in tall)]        # (else who a letter is for, or who signs it)
+               and any(p[2] < q[0] + 3 and p[2] - p[0] > (q[2] - q[0]) * 0.6 and p[3] > q[1] for p in tall)]        # (else who a letter is for, lower than who sends it, or who signs it)
     edges = [q[0][2] for q in (_ends(it["block"]["lines"]) for it in items if it["kind"] == "text") if len(q) > 2 and _set(q) == "justify"]
     pairs = [q[0] for q in (_ends(it["block"]["lines"]) for it in items if it["kind"] == "text") if len(q) == 2 and abs(q[0][0] - q[1][0]) < 1 and q[0][2] - q[0][0] > 20 * (q[0][3] - q[0][1])]
     edges += [p[2] for p in pairs if sum(abs(p[2] - q[2]) < 0.3 and abs(p[0] - q[0]) < 1 for q in pairs) > 2]       # (three of two lines that end together)

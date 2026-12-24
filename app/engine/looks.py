@@ -1546,7 +1546,8 @@ def _grids(page):
         a, few = fitz.Rect(t.bbox), 3
         if any(b.x0 > a.x1 - 1 or b.x1 < a.x0 + 1 for b in (fitz.Rect(o.bbox) for o in tables) if min(a.y1, b.y1) - max(a.y0, b.y0) > min(a.height, b.height) * 0.5):
             most, few = max(most, 2), 2             # (else its rows and those of the other would be one)
-        if len(cells) > 2 and len(cells[0]) > 2 and None in cells[0]:       # a form: its rows of three cells or more, with one of some lines
+        titled = few == 2 and len(cells) > 2 and cells[0][0] and len(cells[0]) > 1 and not any(cells[0][1:]) and all(all(r) for r in cells[1:])       # (its name over all its columns)
+        if len(cells) > 2 and len(cells[0]) > 2 and None in cells[0] and not titled:       # a form: its rows of three cells or more, with one of some lines
             for r in cells:
                 own = [c for c in r if c]
                 if sum(bool(c["text"]) for c in own) > 2 and not any("\n" in c["joins"] and len({round(l[0][1].x0) for l in c["lines"]}) < 2 for c in own) and (1 < max(len(c["lines"]) for c in own) < 5 or uneven(own)) and max(c["bbox"].y1 for c in own) - min(c["bbox"].y1 for c in own) < 2:
@@ -1569,7 +1570,7 @@ def _grids(page):
                         at.append(box)
                 out.append((fitz.Rect(c["bbox"]), [(b, x, True) for b, x in zip(at, lines)] if len(at) == len(lines) else [(fitz.Rect(c["bbox"]), x, False) for x in lines]))
             continue
-        if len(cells) < 3 or len(cells[0]) < few or None in cells[0] or not (1 < most < 5 or most == 1 and any(uneven([c for c in r if c]) for r in cells)):
+        if len(cells) < 3 or len(cells[0]) < few or None in cells[0] and not titled or not (1 < most < 5 or most == 1 and any(uneven([c for c in r if c]) for r in cells)):
             continue
         rows = []
         for r in cells:
