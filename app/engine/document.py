@@ -536,7 +536,14 @@ def _other_box(page, b):
     if not 1 < len(ls) < 12 or page.rotation or any(l["dir"][0] < 0.99 for l in ls):
         return [b]
     if max(l["bbox"][3] for l in ls) - min(l["bbox"][3] for l in ls) < 2:
-        return [b]                                  # (the cells of a row)
+        # the cells of a row: but what is written in cards side by side, with a space between them, is of each card
+        cards = sorted({tuple(round(v, 1) for v in r) for r in (_shown(page, d["rect"]) for d in PG.seen(page))
+                        if r.width > 60 and r.height > 2.5 * (ls[0]["bbox"][3] - ls[0]["bbox"][1]) and r.width < page.rect.width * 0.5})
+        its = [next((r for r in cards if r[0] - 1 < l["bbox"][0] and l["bbox"][2] < r[2] + 1 and r[1] < (l["bbox"][1] + l["bbox"][3]) / 2 < r[3]), None) for l in ls]
+        if None in its or any(p != q and p[2] + 3 > q[0] and q[2] + 3 > p[0] for p in its for q in its):
+            return [b]
+        return [dict(b, lines=g, bbox=(min(l["bbox"][0] for l in g), min(l["bbox"][1] for l in g), max(l["bbox"][2] for l in g), max(l["bbox"][3] for l in g)))
+                for g in ([l for l, r in zip(ls, its) if r == c] for c in dict.fromkeys(its))]
     x0, x1 = min(l["bbox"][0] for l in ls), max(l["bbox"][2] for l in ls)
     for d in PG.seen(page):
         r = _shown(page, d["rect"])
@@ -1829,6 +1836,12 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             return "center"
         if q.x0 > W * 0.2 and mid(q) < 4 and any(mid(r) < 4 for r in near) and sum(abs(r.x0 - q.x0) < 3 for r in texts) == 2:
             return "center"                                 # (a title and what is under it, as long as each other by chance)
+        # at the right of its card, as far from its edge as the other texts of it are from the left one (a price)
+        for r in (_shown(page, d["rect"]) for d in PG.seen(page)):
+            if r.contains(q) and 80 < r.width < W * 0.6 and r.height > q.height * 2.5 and 3 < r.x1 - q.x1 < 24 and q.x0 - r.x0 > r.width * 0.45:
+                own = [t for t in texts if r.contains(t) and (t.y0 > q.y0 + 1 or t.y0 < q.y0 - 1)]
+                if len(own) > 1 and abs(min(t.x0 for t in own) - r.x0 - r.x1 + q.x1) < 1.2 and not any(by(t.x0, q.x0) for t in own):
+                    return "right"
         # in the middle of its cell, under a word as long as it is
         sides = [x for x, y0, y1 in PG.bars(page) if y0 < (q.y0 + q.y1) / 2 < y1]
         a, z = max((x for x in sides if x < q.x0 + 1), default=None), min((x for x in sides if x > q.x1 - 1), default=None)

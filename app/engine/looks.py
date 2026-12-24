@@ -3,6 +3,7 @@ and colour, the line under or through it and the colour behind it (which in a PD
 the cells of the tables, the order in which the page is read."""
 import copy
 import itertools
+import math
 import re
 from collections import Counter
 
@@ -354,7 +355,7 @@ def blanks(page, lines, taken):
                     out.append((fitz.Rect(r), {"text": "", "rule": fitz.Rect(r)}))
                 continue
         # (nor is it one after the words of the panel beside)
-        row = [l for l in lines if not (cell and r.x0 - l["bbox"].x1 > 14) and l["bbox"].y0 + l["bbox"].height * 0.6 < r.y0 < l["bbox"].y1 + 2 and any(c[0].strip() for c in l["chars"][:3])]
+        row = [l for l in lines if not (cell and r.x0 - l["bbox"].x1 > 14) and l["bbox"].y0 + l["bbox"].height * 0.6 < r.y0 < l["bbox"].y1 + 2 and any(c[0].strip() for c in l["chars"])]
         words = [[c[1] for c in l["chars"] if not c[0].isspace()] for l in row]
         if any(q.x0 < r.x1 - 1 and q.x1 > r.x0 + 1 for some in words for q in some):
             continue
@@ -1416,6 +1417,15 @@ def reading_order(items, box, tall):
             line = min(box(i)[3] - box(i)[1] for i in group)
             if level < len(group) * 0.5 and sum(box(i)[3] - box(i)[1] > line * 1.6 for i in group) > len(group) * 0.4:
                 return sides[at[0]], [i for a in at[1:] for i in sides[a]]
+        # some names on a row, and under each what it is the name of, in some lines (what is fine, and what is not)
+        heads = [i for i in group if abs(box(i)[1] - box(group[0])[1]) < 2]
+        if 1 < len(heads) < 5 and len(group) == 2 * len(heads):
+            line, heads = min(box(i)[3] - box(i)[1] for i in group), sorted(heads, key=lambda i: box(i)[0])
+            under = sorted((i for i in group if not any(i is h for h in heads)), key=lambda i: box(i)[0])
+            right = [box(h)[0] for h in heads[1:]] + [math.inf]
+            if all(-2 < box(u)[0] - box(h)[0] < 20 and max(box(u)[2], box(h)[2]) < x - 4 and box(h)[3] - box(h)[1] < line * 1.6 and box(u)[3] - box(u)[1] > line * 1.55
+                   and abs(box(u)[1] - box(under[0])[1]) < 2 and box(u)[1] > box(h)[3] - 2 for h, u, x in zip(heads, under, right)):
+                return [heads[0], under[0]], heads[1:] + under[1:]
         reach = None
         for it in sorted(group, key=lambda it: box(it)[0]):
             x0, x1 = box(it)[0], box(it)[2]
@@ -1526,6 +1536,20 @@ def by_cards(page, items, box, tall, sides=None):
             if len(head) > 2 and r.y0 - box(name)[3] < 6 and abs(box(name)[0] - sides[0]) < 3 and all(it is name or box(it)[3] < box(name)[1] + 1 for it in head):
                 head, rest = [it for it in head if it is not name], [name, *rest]
             return by_cards(page, head, box, tall, sides) + by_cards(page, rest, box, tall, sides)
+    # two columns whose parts have a line under their name, as wide as the column, not all at the same heights (a menu)
+    lines = [r for r in (d["rect"] for d in PG.seen(page) if d["rect"].height < 3) if (x1 - x0) * 0.3 < r.width < (x1 - x0) * 0.52]
+    one, two = [r for r in lines if abs(r.x0 - x0) < 4], [r for r in lines if abs(r.x1 - x1) < 4]
+    if min(len(one), len(two)) > 1 and max(r.x1 for r in one) < min(r.x0 for r in two) - 4 and max(r.x1 for r in one) - min(r.x1 for r in one) < 2 and max(r.x0 for r in two) - min(r.x0 for r in two) < 2 \
+            and any(all(abs(r.y0 - q.y0) > 3 for q in other) for some, other in ((one, two), (two, one)) for r in some):
+        top, a, b = min(r.y0 for r in one + two), one[0].x1, two[0].x0
+        cross = [it for it in items if box(it)[0] < a - 5 and box(it)[2] > b + 5]
+        low = min((box(it)[1] for it in cross if box(it)[1] > top), default=math.inf)
+        over = [it for it in items if box(it)[3] < top - 6]
+        under = [it for it in items if box(it)[1] >= low - 1]
+        sides_ = [[it for it in items if test(it) and not any(it is q for q in over + under)] for test in (lambda it: box(it)[2] < b - 2, lambda it: box(it)[0] > a + 2)]
+        if all(len(s) > 3 for s in sides_) and len(over) + len(under) + sum(map(len, sides_)) == len(items):
+            return [it for part, f in ((over, by_cards), (sides_[0], None), (sides_[1], None), (under, by_cards)) if part
+                    for it in (f(page, part, box, tall, sides) if f else reading_order(part, box, tall))]
     # two columns with a line between them
     seen = [d["rect"] for d in PG.seen(page)]
     for r in (r for r in seen if r.width < 3 and r.height > 60 and x0 + 40 < r.x0 < x1 - 40):
@@ -1562,6 +1586,18 @@ def by_cards(page, items, box, tall, sides=None):
                 cards.append((r, own))
     held = {id(it) for _, own in cards for it in own}
     rows = [box(it) for it in items if id(it) not in held]
+    # the coloured strip down one side of a curriculum: all it says, and then what is beside it, though some lines of the two are level by chance
+    for r, own in cards:
+        level = sum(any(abs(box(it)[3] - q[3]) < 1.5 for q in rows) for it in own)
+        over, under = [it for it in items if box(it)[3] < r.y0 + 2], [it for it in items if box(it)[1] > r.y1 - 2]
+        beside = [it for it in items if id(it) not in held and box(it)[3] >= r.y0 + 2 and box(it)[1] <= r.y1 - 2]
+        line = min(box(it)[3] - box(it)[1] for it in own)
+        whole = sum(box(it)[3] - box(it)[1] > line * 1.7 for it in own) > 2 or len(own) > 2 and min(box(it)[3] - box(it)[1] for it in own) > 1.7 * min(box(it)[3] - box(it)[1] for it in items)
+        begin = sum(any(abs(box(it)[1] - q[1]) < 1.5 for q in rows) for it in own)          # (as the rows of a table do)
+        if (len(own) > 5 and 1 < level < len(own) * 0.4 or whole and level > 1 and begin <= len(own) * 0.3) and r.width < (x1 - x0) * 0.45 and len(over) + len(under) + len(beside) + len(own) == len(items) and len(beside) > max(3, 4 * len(under)) \
+                and (all(box(it)[0] > r.x1 for it in beside) or all(box(it)[2] < r.x0 for it in beside)):
+            two = (own, beside) if box(beside[0])[0] > r.x1 else (beside, own)
+            return [it for part in (over, *two, under) if part for it in (reading_order(part, box, tall) if part is own else by_cards(page, part, box, tall, sides))]
     cards = [(r, own) for r, own in cards if sum(any(abs(box(it)[3] - q[3]) < 1.5 for q in rows) for it in own) < 2]
     held = {id(it) for _, own in cards for it in own}
     # a row of boxes, with nothing else on it (the days of a week): one after the other, and then what is under them

@@ -7967,6 +7967,107 @@ def t_total_over_two_boxes_and_long_item():
     ok("la voce lunga di un elenco resta sotto le altre", at and abs(at[0] - 108) < 1, at)
 
 
+def t_side_strip_prices_and_blanks():
+    """The coloured strip down the side of a curriculum is read by itself, the prices at the right of some cards keep
+    their size when translated, and the lines to write on stay in Word after the words that ask for them."""
+    d = fitz.open()
+    page = d.new_page(width=594.96, height=841.92)
+    page.draw_rect((48, 45, 175.5, 258), color=None, fill=(0.12, 0.16, 0.23))
+    for y, lines in ((63, ("Contatti", "via Mazzini 14, Matera", "347 000 5521", "samira@example.it")), (118, ("Lingue", "Italiano: madrelingua", "Arabo: ottimo", "Inglese: buono")),
+                     (172, ("Strumenti", "AutoCAD, Revit", "QGIS", "Pacchetto Office")), (227, ("Patente", "B, automunita"))):
+        for k, t in enumerate(lines):
+            page.insert_text((57, y + 11 * k), t, fontname="helv" if k else "hebo", fontsize=9, color=(1, 1, 1))
+    for y, t, size in ((62, "Samira Di Lucca", 18), (74, "Geometra, 9 anni di esperienza", 9), (96, "Esperienza", 11.5), (111, "Studio Tecnico Andriulli, Matera", 9), (124, "rilievi e pratiche catastali per 140 immobili", 9),
+                       (135, "contabilità di tre cantieri pubblici", 9), (151, "Edilscavi Bradano, Irsina", 9), (164, "assistente di cantiere", 9), (175, "rapporti con i fornitori", 9),
+                       (194, "Studi", 11.5), (209, "Diploma di geometra", 9), (220, "Votazione 94/100; progetto sul recupero dei Sassi.", 9), (238.5, "Altro", 11.5), (253, "Corso sulla sicurezza di 120 ore.", 9)):
+        page.insert_text((200 if t[:2] in ("ri", "co", "as", "ra") else 188, y), t, fontname="hebo" if size > 10 else "helv", fontsize=size)
+    for y, t in ((111, "2023 - oggi"), (151, "2019 - 2023"), (209, "2018")):
+        page.insert_text((547 - fitz.get_text_length(t, "helv", 9), y), t, fontsize=9)
+    s = Session()
+    s.open_bytes(d.tobytes(), "curriculum.pdf")
+    s.export_text(P("curriculum.txt"))
+    said = open(P("curriculum.txt"), encoding="utf-8").read()
+    ok("la colonna colorata di un curriculum si legge da sola", 0 < said.find("Contatti") < said.find("Lingue") < said.find("automunita") < said.find("Samira Di Lucca") < said.find("Esperienza") < said.find("Altro"), said)
+    d = fitz.open()
+    page = d.new_page(width=594.96, height=841.92)
+    for k, (name, lines, price) in enumerate((("Fotografia", ("Mercoledì, 20:30", "10 incontri dal 7 marzo", "Serve una macchina digitale."), "\u20ac 120"), ("Scacchi", ("Venerdì, 17:00", "Tutto l'anno", "Dai 7 anni in su."), "gratis"),
+                                              ("Cucito", ("Giovedì, 16:00", "6 incontri dall'8 marzo", "Macchine a disposizione."), "\u20ac 80"))):
+        x = 48 + 169 * k
+        page.draw_rect((x, 149, x + 161, 220), color=(0.8, 0.84, 0.88), width=0.75)
+        font = fitz.Font("hebo")
+        w = fitz.TextWriter(page.rect)
+        w.append((x + 153 - font.text_length(price, 10), 211), price, font=font, fontsize=10)
+        w.write_text(page)
+        page.insert_text((x + 8, 166), name, fontname="hebo", fontsize=11)
+        for n, t in enumerate(lines):
+            page.insert_text((x + 8, 177 + 11.25 * n), t, fontsize=10)
+    s = Session()
+    s.open_bytes(d.tobytes(), "corsi.pdf")
+    longer = {"Fotografia": "Fotografieren", "10 incontri dal": "10 Kurstreffen ab dem", "gratis": "kostenlos"}
+
+    def german(texts, to):
+        for a, b in longer.items():
+            texts = [t.replace(a, b) for t in texts]
+        return texts
+    s.translate_into("de", german)
+    sizes = {q["text"].strip(): (round(q["size"], 1), round(q["bbox"][2])) for b in s.doc[0].get_text("dict")["blocks"] for l in b.get("lines", []) for q in l["spans"]}
+    ok("i prezzi nei riquadri restano grandi e a destra", sizes.get("\u20ac 120") == (10, 201) and sizes.get("kostenlos", (0, 0))[0] == 10 and abs(sizes["kostenlos"][1] - 370) < 2, sizes)
+    d = fitz.open()
+    page = d.new_page(width=594.96, height=841.92)
+    for y, t in ((154, "[ ] nessuna richiesta particolare"), (168, "[ ] senza carne di maiale"), (182, "[ ] allergia (allegare il certificato): "), (290, "Data ")):
+        page.insert_text((56, y), t, fontsize=10)
+    page.insert_text((140, 290), "\xa0\xa0\xa0\xa0Firma del genitore ", fontsize=10)
+    end = 56 + fitz.get_text_length("[ ] allergia (allegare il certificato):", "helv", 10)
+    sign = page.search_for("genitore")[0].x1 + 3
+    for x0, x1, y in ((end - 0.8, end + 130, 184.5), (81, 139, 292.5), (sign, sign + 140, 292.5)):
+        page.draw_rect((x0, y, x1, y + 0.75), color=None, fill=(0, 0, 0))
+    s = Session()
+    s.open_bytes(d.tobytes(), "mensa.pdf")
+    from docx import Document
+
+    from engine import export
+    export.to_docx(s, P("mensa.docx"))
+    said = "\n".join(p.text for p in Document(P("mensa.docx")).paragraphs)
+    ok("le righe da compilare restano in Word", "certificato): ___" in said.replace("\t", " ") and "genitore ___" in said.replace("\t", " "), said)
+
+
+def t_menu_with_lines_under_the_names():
+    """A menu in two columns, a line under the name of each part: one column after the other. So are two names on a row,
+    each over what it says."""
+    d = fitz.open()
+    page = d.new_page(width=594.96, height=841.92)
+    page.insert_text((48, 60), "Trattoria del Porto", fontname="hebo", fontsize=16)
+    red = (0.5, 0.11, 0.11)
+    for x, w, parts in ((48, 243, ((112, "Antipasti", (("Cruschi e caciocavallo", "7,00"), ("Alici marinate", "8,50"))), (164, "Primi", (("Cavatelli con cime di rapa", "10,00"), ("Lagane e ceci", "9,00"))))),
+                        (303, 243, ((112, "Secondi", (("Baccala alla lucana", "15,00"), ("Agnello al forno", "16,50"))), (158, "Contorni", (("Cicoria ripassata", "5,00"),)), (191, "Dolci", (("Crostata di fichi", "5,50"), ("Sorbetto al limone", "4,00")))))):
+        for y, name, rows in parts:
+            page.insert_text((x, y), name, fontname="hebo", fontsize=11, color=red)
+            page.draw_rect((x, y + 5, x + w, y + 5.75), color=None, fill=red)
+            for k, (dish, price) in enumerate(rows):
+                page.insert_text((x, y + 17 + 13 * k), dish, fontsize=9)
+                page.insert_text((x + w - fitz.get_text_length(price, "hebo", 9), y + 17 + 13 * k), price, fontname="hebo", fontsize=9)
+    page.insert_text((48, 260), "Coperto 2,00 euro. Per gli allergeni chiedere al personale il registro, che si trova sempre alla cassa del locale.", fontsize=9)
+    s = Session()
+    s.open_bytes(d.tobytes(), "menu.pdf")
+    s.export_text(P("menu.txt"))
+    said = open(P("menu.txt"), encoding="utf-8").read()
+    at = [said.find(t) for t in ("Trattoria", "Antipasti", "Alici", "Primi", "Lagane", "Secondi", "Contorni", "Dolci", "Sorbetto", "Coperto")]
+    ok("il menu con una riga sotto ogni nome si legge a colonne", min(at) >= 0 and at == sorted(at), said)
+    d = fitz.open()
+    page = d.new_page(width=594.96, height=841.92)
+    page.insert_text((48, 60), "Casa in vendita a Maratea", fontname="hebo", fontsize=16)
+    for x, name, lines in ((48, "Descrizione", ("Trilocale al secondo piano, con", "vista sul mare e due balconi.")), (310, "Dotazioni", ("Riscaldamento autonomo, cantina", "e posto auto coperto."))):
+        page.insert_text((x, 110), name, fontname="hebo", fontsize=11)
+        for k, t in enumerate(lines):
+            page.insert_text((x, 126 + 12 * k), t, fontsize=9.5)
+    s = Session()
+    s.open_bytes(d.tobytes(), "casa.pdf")
+    s.export_text(P("casa.txt"))
+    said = open(P("casa.txt"), encoding="utf-8").read()
+    at = [said.find(t) for t in ("Casa", "Descrizione", "Trilocale", "Dotazioni", "Riscaldamento")]
+    ok("due titoli affiancati, ognuno col suo testo", min(at) >= 0 and at == sorted(at), said)
+
+
 def t_gray_form_and_heads():
     """A form in black and white has no colours in its fields; the names of the columns are not titles."""
     d = fitz.open()
@@ -9312,7 +9413,7 @@ for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conver
          ("un elenco con le righe sotto", t_list_with_lines_under),
          ("tabella a sezioni e vero o falso", t_table_in_parts_and_true_or_false),
          ("soci in tre colonne", t_members_in_three_columns),
-             ("tagliando e titolo vicino", t_ticket_stub_and_near_title), ("rendiconto a parti colorate", t_accounts_with_coloured_parts), ("Excel: righe vicine alla tabella", t_excel_keeps_the_rows_near_a_table), ("cerchietti in una tabella", t_small_circles_in_a_table), ("menu, curriculum e avviso in ordine", t_reading_order_of_a_menu_and_a_curriculum), ("giorno sopra le sue ore", t_name_of_a_part_with_a_space_on_the_side), ("totale sopra due riquadri e voce lunga", t_total_over_two_boxes_and_long_item),
+             ("tagliando e titolo vicino", t_ticket_stub_and_near_title), ("rendiconto a parti colorate", t_accounts_with_coloured_parts), ("Excel: righe vicine alla tabella", t_excel_keeps_the_rows_near_a_table), ("cerchietti in una tabella", t_small_circles_in_a_table), ("menu, curriculum e avviso in ordine", t_reading_order_of_a_menu_and_a_curriculum), ("giorno sopra le sue ore", t_name_of_a_part_with_a_space_on_the_side), ("totale sopra due riquadri e voce lunga", t_total_over_two_boxes_and_long_item), ("colonna laterale, prezzi e righe da compilare", t_side_strip_prices_and_blanks), ("menu con le righe sotto i nomi", t_menu_with_lines_under_the_names),
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ("modulo in grigio", t_gray_form_and_heads), ("caselle spuntate", t_ticked_boxes), ("altri programmi", t_other_makers), ("atto giudiziario e pagina web", t_court_act_and_web_page), ("questionario", t_questionnaire), ("riquadri, nomi e dizionario", t_cards_names_and_dictionary), ("estratto conto", t_bank_statement), ("nome di colonna in verticale", t_name_of_a_column_written_upwards), ("due lingue e righe di puntini", t_two_languages_and_dotted_lines), ("programma su due colori", t_programme_on_two_colours), ("modello di pagamento e tasti", t_tax_form_and_keys), ("referto e articolo scientifico", t_laboratory_report_and_paper), ("righe lunghe e margine destro", t_long_lines_and_right_margins), ("pagina di un libro", t_page_of_a_book), ("comunicato stampa e rendiconto", t_press_release_and_accounts), ("circolare e fattura estera", t_school_notice_and_foreign_invoice), ("contratto e scheda tecnica", t_lease_and_data_sheet), ("busta paga e menu di due colonne", t_payslip_and_menu), ("bolletta e regolamento", t_bill_and_rules), ("curriculum e orario", t_curriculum_timetable), ("documento di trasporto, perizia e manifesto", t_delivery_note_survey_poster), ("riparto, programma e autocertificazione", t_shares_programme_declaration), ("capitolato e diffida", t_specification_and_formal_notice), ("biglietto, etichetta e verbale", t_ticket_label_minutes), ("ricevuta, preventivo e tagliando", t_receipt_estimate_coupon), ("tesi, dépliant e questionario", t_thesis_leaflet_questionnaire), ("scansione non letta", t_scan_not_read), ("carattere a passo fisso", t_mono_font_of_a_browser), ("attestato, manuale e compito", t_certificate_manual_homework), ("trattini", t_plain_hyphens), ("confronto a colonne", t_compare_columns), ("trovato come si scrive", t_found_as_typed), ("nero", t_black_leaves_the_rest), ("ffi", t_letters_as_one_sign), ("intestazione lunga", t_long_header), ("modulo letto ad alta voce", t_form_read_aloud), ("parole da copiare", t_words_to_copy), ("lavori fermati", t_stopped), ("file cambiato da altri", t_changed_outside), ("parole sui certificati", t_certificate_words), ("da un indirizzo", t_from_an_address), ("lettura lasciata com'è", t_reading_left_right), ("etichette e valori", t_small_label_big_value), ("Word: pagine piene", t_word_full_pages), ("niente da leggere", t_nothing_to_read), ("Word: fattura", t_word_invoice), ("Excel: estratto conto", t_excel_bank_statement), ("pagina stampata da un browser", t_page_with_its_own_scale), ("righe sopra i totali", t_rows_over_totals), ("Word: intestazioni e piè di pagina", t_word_running_heads), ("Word: colonne, indice e tabelle di una relazione", t_word_columns_of_a_report), ("Word da scansioni", t_word_from_scans), ("articoli ed elenchi cambiati", t_edits_of_articles_and_lists), ("campi e titoli di pagine stampate", t_fields_and_titles_of_printed_pages), ("caselle da spuntare", t_boxes_to_tick), ("apici", t_raised_numbers_stay_raised), ("menu e cedolino", t_menu_and_payslip), ("ricetta: due elenchi affiancati", t_two_lists_side_by_side), ("giornale", t_newspaper), ("solo testo: celle vicine", t_text_of_close_cells), ("Word da una presentazione", t_word_from_slides), ("modulo di carta: provincia e note", t_form_born_and_notes), ("file con password e CSV", t_locked_office), ("copie protette", t_copies_stay_locked), ("PDF/A: nascosti", t_pdfa_hidden), ("modulo di carta", t_paper_form), ("modulo di carta: posti", t_paper_form_places), ("scelta singola", t_radio_group), ("commenti vuoti", t_empty_comment), ("Word senza Office", t_word_without_office), ("testo, Markdown e collegamenti", t_text_and_links), ("pagina web intera", t_web_page_whole), ("immagine quadrata", t_square_picture), ("ritaglio di un'immagine", t_crop_picture), ("testo nuovo nella pagina", t_new_text_in_the_page), ("password lunga", t_long_password), ("cartella che non c'è più", t_folder_gone), ("copia tradotta", t_translated_copy), ("immagini uguali", t_same_picture_twice), ("firma di un PDF protetto", t_sign_protected), ("dove arrivano i segnalibri", t_bookmark_places), ("scritte sulla pagina", t_stamps_on_the_page), ("tabella girata", t_table_on_its_side), ("gruppo dopo eliminazione", t_group_after_delete), ("PDF/A uguale", t_pdfa_same_look), ("pagina di modulo duplicata", t_copied_form_page), ("campo in due posti", t_field_in_two_places), ("lettura a colonne", t_read_in_columns), ("oscurare campi e note", t_black_comments), ("immagini spostate", t_pictures_move), ("disegni spostati", t_drawings_move), ("file tronchi e livelli", t_damaged_layers), ("scritte sovrapposte", t_crossed), ("confronto", t_compare), ("pagine ruotate", t_rotated), ("moduli", t_forms), ("pagine", t_pages), ("segnalibri/link/proprietà", t_bookmarks_links_props),
                  ("sicurezza/colore", t_security_color), ("pdfa/esporta", t_pdfa_export), ("firme", t_signatures),
                  ("ripara/lotto", t_repair_batch)):
