@@ -600,9 +600,19 @@ def voices(lines):
     return {id(l) for l in out} if len(out) > 1 and max(lefts) - min(lefts) < 2 else set()
 
 
+# a line that is an address and nothing else, and one that is the name of somebody with a title
+_STREET = re.compile(r"\s*(?i:via|viale|v\.le|piazza|p\.zza|piazzale|corso|c\.so|largo|vico|contrada|c\.da)\s+[A-Z\u00c0-\u00dd][^,;:]{2,40},?\s+(?:n\.\s?)?\d+(?:/?\w)?(?:\s?[,\u2013-]\s?(?:\d{5}\s+)?[A-Z\u00c0-\u00dd][\w'\u2019 ]+(?:\([A-Z]{2}\))?)?\s*")
+_TITLED = re.compile(r"\s*(?i:prof|dott|avv|ing|arch|geom|rag|sig)\.?(?:ssa|ra)?\.?\s+[A-Z\u00c0-\u00dd][\w'\u2019.]+(?:\s+[A-Z\u00c0-\u00dd][\w'\u2019.]+)+\s*")
+
+
 def aside(line, then):
-    """Is one of these lines a note in brackets that stands by itself, and begins elsewhere (how something is said, in a script)?"""
-    said = ("".join(s["text"] for s in l["spans"]).strip() for l in (line, then))
+    """Is one of these lines a note in brackets that stands by itself, and begins elsewhere (how something is said, in a script)?
+    Or the second one an address under what somebody does, or the name of who signs, in italics?"""
+    said = ["".join(s["text"] for s in l["spans"]).strip() for l in (line, then)]
+    if said[0][:1].isupper() and line["bbox"][2] - line["bbox"][0] < 24 * (line["bbox"][3] - line["bbox"][1]) and re.search(r"[^\W\d_]{4}$", said[0]):
+        slant = [{bool(s["flags"] & 2) for s in l["spans"] if s["text"].strip()} for l in (line, then)]
+        if _STREET.fullmatch(said[1]) or _TITLED.fullmatch(said[1]) and slant in ([{True}, {False}], [{False}, {True}]):
+            return True
     return abs(line["bbox"][0] - then["bbox"][0]) > line["bbox"][3] - line["bbox"][1] and any(t[:1] == "(" and t[-1:] == ")" and t.count("(") == 1 for t in said)
 
 
