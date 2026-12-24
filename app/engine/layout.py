@@ -233,6 +233,7 @@ def page_items(session, index, with_background=False):
             cells = LK.cells_of(LK.with_signs(written, dots) + spaces, [row.cells for row in t.rows])
             for c in (c for r in cells for c in r if c and not c["text"]):
                 r, c["text"] = next(((r, sign) for r, sign in dots if sign in "☐☑○●" and fitz.Rect(c["bbox"]).contains(r)), (None, ""))     # a box to tick
+                c["drawn"] = (r.width, getattr(r, "tint", 0)) if r else None
                 c["middle"] = bool(r) and abs(r.x0 + r.x1 - c["bbox"][0] - c["bbox"][2]) < 6
             LK.cell_lines(page, cells)
             items.append({"kind": "table", "bbox": list(tr), "cells": cells, "line": LK.table_line(page, tr), "rows": [[c["text"] if c else "" for c in r] for r in cells]})

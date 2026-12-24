@@ -682,8 +682,20 @@ def _ruled(page, drawn, found):
         elif not last or abs(last[0] - y) >= 0.8 or a > last[1][-1]:
             lines.append([y, [a, b]])
     alike = lambda l: sum(len(q[1]) == len(l[1]) and max(abs(a - b) for a, b in zip(q[1], l[1])) < 1.5 for q in lines)        # noqa: E731
+    begins = set()                                  # (where another table begins)
+    for l in [l for l in lines if len(l[1]) == 3 and sum(l[0] < q[0] < l[0] + 120 and len(q[1]) == 3 and max(abs(a - b) for a, b in zip(q[1], l[1])) < 1.5 for q in lines) > 1]:
+        # (three rows of a name and its value, under a coloured strip with their title: the first begins at the foot of it)
+        roof = [d["rect"].y1 for d in drawn if d.get("fill") and len(d["items"]) == 1 and 12 < d["rect"].height < 40 and abs(d["rect"].x0 - l[1][0]) < 1.5 and abs(d["rect"].x1 - l[1][-1]) < 1.5
+                and 10 < l[0] - d["rect"].y1 < 60]
+        if roof and not any(max(roof) - 2 < q[0] < l[0] - 1 for q in lines):
+            lines.append([max(roof), list(l[1])])
+            begins.add(max(roof))
+            lines.sort(key=lambda q: q[0])
     lines = [l for l in lines if len(l[1]) > 3 or len(l[1]) == 3 and alike(l) > 3]      # (two columns: only where the lines are many)
     words = [w for w in page.get_text("words") if w[4].strip()]
+    if lines:                                       # (the circles and the boxes to tick, drawn, are what is in their cells)
+        from .looks import drawn_bullets
+        words += [(*(r * page.derotation_matrix), sign, -1 - k, 0, 0) for k, (r, sign) in enumerate(drawn_bullets(page)) if sign in "○●☐☑" and r.width > 6]
     shades = [d["rect"] for d in drawn if d.get("fill") and len(d["items"]) == 1 and min(d["fill"]) < 0.99 and 8 < d["rect"].height < 40]
     out = []
     while lines:
@@ -691,7 +703,7 @@ def _ruled(page, drawn, found):
         cuts, levels = first[1], [first[0]]
         for l in list(lines):
             if len(l[1]) == len(cuts) and max(abs(p - q) for p, q in zip(l[1], cuts)) < 1.5:
-                if l[0] - levels[-1] > 130 and not _full_between(words, cuts, levels[-1], l[0]) or l[0] - levels[-1] < 5:
+                if l[0] in begins or l[0] - levels[-1] > 130 and not _full_between(words, cuts, levels[-1], l[0]) or l[0] - levels[-1] < 5:
                     break
                 levels.append(l[0])
                 lines.remove(l)
@@ -735,6 +747,12 @@ def _ruled(page, drawn, found):
         if head and levels[0] - max(w[3] for w in head) < tall * 0.7 and sum(map(len, on)) == len(head) and sum(map(bool, on)) > max(len(cols) * 0.5, 1) and _set_alike(on, rows, words):
             top = min(w[1] for w in head) - max(min(levels[0] - max(w[3] for w in head), 5), 1)
             rows.insert(0, SimpleNamespace(cells=[(a, top, b, levels[0]) for a, b in cols]))
+            if any(w[5] < 0 for w in head):         # (that was a row of circles to tick: over it, what each of them says)
+                over = [w for w in inside(top - 24, top) if not any(w[0] < q[2] and w[2] > q[0] and q[1] < (w[1] + w[3]) / 2 < q[3] for q in head)]
+                over = [w for w in over if w[3] > max(q[3] for q in over) - 2]
+                on = each(over)
+                if over and sum(map(len, on)) == len(over) and sum(map(bool, on)) > max(len(cols) * 0.5, 1):
+                    rows.insert(0, SimpleNamespace(cells=[(a, min(w[1] for w in over) - 1, b, top) for a, b in cols]))
         low = max(c[3] for c in rows[-1].cells if c)
         if low == levels[-1]:                       # the last row, often without a line
             walls = [y for d in drawn for y in (d["rect"].y0, d["rect"].y1) if low + 5 < y < low + tall and d["rect"].x0 < x0 + 3 and d["rect"].x1 > x1 - 3]

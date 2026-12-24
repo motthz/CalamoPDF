@@ -145,7 +145,7 @@ def _paragraphs(b, upright, edge=None):
                 row = [_line_text(m) for m in b["lines"] if min(p[3], m["bbox"][3]) - max(p[1], m["bbox"][1]) >= 0.5 * h]
                 pieces = 0 if any("__" in t for t in row) else len(row)             # (four or more: a row of a table)
                 led = (LK.LED.search(text) or _DOTS.search(text)) and re.fullmatch(r"[\dIVXLC.]+", _line_text(prev).strip()) and q[0] - p[2] > h * 0.4                         # (the number of a chapter, in an index)
-                near = not led and q[0] - (_ends([prev])[0][2] if sign else p[2]) <= h * (0.5 if sign or pieces > 3 or LK.odd(prev, l) else 0.9)
+                near = not led and q[0] - (_ends([prev])[0][2] if sign else p[2]) <= h * (0.5 if sign or pieces > 3 or LK.odd(prev, l) or len(out[-1]) == 1 and re.fullmatch(r"\d{1,2}[:.]\d\d", _line_text(prev).strip()) else 0.9)     # (an hour, and what happens then)
                 alone = alone or not led and _bare_number(b["lines"], prev, l) and len(out[-1]) == 1
                 out[-1].append((" " if near and not (alone and len(out[-1]) == 1) else "\t", l))
             elif own or n in days or l.get("item") or id(l) in voices or LK.aside(prev, l) or b.get("loose") and not LK.cut_word(_line_text(prev), text) or LK.odd(prev, l) or LK.raised_number(l["spans"]) or LK.LED.search(_line_text(prev)) or LK.BLANK.search(_line_text(prev)) or _mark.match(text) or LK.PHONE.match(text) or l.get("sign") or out[-1][-1][0] == "\t" and not out[-1][0][1].get("sign") and not _mark.match(_line_text(out[-1][0][1])) and not _bare_number(b["lines"], *(m for _, m in out[-1][:2])) or len(b["lines"]) < 7 and LK.NEW_LINE.match(text) and wide < h * 26 or not prev.get("flows") and first < room - h * (0.2 if len(b["lines"]) == 2 else 0.5) and not LK.cut_word(_line_text(prev), text):
@@ -663,7 +663,9 @@ def _write_table(word, cells, box, left, line=None):
                     para.add_run(" ")
             if not c["lines"]:
                 if c["text"]:
-                    para.add_run(c["text"])
+                    run = para.add_run(c["text"])
+                    if c.get("drawn"):              # as large as it is drawn, and in its colour
+                        run.font.size, run.font.color.rgb = Pt(min(max(round(c["drawn"][0] * 1.4), 8), 20)), RGBColor(*c["drawn"][1].to_bytes(3, "big"))
                     if c.get("middle"):
                         para.alignment = WD_ALIGN_PARAGRAPH.CENTER
                     cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER

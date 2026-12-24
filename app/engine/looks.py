@@ -738,7 +738,7 @@ def one_line(row):
 def drawn_bullets(page):
     """The dots and little squares that a browser draws before the items of a list, and the empty
     boxes to tick of a form (they are not letters)."""
-    out, cells = [], {}
+    out, cells, full = [], {}, []
     for d in PG.seen(page, True):                   # (the coloured cells of a table, some of them square, touch each other)
         if d.get("fill") and d["items"] and d["items"][0][0] == "re" and 5.5 < d["rect"].height < 40 and d["rect"].width > 5.5:
             r = _shown(page, d["rect"])
@@ -748,6 +748,9 @@ def drawn_bullets(page):
         r = _shown(page, d["rect"])
         if d.get("fill") and len(d["fill"]) == 3:   # (the colours of a legend)
             r.paint = sum(round(v * 255) << k for v, k in zip(d["fill"], (16, 8, 0)))
+        tint = d.get("color") or d.get("fill")
+        if tint and len(tint) == 3:
+            r.tint = sum(round(v * 255) << k for v, k in zip(tint, (16, 8, 0)))
         square = abs(r.width - r.height) < 1 and d["items"] and d["items"][0][0] in ("re", "l")
         if d["type"] != "s" and 5.5 < r.width < 15 and square and d.get("fill"):
             if d["items"][0][0] == "re" and in_a_row(r) > 1:
@@ -762,10 +765,15 @@ def drawn_bullets(page):
             out.append((r, "•" if d["items"][0][0] == "c" and d.get("fill") else "◦" if d["items"][0][0] == "c" else "▪"))
         elif d["type"] == "s" and 7 < r.width < 15 and abs(r.width - r.height) < 1 and d["items"]:
             out.append((r, "○" if all(i[0] == "c" for i in d["items"]) else "☐"))
+        elif d.get("fill") and 7 < r.width < 15 and abs(r.width - r.height) < 1 and d["items"] and all(i[0] == "c" for i in d["items"]) and sum(d["fill"]) < 2 * len(d["fill"]):
+            full.append(r)
+    # (the one chosen, in a row or a column of circles to choose from)
+    out += [(r, "●") for r in full if len(out) < 400 and any(s == "○" and abs(q.width - r.width) < 1.2 and (abs(q.y0 + q.y1 - r.y0 - r.y1) < 2 or abs(q.x0 + q.x1 - r.x0 - r.x1) < 2) for q, s in out)
+            and not any(s in "○☑●" and q.contains(fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)) for q, s in out)]
     if any(sign == "○" for _, sign in out) and len(out) < 400:       # (a number in a circle is no circle to tick)
         said = [((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) for w in page.get_text("words") if w[4].isalnum() and len(w[4]) < 3 and w[4] not in "xXvV"]
         said = [fitz.Point(q) * page.rotation_matrix for q in said]
-        out = [(r, sign) for r, sign in out if sign != "○" or not any(r.contains(q) for q in said)]
+        out = [(r, sign) for r, sign in out if sign not in "○●" or not any(r.contains(q) for q in said)]
     if any(sign == "■" for _, sign in out) and len(out) < 400:       # (nor is a coloured square with a sign in it, a warning, the one of a legend)
         said = [fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) * page.rotation_matrix for w in page.get_text("words") if len(w[4]) < 3 and w[4] not in "xXvV✓✔✗✘☑☒"]
         out = [(r, sign) for r, sign in out if sign != "■" or not any(r.contains(q) for q in said)]
@@ -1552,6 +1560,15 @@ def _grids(page):
         return []
     from .export import _tables
     out, written, tables = [], None, _tables(page)
+    boxes = [(r, sign) for r, sign in drawn_bullets(page) if sign in "☐☑○●" and r.width > 5.5] if tables else []
+
+    def say(c):
+        """What is written in a cell, with the circle or the box to tick drawn in it."""
+        text = " ".join(c["text"].split())
+        on = [(r, sign) for r, sign in boxes if fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2) in c["bbox"]]
+        if len(on) == 1 and text not in ("x", "X", "✓", "✔") and (not text or on[0][0].x1 < c["lines"][0][0][1].x0 + 2):
+            return (on[0][1] + " " + text).strip()
+        return text
 
     def uneven(own):
         """True if the words of a row are not all at one height (beside a road sign, in the middle of a tall cell)."""
@@ -1575,7 +1592,7 @@ def _grids(page):
                     box = fitz.Rect(own[0]["bbox"])
                     for c in own:
                         box |= c["bbox"]
-                    out.append((box, [(box, "\t".join(" ".join(c["text"].split()) for c in own).rstrip("\t"), True)]))
+                    out.append((box, [(box, "\t".join(say(c) for c in own).rstrip("\t"), True)]))
             continue
         some = [c for r in cells for c in r if c and c["text"]]
         if len(cells) > 1 and len(cells[0]) > 1 and most > 4 and len(some) > 3 and min(c["text"].count("\n") for c in some) > 1:       # labels, cards: one after the other
@@ -1591,7 +1608,7 @@ def _grids(page):
                         at.append(box)
                 out.append((fitz.Rect(c["bbox"]), [(b, x, True) for b, x in zip(at, lines)] if len(at) == len(lines) else [(fitz.Rect(c["bbox"]), x, False) for x in lines]))
             continue
-        if len(cells) < 3 or len(cells[0]) < few or None in cells[0] and not titled or not (1 < most < 5 or most == 1 and any(uneven([c for c in r if c]) for r in cells)):
+        if len(cells) < 3 or len(cells[0]) < few or None in cells[0] and not titled or not (1 < most < 5 or most < 10 and sum(len(c["lines"]) == 1 for c in some) > len(some) * 0.6 and most > 1 or most == 1 and any(uneven([c for c in r if c]) for r in cells)):
             continue
         rows = []
         for r in cells:
@@ -1599,7 +1616,7 @@ def _grids(page):
             if any(c["text"] for c in own):
                 box = fitz.Rect(t.bbox)
                 box.y0, box.y1 = min(c["bbox"].y0 for c in own), min(c["bbox"].y1 for c in own)
-                rows.append((box, "\t".join(" ".join(c["text"].split()) if c else "" for c in r).rstrip("\t"), True))
+                rows.append((box, "\t".join(say(c) if c else "" for c in r).rstrip("\t"), True))
         if rows:
             out.append((fitz.Rect(t.bbox), rows))
     return out

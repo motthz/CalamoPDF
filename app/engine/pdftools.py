@@ -625,7 +625,8 @@ class PdfToolsMixin:
                 names = [write(c) for c in t["rows"][0]]
                 for n, r in enumerate(t["rows"][1:], 1):
                     its = n if first[0] else write(r[0])[:18]          # (the corner is empty: a timetable, each row with its hours)
-                    out += [(c + (1.5, 1.5, -1.5, -1.5), f"{name[:36 if first[0] else 20]} {its}") for k, (c, name) in enumerate(zip(r, names))
+                    asked = "" if first[0] or its[:1].isdigit() else write(r[0]).strip(" :?.")       # (or the questions of a form, each with its answers)
+                    out += [(c + (1.5, 1.5, -1.5, -1.5), f"{asked[:39 - len(name[:16])].strip()} {name[:16]}" if asked else f"{name[:36 if first[0] else 20]} {its}") for k, (c, name) in enumerate(zip(r, names))
                             if c and not full[n][k] and c.width >= 20 and c.height >= 10]
                 continue
             if t.get("ruled") or any(not any(r) for r in full):        # (only lines under its rows: what is empty is not a box)
@@ -641,6 +642,9 @@ class PdfToolsMixin:
         real = page = self.doc[index]
         taken = [(fitz.Rect(w.rect) * page.rotation_matrix).normalize() for w in (page.widgets() or [])]
         cells = self._form_cells(index)
+        if cells:                                       # (the choice made already, a full circle, is not a cell to write in)
+            made = [fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2) for r, sign in LK.drawn_bullets(page) if sign in "●☑"]
+            cells = [(r, n) for r, n in cells if not any(p in r for p in made)]
         if page.rotation:                               # a copy as it is seen: words and lines straight
             page, _keep = PG.table_page(page)
         cands = []
@@ -996,7 +1000,9 @@ class PdfToolsMixin:
 
         for k, (kind, c, name) in enumerate(cands):
             whole = next((n for r, n in cells if n and fitz.Point((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2) in r), "")
-            if name and re.search(r":\d\d$", whole) and (whole.startswith(name + " ") or whole.endswith(" " + name)):
+            if whole and kind == "checkbox":        # (a circle under the name of its column)
+                cands[k] = kind, c, whole
+            elif name and re.search(r":\d\d$", whole) and (whole.startswith(name + " ") or whole.endswith(" " + name)):
                 cands[k] = kind, c, whole           # (in a timetable: the day and the hours, not one of them)
             if not name:                            # the box of a cell far from its name
                 # (or the next line of an answer, with nothing written between it and the line above)

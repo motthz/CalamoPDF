@@ -450,6 +450,8 @@ def _other_side(page, b):
     out = []
     if len(parts) == 1 and all(len("".join(s["text"] for s in l["spans"]).strip()) == 1 and l["spans"][0]["size"] > 20 for l in b["lines"]):
         parts = [[l] for l in b["lines"]]           # the big first letters of two articles side by side
+    if len(parts) == 1 and len(parts[0]) == len(b["lines"]) and parts[0][0]["bbox"][2] < b["lines"][0]["bbox"][0]:
+        return [dict(b, lines=parts[0])]            # (the hour on the left, that comes after its words in the file)
     for g in parts if len(parts) > 1 else []:
         r = fitz.Rect(g[0]["bbox"])
         for l in g:
@@ -1998,7 +2000,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
 
             # pieces side by side, on the same row: each stays where it is, however long
             cells = any(abs(b - a) < first["size"] * 0.5 for a, b in zip(rows, rows[1:])) or any(         # (a small word beside a big number, half way up)
-                l["ink"].x1 < m["ink"].x0 and abs(l["ink"].y0 + l["ink"].y1 - m["ink"].y0 - m["ink"].y1) < 4 for l, m in zip(lines, lines[1:]))
+                l["ink"].x1 < m["ink"].x0 and (abs(l["ink"].y0 + l["ink"].y1 - m["ink"].y0 - m["ink"].y1) < 4 or min(l["ink"].y1, m["ink"].y1) - max(l["ink"].y0, m["ink"].y0) > 0.6 * min(l["ink"].height, m["ink"].height))
+                for l, m in zip(lines, lines[1:]))
             if cells:
                 inner = [b - a for a, b, st in zip(rows, rows[1:], starts[1:]) if old[st - 1] != "\n" and b - a > first["size"] * 0.6]
                 lh = min(inner or [b - a for a, b in zip(rows, rows[1:]) if b - a > first["size"]], default=first["size"] * 1.22) * size_ratio
@@ -2191,9 +2194,13 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 if any(x < r.x0 < e + 1.5 and y - first["size"] < (r.y0 + r.y1) / 2 < y for (x, y, _), e in zip(ends, last) for r in ticks):
                     raise NoRoom("Il testo non entra nel suo spazio.")
                 # (two pieces that were closer already, a sign in its square and what it says, may stay so)
+                tall_ = lambda w: max((r[1]["size"] for r in w[2] if r[0].strip()), default=0) * size_ratio * 0.72        # noqa: E731
                 apart = min([max(2, first["size"] * size_ratio * 0.45)] + [q["ink"].x0 - l["ink"].x1 - 0.5 for l in lines for q in lines if abs(l["base"] - q["base"]) < 1 and q["ink"].x0 > l["ink"].x1])
                 if any(e > room[0] or y + first["size"] * size_ratio * 0.2 > room[1] for _, y, e in ends) \
                         or any(a[1] == b[1] and a[0] < b[0] < a[2] + apart for a in ends for b in ends if cells) \
+                        or cells and any(p is not q and a[0] + 2 < b[0] < a[2] and abs(a[1] - b[1]) > 0.5 and a[1] > b[1] - tall_(q) and b[1] > a[1] - tall_(p)         # (large figures beside a name on two lines)
+                                         for p, a in zip(writers, ends) for q, b in zip(writers, ends)) \
+                        or cells and any(l["bbox"] not in redact and x + 2 < l["ink"].x0 < e and l["base"] - y > 0.5 and y > l["base"] - max(s["size"] for s in l["spans"]) * 0.72 for x, y, e in ends for l in lines) \
                         or cells and any(l["bbox"] not in redact and abs(l["base"] - y) < 1 and x < l["ink"].x0 < e + max(2, first["size"] * size_ratio * 0.45) for x, y, e in ends for l in lines):
                     raise NoRoom("Il testo non entra nel suo spazio.")
             gone = [l for l in lines if l["bbox"] in redact]
