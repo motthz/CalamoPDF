@@ -87,7 +87,9 @@ def panels(page, tables):
     for p, rest in _in_two(whole, out):             # (a ticket: a coloured part and its stub)
         p["line"] = p["line"] or whole[1:3]
         out.append({"bbox": rest, "fill": None, "line": whole[1:3], "faded": False, "cap": None})
-    out += [p for p in _between_lines(page) if not any(p["bbox"].intersects(t) for t in tables) and not any(max(abs(a - b) for a, b in zip(p["bbox"], q["bbox"])) < 3 for q in out)]
+    # (the lines of two boxes, one under the other, are not a third across both)
+    across = lambda a, b: min((a & b).width, (a & b).height) > 6 and not (a + (-2, -2, 2, 2)).contains(b) and not (b + (-2, -2, 2, 2)).contains(a)       # noqa: E731
+    out += [p for p in _between_lines(page) if not any(p["bbox"].intersects(t) for t in tables) and not any(q["line"] and across(p["bbox"], q["bbox"]) for q in out) and not any(max(abs(a - b) for a, b in zip(p["bbox"], q["bbox"])) < 3 for q in out)]
     for p in out:                                   # a coloured bar down its left side
         for d in PG.seen(page):
             r = _shown(page, d["rect"])

@@ -109,11 +109,18 @@ def _bare_number(lines, sign, first):
         and all(l is sign or abs(l["bbox"][0] - (left if l["spans"][0]["text"].strip()[:1].isalpha() else sign["bbox"][0])) < 1.5 for l in lines)
 
 
-def _paragraphs(b, upright):
+def _paragraphs(b, upright, edge=None):
     """The lines of a block of text as paragraphs: [[(what joins it to the one before, line)]].
     A new one starts at each item of a list, and where a line was ended before the margin
-    (an address, a list of names): the next word would have fit."""
+    (an address, a list of names): the next word would have fit. edge: where its column ends."""
     out = []
+    heavy = lambda l: {bool(sp["flags"] & 16 or "bold" in sp["font"].lower()) for sp in l["spans"] if sp["text"].strip()}         # noqa: E731
+    # (a name in bold and what it is, both ended well before their column does)
+    if edge and upright and len(b["lines"]) == 2 and [heavy(l) for l in b["lines"]] == [{True}, {False}] and abs(b["lines"][0]["bbox"][0] - b["lines"][1]["bbox"][0]) < 1.5:
+        p, q = (l["bbox"] for l in b["lines"])
+        said = _line_text(b["lines"][1])
+        if q[1] > p[3] - (p[3] - p[1]) * 0.5 and p[2] + (q[2] - q[0]) * (len((said.split() or [""])[0]) + 1) / max(len(said), 1) < edge - (p[3] - p[1]):
+            b = dict(b, loose=True)
     right = max(l["bbox"][2] for l in b["lines"])
     wide = right - min(l["bbox"][0] for l in b["lines"])
     middle = upright and len(b["lines"]) > 1 and _set([l["bbox"] for l in b["lines"]]) in ("center", "right") and not b.get("set_in")
@@ -166,6 +173,10 @@ def _write_runs(para, pieces):
     for (text, sp, look), (script, size) in zip(pieces, LK.script(pieces)):
         if not text:
             continue
+        if sp.get("bar") and text.strip() == "■":   # the coloured bar of a legend: some spaces with that colour behind
+            c = sp["color"]
+            text, look = " " * max(round(sp["bar"] / (size * 0.278)), 2), (False, False, (c >> 16 & 255, c >> 8 & 255, c & 255))
+            look = (*look[:2], tuple(v / 255 for v in look[2]))
         run = para.add_run(text)
         bold, italic, serif, mono = F.style_from(F.clean_name(sp["font"]), sp["flags"])
         run.bold, run.italic = bold, italic
@@ -187,6 +198,8 @@ def _write_runs(para, pieces):
             run.font.strike = True
         if look[2] is not None:
             _shade(run._r.get_or_add_rPr(), look[2])
+        if sp.get("bar") and not text.strip():
+            para.add_run(" ").font.size = run.font.size          # (its words are a little further)
 
 
 def _join(para, pieces):
@@ -250,7 +263,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
         whole = "justify"
     if whole == "right" and len(b["lines"]) < 7 and bb[2] - bb[0] < W * 0.4 and not any(LK.cut_word(_line_text(p), _line_text(l)) for p, l in zip(b["lines"], b["lines"][1:])):       # (who signs, at the right)
         b = dict(b, loose=True)
-    parts = _paragraphs(b, upright)
+    parts = _paragraphs(b, upright, left + usable)
     for nth, lines in enumerate(parts):
         para = word.add_paragraph()
         pf = para.paragraph_format
@@ -303,7 +316,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             text_x = lines[1][1]["bbox"][0]
             pf.left_indent = Pt(max(text_x - left, 6))
             pf.first_line_indent = Pt(min(x0 - text_x, 0))
-            if _line_text(lines[0][1]).strip() in ("☐", "☑", "■") and text_x - x0 < max(sp["size"] for sp in lines[0][1]["spans"]) * 1.2:
+            if _line_text(lines[0][1]).strip() in ("☐", "☑", "■") and text_x - x0 < max(sp["size"] for sp in lines[1][1]["spans"]) * 1.2:
                 lines = [lines[0], (" ", lines[1][1]), *lines[2:]]          # (too near for a tab: it would go to the next stop)
         elif sign and not (len(boxes) > 1 and abs(boxes[1][0] - x0) < 2):         # its sign and its text on one line
             k, text_x = sign

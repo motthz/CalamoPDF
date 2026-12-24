@@ -2,6 +2,7 @@
 and colour, the line under or through it and the colour behind it (which in a PDF are drawings),
 the cells of the tables, the order in which the page is read."""
 import copy
+import itertools
 import re
 from collections import Counter
 
@@ -742,7 +743,23 @@ def drawn_bullets(page):
         said = [((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) for w in page.get_text("words") if w[4].isalnum() and len(w[4]) < 3 and w[4] not in "xXvV"]
         said = [fitz.Point(q) * page.rotation_matrix for q in said]
         out = [(r, sign) for r, sign in out if sign != "○" or not any(r.contains(q) for q in said)]
-    return _ticked(page, out) if len(out) < 400 else []
+    return _ticked(page, out) + _legend(page) if len(out) < 400 else []
+
+
+def _legend(page):
+    """The little coloured bars, wider than high, before the words of a legend: some on a row (or one under the other), each
+    of a colour of its own and with its words right after it."""
+    bars = []
+    for d in PG.seen(page, True):
+        r = _shown(page, d["rect"])
+        if d.get("fill") and len(d["fill"]) == 3 and min(d["fill"]) < 0.9 and 10 < r.width < 40 and 4 < r.height < 13 and r.width > r.height + 3 and len(d["items"]) == 1 and d["items"][0][0] == "re":
+            r.paint = sum(round(v * 255) << k for v, k in zip(d["fill"], (16, 8, 0)))
+            bars.append(r)
+    if not 1 < len(bars) < 60:
+        return []
+    words = [_shown(page, w[:4]) for w in page.get_text("words")]
+    bars = [r for r in bars if any(1 < w.x0 - r.x1 < 12 and w.y0 < (r.y0 + r.y1) / 2 < w.y1 for w in words) and not any(w.intersects(r + (0.5, 0.5, -0.5, -0.5)) and (w & r).width > 2 for w in words)]
+    return [(r, "■") for r in bars if any(q.paint != r.paint and abs(q.width - r.width) < 1 and abs(q.height - r.height) < 1 and (abs(q.y0 - r.y0) < 1 or abs(q.x0 - r.x0) < 1 and abs(q.y0 - r.y0) < 40) for q in bars)]
 
 
 def _ticked(page, dots):
@@ -809,8 +826,12 @@ def combs(page, lines):
 
 
 def _painted(span, r, sign):
-    """A sign drawn before some words, in the colour it has on the page."""
+    """A sign drawn before some words, in the colour it has on the page and as large (a box to tick is often smaller than the letters)."""
     paint = getattr(r, "paint", None)
+    if sign in "☐☑○●" and 4 < r.width < span["size"] * 0.75:
+        span = dict(span, size=max(round(r.width * 1.3 * 2) / 2, span["size"] * 0.7))
+    if sign == "■" and paint is not None and r.width > r.height + 3:
+        return dict(span, color=paint, bar=r.width)         # (the bar of a legend)
     return span if paint is None or sign not in "■•▪" or paint == span.get("color") else dict(span, color=paint)
 
 
@@ -1378,6 +1399,19 @@ def by_cards(page, items, box, tall, sides=None):
         return [it for part in (over, one, two, under) if part for it in by_cards(page, part, box, tall, sides)]
     mid = lambda it: fitz.Point((box(it)[0] + box(it)[2]) / 2, (box(it)[1] + box(it)[3]) / 2)       # noqa: E731
     boxes = panels(page, [])
+    # some boxes one under the other and, beside them but at other heights, more of them (who plays with whom, up to the final): column by column
+    outer, stacks = [p["bbox"] for p in boxes if not any(q is not p and (q["bbox"] + (-1.5, -1.5, 1.5, 1.5)).contains(p["bbox"]) for q in boxes)], []
+    for r in sorted(outer, key=lambda r: r.y0):
+        own = next((c for c in stacks if max(abs(c[0].x0 - r.x0), abs(c[0].x1 - r.x1)) < 2), None)
+        own.append(r) if own else stacks.append([r])
+    if 1 < len(stacks) < 9 and all(len(c) > 1 for c in stacks):
+        stacks.sort(key=lambda c: c[0].x0)
+        top, low = min(c[0].y0 for c in stacks), max(c[-1].y1 for c in stacks)
+        over, band, under = [it for it in items if mid(it).y < top], [it for it in items if top <= mid(it).y <= low], [it for it in items if mid(it).y > low]
+        each = [[it for it in band if c[0].y0 - 2 < mid(it).y < c[-1].y1 + 2 and c[0].x0 - 2 < box(it)[0] and box(it)[2] < c[0].x1 + 2] for c in stacks]
+        if all(a[0].x1 < b[0].x0 and max(a[0].y0, b[0].y0) < min(a[-1].y1, b[-1].y1) for a, b in zip(stacks, stacks[1:])) and all(each) and sum(map(len, each)) == len(band) \
+                and not any(abs(r.y0 - q.y0) < 2 for a, b in itertools.combinations(stacks, 2) for r in a for q in b):
+            return (reading_order(over, box, tall) if over else []) + [it for some in each for it in reading_order(some, box, tall)] + (by_cards(page, under, box, tall, sides) if under else [])
     cards = []
     for p in boxes:
         r = p["bbox"]
