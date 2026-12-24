@@ -344,7 +344,7 @@ def page_items(session, index, with_background=False):
         fades = [r for r in PG.shades(page) if r.width > 12 and r.height > 12 and abs(r) < area * 0.5 and sum(abs(r & b) for b, _ in blocks) < abs(r) * 0.2
                  and not any(LK.in_table(r, t) for t in trects)]
         if not scan:
-            fades += LK.fractions(page, written, trects) + (schemes := _schemes(s, page, index, [fitz.Rect(l["bbox"]) for _, b in blocks for l in b["lines"]], trects))
+            fades += LK.fractions(page, written, trects) + (schemes := _schemes(s, page, index, [fitz.Rect(l["bbox"]) for _, b in blocks for l in b["lines"]], trects, _row_ends(blocks)))
         pictures += [(r, _shot(page, r)) for r in fades]
         if not scan:
             low = LK.gauges(page, [b for b, _ in blocks] + trects)              # (each with the part of it that is full)
@@ -525,9 +525,15 @@ def _held(page, box, said):
     return [r for r, n, fills in out if (n > 4 and min(r.width, r.height) >= 12 or n > 2 and len(fills) > 1 and min(r.width, r.height) >= 30) and not any(r.intersects(b) for b in said)]
 
 
-def _schemes(s, page, index, lines, tables):
+def _row_ends(blocks):
+    """The amounts at the end of a row of words ("Used   37 m3"): of the words, not of the chart beside them."""
+    return [fitz.Rect(l["bbox"]) for _, b in blocks for l in b["lines"] if any(
+        m["bbox"][2] < l["bbox"][0] and abs(m["bbox"][3] - l["bbox"][3]) < 2 and re.search(r"[^\W\d_]{3}", "".join(sp["text"] for sp in m["spans"])) for m in b["lines"])]
+
+
+def _schemes(s, page, index, lines, tables, ends=()):
     """The drawings with words in them (a flow of steps with arrows, a figure with its letters), with the
-    short words around them: boxes."""
+    short words around them: boxes. ends: _row_ends()."""
     out = []
     all_ = [fitz.Rect(g["bbox"]) for g in s.graphics(index) if g["kind"] == "vector" and g["bbox"][2] - g["bbox"][0] > 40 and g["bbox"][3] - g["bbox"][1] > 30]
     for g in s.graphics(index):
@@ -550,6 +556,8 @@ def _schemes(s, page, index, lines, tables):
         for q in lines:
             near = r + (-q.height * 1.2, -q.height * 1.2, q.height * 1.2, q.height * 1.2)
             mid = fitz.Point((q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2)
+            if q.x1 < r.x0 + 2 and q in ends:
+                continue
             axis = q.width < 40 and (0 <= r.x0 - q.x1 + 2 < q.height * 2.2 and r.y0 - q.height < mid.y < r.y1 + q.height        # the numbers along a chart
                                      or 0 <= q.y0 - r.y1 + q.height * 0.4 < q.height * 1.5 and r.x0 - q.height < mid.x < r.x1 + q.height)
             if (near.contains(q) or axis) and q.width < r.width * 0.2 and not any(_away(o, q) < _away(r, q) for o in all_):      # (not of the chart beside)
@@ -599,6 +607,7 @@ def _as_seen(page, pictures, drawings, blocks, tables, fades=()):
     -> (pictures, drawings, blocks)."""
     shot = lambda r: _shot(page, r)                                             # noqa: E731
     lines = [(fitz.Rect(l["bbox"]), "".join(sp["text"] for sp in l["spans"]).strip()) for _, b in blocks for l in b["lines"]]
+    ends = _row_ends(blocks)
     whole, taken = [], list(fades)                  # (a badge on a shade is in its picture)
     charts = [r for r in drawings if r.width > 60 and r.height > 40]
     for r in drawings:
@@ -608,7 +617,7 @@ def _as_seen(page, pictures, drawings, blocks, tables, fades=()):
             high = q.height
             side = r.y0 - high < mid.y < r.y1 + high and (0 <= r.x0 - q.x1 + 2 < high * 2.2 or 0 <= q.x0 - r.x1 + 2 < high * 2.2)
             foot = r.x0 - high < mid.x < r.x1 + high and 0 <= q.y0 - r.y1 + high * 0.4 < high * 1.5
-            if len(text) < 16 and (side or foot) and not any(_away(o, q) < _away(r, q) for o in charts):       # (not of the chart beside)
+            if len(text) < 16 and (side and not (q.x1 < r.x0 + 2 and q in ends) or foot) and not any(_away(o, q) < _away(r, q) for o in charts):       # (not of the chart beside)
                 found.append(text)
                 box |= q
         if len(found) > 3 and sum(any(c.isdigit() for c in t) for t in found) > 2 and r.width > 60 and r.height > 40 and not any(box.intersects(t) for t in tables):

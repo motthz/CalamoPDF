@@ -1345,7 +1345,19 @@ def by_cards(page, items, box, tall, sides=None):
     for r in sorted((d["rect"] for d in PG.seen(page) if d["rect"].height < 3 and d["rect"].x0 < sides[0] + 6 and d["rect"].x1 > sides[1] - 6), key=lambda r: r.y0):
         head, rest = [it for it in items if box(it)[3] < r.y1 + 1], [it for it in items if box(it)[1] > r.y0 - 1]
         if len(head) > 1 and len(rest) > 1 and len(head) + len(rest) == len(items):
+            name = max(head, key=lambda it: box(it)[1])         # (a title with its line goes with what is under it)
+            if len(head) > 2 and r.y0 - box(name)[3] < 6 and abs(box(name)[0] - sides[0]) < 3 and all(it is name or box(it)[3] < box(name)[1] + 1 for it in head):
+                head, rest = [it for it in head if it is not name], [name, *rest]
             return by_cards(page, head, box, tall, sides) + by_cards(page, rest, box, tall, sides)
+    # two columns with a line between them
+    seen = [d["rect"] for d in PG.seen(page)]
+    for r in (r for r in seen if r.width < 3 and r.height > 60 and x0 + 40 < r.x0 < x1 - 40):
+        over, under = [it for it in items if box(it)[3] < r.y0 + 2], [it for it in items if box(it)[1] > r.y1 - 2]
+        one, two = ([it for it in items if test(it) and box(it)[3] >= r.y0 + 2 and box(it)[1] <= r.y1 - 2] for test in (lambda it: box(it)[2] < r.x0 + 1, lambda it: box(it)[0] > r.x1 - 1))      # noqa: B023
+        if min(len(one), len(two)) < 3 or len(over) + len(under) + len(one) + len(two) != len(items) or any(q.height < 3 and q.x0 < r.x0 - 5 and q.x1 > r.x1 + 5 and r.y0 - 1 < q.y0 < r.y1 + 1 for q in seen) \
+                or all(any(abs(box(it)[1] - box(q)[1]) < 3 for q in one) for it in two):           # (the rows of a table, a word and what it means)
+            continue
+        return [it for part in (over, one, two, under) if part for it in by_cards(page, part, box, tall, sides)]
     mid = lambda it: fitz.Point((box(it)[0] + box(it)[2]) / 2, (box(it)[1] + box(it)[3]) / 2)       # noqa: E731
     boxes = panels(page, [])
     cards = []

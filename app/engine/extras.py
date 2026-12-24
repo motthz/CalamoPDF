@@ -1037,7 +1037,10 @@ class ExtrasMixin:
         from .document import NoRoom
         box, R = fitz.Rect(b["bbox"]), self.doc[index].rect
         right, low = max(R.x1 - 18, box.x1 + 1), max(R.y1 - 18, box.y1 + 1)
+        led = any(r.x0 > box.x1 + b["size"] * 2 and abs(r.y1 - box.y1) < 3 for r in around[:texts])
         for k, r in enumerate(around):
+            if led and k >= texts and r.height < 2.5 and box.y1 - b["size"] * 0.7 < r.y0 < box.y1 + 1 and r.x0 > box.x1 - 1:
+                continue                            # (the dots from a thing to its price)
             if r.height < 2.5 and r.x0 > box.x0 - 1 and r.x1 < box.x1 + 1 and box.y0 < r.y0 < box.y1 + 1.5:
                 continue                            # (the line under some words of its own)
             if r.x0 < box.x0 + 1 and r.y0 < box.y0 + 1 and r.x1 > box.x1 - 1 and r.y1 > box.y1 - 1:
