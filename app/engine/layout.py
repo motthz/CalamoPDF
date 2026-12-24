@@ -250,7 +250,7 @@ def page_items(session, index, with_background=False):
                     items[-1]["dots"] = "dashed"
             items += [{"kind": "rule", "bbox": list(r), "width": t, "color": color, "dots": True} for r, t, color in LK.dotted(page, written, trects)]
         boxes = [] if scan else ZN.panels(page, trects)
-        leads = [] if scan else [r for r, _, _ in LK.rows_of_dots(page, 7)]         # (between a dish and its price)
+        leads = [] if scan else [(r, c) for r, _, c in LK.rows_of_dots(page, 7)]         # (between a dish and its price)
         looks = {tuple(round(v, 1) for v in l["bbox"]): l["chars"] for l in written}
         # (a strip that is a box of its own is written as one)
         strips = {tuple(round(v, 1) for v in l["bbox"]): l["strip"] for l in written if l.get("strip")
@@ -283,8 +283,7 @@ def page_items(session, index, with_background=False):
             lines = LK.with_bullets(lines, dots)
             for l in lines if leads and all(l["dir"][0] > 0.99 for l in lines) else ():
                 q = l["bbox"]
-                if any(-1 < q[0] - r.x1 < 12 and q[1] + (q[3] - q[1]) * 0.4 < r.y0 < q[3] + 1 for r in leads):
-                    l["led"] = True
+                l["led"] = next((c for r, c in leads if -1 < q[0] - r.x1 < 12 and q[1] + (q[3] - q[1]) * 0.4 < r.y0 < q[3] + 1), None)
             for part in LK.divided(LK.apart(lines), [it["bbox"] for it in items if it["kind"] == "rule"]) if all(l["dir"][0] > 0.99 for l in lines) else [lines]:
                 r = fitz.Rect(part[0]["bbox"])
                 for l in part:

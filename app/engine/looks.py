@@ -137,6 +137,11 @@ def rules_apart(page, lines, taken):
     thick = [[r, r.height, c] for r, c in _drawn(page)[1] if 3 <= r.height < 9 and r.width > max(60, r.height * 14) and not any(r.intersects(g) for g in gauges(page, []))]
     # (from 3 to 4 points: only between a title and its table, else it may be the upper side of a box)
     slim = [(_shown(page, d["rect"]), d["fill"]) for d in PG.seen(page, True) if d.get("fill") and 3 <= _shown(page, d["rect"]).height <= 4] if taken else []
+    boxes = [_shown(page, d["rect"]) for d in PG.seen(page, True)]
+    # (or alone: no side of a box from its ends, nor a ground beside it)
+    thick += [[r, r.height, c] for r, c in [(_shown(page, d["rect"]), d["fill"]) for d in PG.seen(page, True) if d.get("fill") and 3 <= _shown(page, d["rect"]).height <= 4 and _solid(d)]
+              if r.width > 60 and not any(q.height > 6 and q.y0 < r.y1 + 1.5 and q.y1 > r.y0 - 1.5 and q.x0 < r.x1 + 1.5 and q.x1 > r.x0 - 1.5 for q in boxes)
+              and not any(r.intersects(g) for g in gauges(page, []))]
     thick += [[r, r.height, c] for r, c in slim if r.width > 60 and any(r.y0 < q[1] - 1 and abs(r.y1 - q[1]) < 2.5 and abs(r.x0 - q[0]) < 3 and abs(r.x1 - q[2]) < 3 for q in taken)]
     for r, t, color in joined + thick:
         if r.width < 60 or any(meet(r, q, 3) and not (t >= 3 and r.y0 < q[1] - 1 and r.y1 < q[1] + 2.5) for q in taken):        # (a thick one between a title and its table)
@@ -706,13 +711,20 @@ def one_line(row):
 def drawn_bullets(page):
     """The dots and little squares that a browser draws before the items of a list, and the empty
     boxes to tick of a form (they are not letters)."""
-    out = []
+    out, cells = [], {}
+    for d in PG.seen(page, True):                   # (the coloured cells of a table, some of them square, touch each other)
+        if d.get("fill") and d["items"] and d["items"][0][0] == "re" and 5.5 < d["rect"].height < 40 and d["rect"].width > 5.5:
+            r = _shown(page, d["rect"])
+            cells.setdefault((round(r.y0), round(r.y1)), []).append(r)
+    in_a_row = lambda r: any(abs(q.x0 - r.x1) < 0.3 for q in cells.get((round(r.y0), round(r.y1)), ())) + any(abs(q.x1 - r.x0) < 0.3 for q in cells.get((round(r.y0), round(r.y1)), ()))      # noqa: E731
     for d in PG.seen(page, True):
         r = _shown(page, d["rect"])
         if d.get("fill") and len(d["fill"]) == 3:   # (the colours of a legend)
             r.paint = sum(round(v * 255) << k for v, k in zip(d["fill"], (16, 8, 0)))
         square = abs(r.width - r.height) < 1 and d["items"] and d["items"][0][0] in ("re", "l")
         if d["type"] != "s" and 5.5 < r.width < 15 and square and d.get("fill"):
+            if d["items"][0][0] == "re" and in_a_row(r) > 1:
+                continue
             if min(d["fill"]) < 0.9:
                 out.insert(0, (r, "■"))             # (before its border: the first is the one that counts)
             elif d.get("color"):
@@ -1559,7 +1571,14 @@ def _side_by_side(blocks):
 def page_text(page):
     """The text of a page in the order it is read, a row of the page on a line: what is far
     apart on the row (the cells of a table, the sign of a list and its item) after a tab."""
-    blocks, turn, signs = [], fitz.Matrix(page.rotation), ticks(page)
+    blocks, turn, signs, edges = [], fitz.Matrix(page.rotation), ticks(page), PG.bars(page)
+    def two_cards(p, q):
+        """Does a box end and another begin between two texts of a row? (Cells of a table touch.)"""
+        if q.x0 < p.x1 or min(p.y1, q.y1) - max(p.y0, q.y0) < 0.5 * min(p.height, q.height):
+            return False
+        mid = (max(p.y0, q.y0) + min(p.y1, q.y1)) / 2
+        at = [x for x, y0, y1 in edges if p.x1 - 1 < x < q.x0 + 1 and y0 < mid < y1 and y1 - y0 > 2.5 * max(p.height, q.height)]
+        return len(at) > 1 and 3 < max(at) - min(at) < 24
     for b in with_initials(PG.close_cells(page, PG.as_seen(PG.together(page.get_text("dict", flags=FLAGS), page, FLAGS), page)["blocks"], FLAGS)):      # (get_text(sort=True) is 16 times slower)
         lines = []
         for l in b.get("lines", []):
@@ -1580,6 +1599,9 @@ def page_text(page):
         if all(l[2] for l in lines):
             lines = stretched(lines, lambda l: l[0], lambda row: (row[0][0] | row[-1][0], " ".join(l[1] for l in row), True))
         for part in apart(lines, lambda l: l[0], lambda l: l[1]) if all(l[2] for l in lines) else [lines]:
+            if len(part) == 2 and part[0][2] and part[1][2] and two_cards(part[0][0], part[1][0]):
+                blocks += [(fitz.Rect(l[0]), [l]) for l in part]
+                continue
             box = fitz.Rect(part[0][0])
             for r, _, _ in part:
                 box |= r

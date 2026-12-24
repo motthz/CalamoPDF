@@ -384,7 +384,9 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
                 if join == " ":
                     _join(para, pieces)
                 else:
-                    para.add_run(join)
+                    tab = para.add_run(join)
+                    if join == "\t" and l.get("led") and len(l["led"]) == 3:            # (the dots, in their colour)
+                        tab.font.color.rgb = RGBColor(*(round(v * 255) for v in l["led"]))
             _write_runs(para, pieces)
         if upright and all(j == "\t" for j, _ in lines[1:]) and (re.search(r"\w\s*\.{5,}\s*\w{1,5}\s*$", para.text) or LK.LED.search(para.text)):         # a line of an index: the number at the margin
             for run in para.runs:

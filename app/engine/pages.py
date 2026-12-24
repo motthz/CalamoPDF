@@ -475,6 +475,28 @@ def seen(page, all_=False):
 _SEEN = {}
 
 
+def _thin_side(r, whole, paths):
+    """The side of a box with round corners, seen through an opening that is as wide as the bend at its ends:
+    only as thick as between the two long straight lines of the opening."""
+    up, flat = r.width < 10 and r.height > 30, r.height < 10 and r.width > 30
+    if not up and not flat:
+        return r
+    r = fitz.Rect(r)
+    for it in (it for p in paths if any(i[0] == "c" for i in p) for it in p if it[0] == "l"):
+        a, b = it[1], it[2]
+        if up and abs(a.x - b.x) < 0.1 and abs(a.y - b.y) > r.height * 0.6 and r.x0 + 0.3 < a.x < r.x1 - 0.3:
+            if abs(r.x0 - whole.x0) < 1:
+                r.x1 = a.x
+            elif abs(r.x1 - whole.x1) < 1:
+                r.x0 = a.x
+        elif flat and abs(a.y - b.y) < 0.1 and abs(a.x - b.x) > r.width * 0.6 and r.y0 + 0.3 < a.y < r.y1 - 0.3:
+            if abs(r.y0 - whole.y0) < 1:
+                r.y1 = a.y
+            elif abs(r.y1 - whole.y1) < 1:
+                r.y0 = a.y
+    return r
+
+
 def _seen(page, all_):
     out = page.get_drawings() if all_ else drawings(page)
     if not any(d.get("fill") for d in out):
@@ -485,6 +507,7 @@ def _seen(page, all_):
         clips = {n: c for n, c in clips.items() if n < level}
         if d["type"] == "clip":
             clips[level] = fitz.Rect(d["scissor"])
+            clips[level].path = d.get("items") or []
         elif d["type"] != "group":
             if k >= len(out):
                 break
@@ -494,6 +517,7 @@ def _seen(page, all_):
             whole = out[k]["rect"]
             if d.get("fill") and "s" not in d["type"] and fitz.Rect(d["rect"]) == whole and (
                     r.width < whole.width - 1.5 or r.height < whole.height - 1.5) and r.is_valid:
+                r = _thin_side(r, whole, [c.path for c in clips.values()])
                 out[k] = dict(out[k], rect=r, items=[("re", fitz.Rect(r), 1)])
             k += 1
     return out

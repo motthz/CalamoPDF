@@ -887,10 +887,13 @@ class PdfToolsMixin:
                 k = j
         # a table of data, mostly written (a time sheet): its empty cells, with a colour of their own, ask for nothing
         full = [t["bbox"] for t in self._find_tables(index) if len(t["rows"]) > 6 and len(t["rows"][0]) > 4 and _mostly_written(t["rows"], chars)] if boxes and not real.rotation else []
+        grids = [t["bbox"] + (-1, -1, 1, 1) for t in self._find_tables(index) if len(t["rows"]) > 2 and len(t["rows"][0]) > 6] if boxes and not real.rotation else []
         for r in boxes:
             if r.height <= 34 and any((fitz.Rect(q) + (-2, -2, 2, 2)).contains(r) for q in full):
                 continue
             if 6 <= r.width <= 20 and 6 <= r.height <= 20 and abs(r.width - r.height) < 3:
+                if r in solid and any(r in t for t in grids):
+                    continue                        # (a square cell of a table, with a colour: a day in a register)
                 cands.append(("checkbox", fitz.Rect(r), label_box(r)))
             elif r.width >= 60 and 12 <= r.height <= 300:
                 inner = fitz.Rect(r.x0 + 2, r.y0 + 2, r.x1 - 2, r.y1 - 2)

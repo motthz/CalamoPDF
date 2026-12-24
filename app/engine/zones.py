@@ -113,7 +113,7 @@ def _faded(page):
 
 def _four_sides(page):
     """The boxes drawn as four lines, one a side (dashed ones, a coupon): [{"rect", "side": (thickness, colour)}]."""
-    flat, up, dashed = [], [], set()
+    flat, up, heads, dashed = [], [], [], set()
     for d in PG.seen(page):
         r, color = d["rect"], d.get("fill") or d.get("color")
         if color and r.height < 7 and r.width > 30:
@@ -121,14 +121,22 @@ def _four_sides(page):
             dashed |= {r.y0} if len(d["items"]) > 24 and d.get("fill") or _DASHES.search(d.get("dashes") or "") else set()
         elif color and r.width < 3 and r.height > 14:
             up.append(r)
+        elif d.get("fill") and r.height > 14 and r.width > 150:
+            heads.append(r)
+    # (a coloured strip with the name of the box is the side at its top)
+    flat += [(fitz.Rect(h.x0, h.y1, h.x1, h.y1), None, 0) for h in heads[:40] if sum(abs(u.y0 - h.y1) < 2 and min(abs(u.x0 - h.x0), abs(u.x1 - h.x1)) < 1 for u in up) > 1]
     out = []
     if len(flat) < 2 or len(up) < 2 or len(flat) > 400:
         return out
     flat.sort(key=lambda f: f[0].y0)
     for n, (a, color, t) in enumerate(flat):
         for b, *low in flat[n + 1:]:
+            if low[0] is None:
+                continue
             if abs(a.x0 - b.x0) < 2 and abs(a.x1 - b.x1) < 2 and b.y0 - a.y1 > 10:
                 if all(any(abs(u.x0 - x) < 2.5 and abs(u.y0 - a.y0) < 3 and abs(u.y1 - b.y1) < 3 for u in up) for x in (a.x0, a.x1)):
+                    if color is None:
+                        t, color = low[1], low[0]
                     side = {"rect": fitz.Rect(a.x0, a.y0, b.x1, b.y1), "side": (t or 0.5, color), "dashes": "[3] 0" if a.y0 in dashed else ""}
                     if t > 1.5 * (low[1] or 0.5):           # (thicker at the top, in a colour)
                         side.update(side=(low[1] or 0.5, low[0]), cap=(t, color))
