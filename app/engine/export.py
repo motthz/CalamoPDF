@@ -1363,6 +1363,10 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
     tall = [it["bbox"] for it in items if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"]))]
     columns = [(q[0], q[2]) for q in tall if q[0] - left > 20 and q[2] - q[0] < usable * 0.6
                and any(p[2] < q[0] + 3 and p[2] - p[0] > (q[2] - q[0]) * 0.6 and p[3] > q[1] for p in tall)]        # (else who a letter is for, lower than who sends it, or who signs it)
+    if not columns and not inside:                  # (or two paragraphs of three lines, or more, one under the other, and one beside them on the left)
+        some = [it["bbox"] for it in items if it["kind"] == "text" and len(it["block"]["lines"]) > 2 and usable * 0.4 < it["bbox"][2] - it["bbox"][0] < usable * 0.55]
+        columns = [(q[0], q[2]) for q in some if q[0] - left > usable * 0.45 and sum(abs(p[0] - q[0]) < 1 and abs(p[2] - q[2]) < 3 for p in some) > 1
+                   and any(p[2] < q[0] - 3 and abs(p[0] - left) < 6 for p in some)][:1]
     edges = [q[0][2] for q in (_ends(it["block"]["lines"]) for it in items if it["kind"] == "text") if len(q) > 2 and _set(q) == "justify"]
     pairs = [q[0] for q in (_ends(it["block"]["lines"]) for it in items if it["kind"] == "text") if len(q) == 2 and abs(q[0][0] - q[1][0]) < 1 and q[0][2] - q[0][0] > 20 * (q[0][3] - q[0][1])]
     edges += [p[2] for p in pairs if sum(abs(p[2] - q[2]) < 0.3 and abs(p[0] - q[0]) < 1 for q in pairs) > 2]       # (three of two lines that end together)
@@ -1377,7 +1381,7 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
     for it in _abreast(items):
         kind, bb = it["kind"], it["bbox"]
         space = max(bb[1] - last_bottom, 0)
-        if kind == "text" and (before is None or len(it["block"]["lines"]) == 1) and bb[1] < last_bottom - 30 and it is not items[0]:
+        if (kind == "text" and (before is None or len(it["block"]["lines"]) == 1) or kind == "zone" and columns and not inside) and bb[1] < last_bottom - 30 and it is not items[0]:
             space = 8                               # (the top of the next column: a title, or what is after a table or a picture)
         elif kind == "text" and before is not None and bb[1] < last_bottom - 30 and it is not items[0] and not _goes_on(before, it):
             space = usual                           # (as between the other paragraphs)
@@ -1826,7 +1830,8 @@ def _cell(v):
 
 def _layout_rows(page, ink_lines):
     """No ruled tables: rebuild a grid from word positions."""
-    words = page.get_text("words")
+    ups = LK.powers(page)
+    words = [(*w[:4], ups.get(w[4], w[4]), *w[5:]) for w in page.get_text("words")]
     for l in (l for b in PG.together(page.get_text("rawdict", flags=LK.FLAGS))["blocks"] for l in b.get("lines", []) if l.get("wide") and l["dir"][0] > 0.99):
         box, own = fitz.Rect(l["bbox"]), [[]]       # (set wide, "T I T L E": a word is one)
         for c in (c for s in l["spans"] for c in s["chars"]):
@@ -1963,6 +1968,17 @@ def _layout_rows(page, ink_lines):
                 c[0], c[1] = min(c[0], x0), max(c[1], x1)
             place[k, j] = c
         columns.sort()
+    # (a heading on the left of its column, and the amounts on the right: never in a row together, and near to each other)
+    held = lambda c: [(k, *grid[k][j]) for (k, j), o in place.items() if o is c]           # noqa: E731
+    money = re.compile(r"[-+\u2212]?\s?[€£$]?\s?\d+([.,]\d+)*\s?[€%]?")
+    for c, d in list(zip(columns, columns[1:])):
+        head, below = sorted(held(c)), held(d)
+        if head and not any(re.search(r"\d", h[3]) for h in head) and len(grid[head[-1][0]]) > 2:
+            sums = [b for b in below if b[0] > head[-1][0]]
+            if len(sums) > 1 and all(money.fullmatch(b[3]) for b in sums) and not {h[0] for h in head} & {b[0] for b in below} and d[0] - c[1] < max(c[1] - c[0], 20) * 0.6:
+                for at in [at for at, o in place.items() if o is c]:
+                    place[at] = d
+                columns = [o for o in columns if o is not c]
     out = []
     for k, row in enumerate(grid):
         line = [None] * len(columns)
@@ -2019,13 +2035,30 @@ def _whole_tables(page, items):
                     right += k > 0 and re.search(r"\d", p[-1][4]) is not None and p[0][0] > cols[k][0] - 1 and p[-1][2] < cols[k][2] + 1 and sum(
                         min(abs(q[0] - p[0][0]), abs(q[2] - p[-1][2])) < 1.5 for q in sums[k]) > 1
                 some.append(row)
-                if right > 1 and row[0]:
+                # (one amount alone is enough for the total, right under the table)
+                total = down and not some[:-1] and re.match(r"(?i)(sub)?tot(ale|ali|al)?\b|somma\b|saldo\b", row[0]) and all(re.search(r"\d", t) for t in row[1:] if t) and sum(
+                    k > 0 and p[0][0] > c[0] - 1 and p[-1][2] < c[2] + 1 for p in parts[1:] for k, c in enumerate(cols)) == len(parts) - 1 > 0
+                if (right > 1 or total) and row[0]:
                     whole, some = whole + some, []
             rows = rows + whole if down else whole[::-1] + rows
             if whole:                               # (they are of this table, and not of the next one too)
                 taken = [w for y in list(sorted(lines, reverse=not down))[:len(whole)] for w in lines[y]]
                 free = [w for w in free if not any(w is q for q in taken)]
         out.append(rows)
+    # what is left, with a name and two amounts or more far from each other (the profit, alone between two lines under the accounts)
+    lines = {}
+    for w in free:
+        lines.setdefault(next((y for y in lines if abs(y - mid(w)[1]) < 2.5), mid(w)[1]), []).append(w)
+    for y in sorted(lines):
+        parts = []
+        for w in sorted(lines[y]):
+            if parts and w[0] - parts[-1][-1][2] < (w[3] - w[1]) * 0.5:
+                parts[-1].append(w)
+            else:
+                parts.append([w])
+        said = [" ".join(w[4] for w in p) for p in parts]
+        if len(said) > 2 and re.search(r"[^\W\d_]{3}", said[0]) and all(re.fullmatch(r"[-+\u2212(]?\s?(\u20ac\s?)?\d[\d.,']*(\s?[%\u20ac])?\)?", t) for t in said[1:]) and sum(re.search(r"\d[.,]\d", t) is not None for t in said[1:]) > 1:
+            out.append([said])
     return out
 
 
@@ -2081,6 +2114,9 @@ def to_xlsx(session, path, progress=None):
             progress(pi, len(doc))
         items, _ = page_items(session, pi)
         tables = _whole_tables(page, items)
+        ups = LK.powers(page)
+        if ups:
+            tables = [[[" ".join(ups.get(w, w) for w in t.split(" ")) if isinstance(t, str) else t for t in row] for row in rows] for rows in tables]
         for ti, rows in enumerate(tables, start=1):
             ws = wb.create_sheet(f"P{pi + 1} Tabella {ti}"[:31])
             # (a table that goes on from the page before has no head: amounts are in its first row too)

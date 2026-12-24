@@ -32,6 +32,35 @@ def plain(text):
     return shown(text[:-1]) + text[-1:]
 
 
+_UP = str.maketrans("0123456789-\u2212", "\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079\u207b\u207b")
+
+
+def with_powers(spans):
+    """The text of a line, the small number above one written so: 10\u2076 is not 106, 2028\u00b9 (a note) not 20281."""
+    text = ""
+    for s in spans:
+        up = s["text"].strip()
+        if s["flags"] & 1 and re.fullmatch(r"[-\u2212]?\d{1,2}", up) and (len(up) == 1 or re.search(r"(?<!\d)10$", text)) and text[-1:].isdigit():
+            text += s["text"].translate(_UP)
+        else:
+            text += s["text"]
+    return text
+
+
+def powers(page):
+    """The words of a page with such a number: {as PyMuPDF gives it: as it is}. (Not where the same is written plainly too.)"""
+    out, flat = {}, set()
+    for b in page.get_text("dict", flags=FLAGS)["blocks"]:
+        for l in b.get("lines", []):
+            a, z = "".join(s["text"] for s in l["spans"]).split(), with_powers(l["spans"]).split()
+            for p, q in zip(a, z) if len(a) == len(z) else ():
+                if p != q:
+                    out[p] = q
+                else:
+                    flat.add(p)
+    return {p: q for p, q in out.items() if p not in flat}
+
+
 def shown(text):
     """A hyphen for the one that some programs write at the end of a line, or inside a word: it is seen on
     the page, but as a letter it would not be (join puts the word together)."""
@@ -1542,7 +1571,21 @@ def by_cards(page, items, box, tall, sides=None):
     side) is read before the next box. Not the cells of a table, that touch each other, nor a
     coloured column of it, whose rows go on outside. sides: where the text of the page begins and ends."""
     from .zones import panels
-    if page.rotation or len(items) < 4:
+    if page.rotation or len(items) < 3:
+        return reading_order(items, box, tall)
+    # a box with round corners on a slide, with some texts in it, beside the others (no panel, for its many curves): one side after the other
+    for r in (d["rect"] for d in PG.seen(page) if d.get("fill") and min(d["fill"]) < 0.95 and len(d["items"]) > 7 and any(i[0] == "c" for i in d["items"])):
+        if r.width < 60 or r.height < 40 or abs(r) > abs(page.rect) * 0.5:
+            continue
+        own = [it for it in items if (r + (-1, -1, 1, 1)).contains(fitz.Rect(box(it)))]
+        near = [it for it in items if not any(it is q for q in own) and box(it)[3] > r.y0 + 2 and box(it)[1] < r.y1 - 2]
+        over, under = [it for it in items if box(it)[3] <= r.y0 + 2], [it for it in items if box(it)[1] >= r.y1 - 2]
+        left, right = all(box(it)[2] < r.x0 for it in near), all(box(it)[0] > r.x1 for it in near)
+        column = not any(box(a)[2] <= box(b)[0] and min(box(a)[3], box(b)[3]) > max(box(a)[1], box(b)[1]) for a in near for b in near)        # (nothing beside each other in it)
+        if len(own) > 1 and near and column and (left or right) and len(own) + len(near) + len(over) + len(under) == len(items) \
+                and not any(max(abs(box(a)[1] - box(b)[1]), abs(box(a)[3] - box(b)[3])) < 1.5 for a in own for b in near):
+            return [it for part in ((over, near, own, under) if left else (over, own, near, under)) if part for it in (reading_order(part, box, tall) if part is own else by_cards(page, part, box, tall, sides))]
+    if len(items) < 4:
         return reading_order(items, box, tall)
     # the name and the menu of a site, a row over a line from side to side: of no column
     x0, x1 = min(box(it)[0] for it in items), max(box(it)[2] for it in items)
@@ -1892,7 +1935,7 @@ def page_text(page):
     for b in with_initials(PG.close_cells(page, PG.as_seen(PG.together(page.get_text("dict", flags=FLAGS), page, FLAGS), page)["blocks"], FLAGS)):      # (get_text(sort=True) is 16 times slower)
         lines = []
         for l in b.get("lines", []):
-            text = plain("".join(s["text"] for s in l["spans"])).strip()
+            text = plain(with_powers(l["spans"])).strip()
             code = l["spans"][0]["flags"] & 8 and re.match(" {2,}(?=\\S)", "".join(s["text"] for s in l["spans"]))
             if text:
                 text = (code.group() if code and l["dir"][0] > 0.99 else "") + text             # (a program is not the same without)
@@ -1981,11 +2024,15 @@ def page_text(page):
                 blocks = [(whole, [b[1][0] for b in pile]) if b is top else b for b in blocks if b is top or not any(b is p for p in pile)]
     for one in list(blocks):                        # a value on two lines, and its name half way between them on the left
         r, ls = one
-        if not 1 < len(ls) < 4 or not all(s and len(t) < 28 and re.match(r"[\d€$£<>\u2264\u2265]", t) for _, t, s in ls):
+        if not 1 < len(ls) < 6 or not all(s and len(t) < 40 for _, t, s in ls) or not all(b[0].y0 > a[0].y1 - a[0].height * 0.5 for a, b in zip(ls, ls[1:])):
+            continue
+        # (some words, not a value: only where the rows of a table have a cell of theirs at the same place, and its name a value too)
+        cell = not (len(ls) < 4 and all(len(t) < 28 and re.match(r"[\d€$£<>\u2264\u2265]", t) for _, t, _ in ls))
+        if cell and sum(b is not one and len(b[1]) > 2 and any(abs(l[0].x0 - r.x0) < 1 for l in b[1]) and abs(b[1][0][0].y0 - b[1][-1][0].y0) < 0.5 for b in blocks) < 2:
             continue
         beside = [b for b in blocks if b is not one and b[0].y0 < (r.y0 + r.y1) / 2 < b[0].y1 and b[0].x1 < r.x0]
         name = max(beside, key=lambda b: b[0].x1, default=None)
-        if name and all(l[2] and abs(l[0].y0 - name[0].y0) < 0.5 for l in name[1]) and name[0].y0 > r.y0 + 3 and abs(name[0].y0 + name[0].y1 - r.y0 - r.y1) < 3 and abs(name[0].height - ls[0][0].height) < 2:
+        if name and (len(name[1]) > 1 or not cell) and all(l[2] and abs(l[0].y0 - name[0].y0) < 0.5 for l in name[1]) and name[0].y0 > r.y0 + 3 and abs(name[0].y0 + name[0].y1 - r.y0 - r.y1) < 3 and abs(name[0].height - ls[0][0].height) < 2:
             first = (fitz.Rect(name[0].x0, ls[0][0].y0, ls[0][0].x1, ls[0][0].y1), "\t".join(l[1] for l in name[1]) + "\t" + ls[0][1], True)
             blocks = [(r | name[0], [first, *ls[1:]]) if b is one else b for b in blocks if b is not name]
     # three texts or more side by side, each cut in two by a line set a hair lower: whole again, or their second parts would be a row

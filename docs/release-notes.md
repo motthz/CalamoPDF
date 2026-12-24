@@ -193,6 +193,10 @@
 - **Verifiche e questionari**: i punti scritti in fondo alla riga di una domanda restano accanto alla domanda, nel testo esportato e in Word, e i cerchietti delle risposte una sotto l'altra sono riconosciuti come caselle da segnare.
 - **Programmi con le date in due colonne**: nel testo esportato i giorni si leggono uno dopo l'altro.
 - **Codici e numeri di telefono divisi dopo il trattino** ("88-" e "410" a capo): non prendono più uno spazio in mezzo nel testo esportato, in Excel e nelle modifiche. Una parola tradotta più lunga non esce più a sinistra dalla sua cella.
+- **Excel**: una riga con un nome e due o più importi, lontana dalle tabelle della pagina (l'utile sotto un conto economico), non va più persa.
+- **Presentazioni**: un riquadro colorato con gli angoli tondi si legge dopo il testo accanto, e non in mezzo alle sue righe. **Excel**: il totale scritto sotto una tabella c'è anche quando è un numero solo.
+- **Excel**: in un foglio senza righe gli importi allineati a destra stanno sotto la loro intestazione, e non in una colonna senza nome.
+- **Testo ed Excel**: 10³ e la nota 2028¹ non diventano più 103 e 20281. **Testo**: i valori di riferimento scritti su tre righe stanno dopo il loro esame, e non prima. **Word**: i titoli della seconda colonna di un contratto stanno a sinistra come i loro paragrafi.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.
