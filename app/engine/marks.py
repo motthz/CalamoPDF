@@ -468,10 +468,19 @@ def _stripes(page, fills, drawn):
     same = lambda a, b, any_ink=False: len(a) == len(b) and all((any_ink or p[2] == q[2]) and abs(p[1].x0 - q[1].x0) < 1 and abs(p[1].x1 - q[1].x1) < 1        # noqa: E731
                                                  for p, q in zip(sorted(a, key=lambda c: c[1].x0), sorted(b, key=lambda c: c[1].x0)))
     out, words = [], None
+    thin = [d["rect"] for d in drawn if d["rect"].height < 3 and d["rect"].width > 14]
+
+    def lined(a, y):
+        """Is there a line drawn at this height, as long as the row a?"""
+        x0, x1 = min(c[1].x0 for c in a), max(c[1].x1 for c in a)
+        on = sorted((r for r in thin if abs((r.y0 + r.y1) / 2 - y) < 1.5 and r.x0 > x0 - 2 and r.x1 < x1 + 2), key=lambda r: r.x0)
+        return bool(on) and on[0].x0 < x0 + 2 and max(r.x1 for r in on) > x1 - 2 and all(q.x0 - p.x1 < 2 for p, q in zip(on, on[1:]))
+    # (rows of more colours, each with a meaning, among white ones, all with a line under them: of one table)
+    kin = lambda a, b: same(a, b) or len(a) > 2 and same(a, b, True) and all(lined(a, y) for y in (a[0][1].y1, b[0][1].y0, b[0][1].y1))        # noqa: E731
     for n, (a, b) in enumerate(zip(rows, rows[1:])):
         top, low, high = a[0][1].y1, b[0][1].y0, a[0][1].height
         words = words or [fitz.Rect(w[:4]) for w in page.get_text("words")]
-        if not same(a, b):                          # the first row, white, between the header and the first coloured one
+        if not kin(a, b):                           # the first row, white, between the header and the first coloured one
             tall = len(b) > 3                       # (some lines in one of its cells: only where the columns are sure)
             if n or not same(a, b, True) or not 0.7 < (low - top) / b[0][1].height < (2.6 if tall else 1.4) or sum(
                     any(c[1].x0 - 1 < w.x0 and w.x1 < c[1].x1 + 1 and top - 1 < w.y0 and w.y1 < low + 1 for w in words) for c in b) < 2:
@@ -480,8 +489,10 @@ def _stripes(page, fills, drawn):
         elif not high * 0.5 < low - top < max(high * 3.2, 60):
             continue
         between, step = [(top, low)], low - top if a is not b else min(low - top, b[0][1].height * 1.4)
+        # (more white rows, each with its line: the last one is as high as one of them)
+        step = min([step] + [r.y1 - top for r in thin if top + 6 < r.y0 < low - 6 and lined(a, (r.y0 + r.y1) / 2)])
         after = rows[n + 2] if n + 2 < len(rows) else None
-        if not (after and same(b, after)):          # the last row, if it is white
+        if not (after and kin(b, after)):           # the last row, if it is white
             end = b[0][1].y1
             foot = [w for w in words if end - 1 < w.y0 and w.y1 < end + step * 1.1 and a[0][1].x0 < w.x1 and w.x0 < max(c[1].x1 for c in a)]
             line = sorted((w for w in foot if w.y0 < min(q.y0 for q in foot) + 3), key=lambda w: w.x0)
@@ -490,7 +501,7 @@ def _stripes(page, fills, drawn):
             if sum(any(c[1].x0 - 1 < w.x0 and w.x1 < c[1].x1 + 1 for w in foot) for c in b) > 1 and max(steps, default=0) > line[0].height * 0.6:
                 # down to the line drawn under it, if there is one
                 line = min((d["rect"].y1 for d in drawn if d["rect"].height < 3 and end + 6 < d["rect"].y1 < end + step * 1.1 + 2
-                            and d["rect"].width > (max(c[1].x1 for c in a) - a[0][1].x0) * 0.9), default=None)
+                            and (d["rect"].width > (max(c[1].x1 for c in a) - a[0][1].x0) * 0.9 or lined(a, (d["rect"].y0 + d["rect"].y1) / 2))), default=None)
                 between.append((end, line or end + step))
         for y0, y1 in between:
             if any(abs(r.y0 - y0) < 1.5 and abs(r.y1 - y1) < 1.5 and any(abs(r.x0 - c[1].x0) < 1 for c in a) for _, r, _ in fills):
@@ -535,7 +546,7 @@ def _stripes(page, fills, drawn):
                 box = fitz.Rect(r.x0, p, r.x1, q)
                 out.append(dict(drawn[k], rect=box, items=[("re", box, 1)]))
     # the first row, if it is white and the names of the columns over it have only a line under them
-    if len(rows) > 1 and same(rows[0], rows[1]):
+    if len(rows) > 1 and kin(rows[0], rows[1]):
         first = sorted(rows[0], key=lambda c: c[1].x0)
         x0, top, x1, high = first[0][1].x0, first[0][1].y0, first[-1][1].x1, first[0][1].height
         lines = {}

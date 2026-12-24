@@ -1508,10 +1508,10 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
                     off = 0                             # (one of two photographs over the columns)
                 bb = [bb[0] - off, bb[1], bb[2] - off, bb[3]]               # (in the second column of an article)
                 w = min(bb[2] - bb[0], usable)
-                if beside and min(beside[3], bb[3]) - max(beside[1], bb[1]) > (bb[3] - bb[1]) * 0.7 and bb[0] >= beside[2] - 1 and bb[2] - beside[0] < usable + 12:
+                if beside and min(beside[3], bb[3]) - max(beside[1], bb[1]) > (bb[3] - bb[1]) * 0.7 and bb[0] >= beside[2] - 1 and bb[2] - beside[0] < usable + (12 if inside else 80):
                     para = word.paragraphs[-1]          # one beside the other
                     past = bb[2] - left - usable + 1    # (a little wider than the words above: into the margin)
-                    if not inside and 1 < past < 13:
+                    if not inside and 1 < past < 80:
                         para.paragraph_format.right_indent = Pt(-past)
                     else:
                         past = 0
@@ -1950,6 +1950,8 @@ def _layout_rows(page, ink_lines):
         for j, (x0, x1, _) in enumerate(grid[k]):
             over = [c for c in columns if min(x1, c[1]) - max(x0, c[0]) > 0 and c not in [place.get((k, i)) for i in range(j)]]
             c = next((c for c in over if abs(c[0] - x0) < 1), over[0]) if over else None         # (of two, the one that begins there)
+            if len(grid[k]) == 1 and len(over) > 1 and over[1][0] < x0 + 1 and c[1] - x0 < (x1 - x0) * 0.35:
+                c = over[1]                         # (one that only touches the end of the first)
             if c is None:
                 c = [x0, x1]
                 columns.append(c)

@@ -130,7 +130,7 @@ _IN_DISC = re.compile(r"\s*\d{1,2} +(?=\S)")
 _SHORT = re.compile(r"(?:^|[\s'\u2019(])(?i:avv|dott|prof|ing|arch|geom|rag|sigg?|artt?|pagg?|nn?|cfr|es|ill|on|mons)\.(?:(?:ssa|ra|mo|ma)\.?)?$|(?:^|\s)(?:sig|dott|prof)\.(?:ssa|ra)$")
 _TO_STREET = re.compile(r"(?i)\s(c\.da|via|viale|piazza|p\.za|corso|largo|contrada|vico)$")
 _OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|Codice fiscale|[Tt]el[.:]|PEC[ :]|[Ee]-?mail[ :]|\+\d{1,3}[ \d./-]{6,})")
-LIST_MARK = re.compile(r"\s*(?!P\.\s?IVA|C\.\s?F\.|[np]\.\s+[A-Z]{0,3}\d)(\d{1,3}[.)]|\[\d{1,3}\]|[A-Za-z][.)]|(?:x{0,3}(?:ix|iv|vi{1,3}|i{2,3})|x{2,3})[.)]|[•·▪◦‣●○■▷▶▸►➢➤✓✔❖➔\u2610\u2611\u2612\uf0a7\uf0b7–-])\s")
+LIST_MARK = re.compile(r"\s*(?!P\.\s?IVA|C\.\s?F\.|[npv]\.\s+[A-Z]{0,3}\d)(\d{1,3}[.)]|\[\d{1,3}\]|[A-Za-z][.)]|(?:x{0,3}(?:ix|iv|vi{1,3}|i{2,3})|x{2,3})[.)]|[•·▪◦‣●○■▷▶▸►➢➤✓✔❖➔\u2610\u2611\u2612\uf0a7\uf0b7–-])\s")
 
 
 def risen(spans):
@@ -2017,7 +2017,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 ends = [0, *(k + 1 for k, c in enumerate(new_text) if c == "\n"), len(new_text) + 1]
                 more = max(self._measure(page, self._runs(new_text[a:b - 1].rstrip(" "), styles[a:b - 1]), style) for a, b in zip(ends, ends[1:])) + 0.5 - brect.width
                 free = brect.x0 - max([r.x1 for r in others if r.x1 < brect.x0 and r.y0 < brect.y1 and r.y1 > brect.y0], default=18) - first["size"]
-                if 0.5 < more < free and abs(brect.x1 - max(r.x1 for r in others)) < 1.5:
+                if 0.5 < more < free and abs(brect.x1 - max(r.x1 for r in others)) < 1.5 and page.rect.x1 - brect.x1 < min(r.x0 for r in others) + first["size"]:
                     for part in parts:
                         part[1][0] -= more
                     brect.x0, first_dirty, restyle = brect.x0 - more, 0, True

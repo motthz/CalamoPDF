@@ -19,7 +19,7 @@ SIGNS = {"\uf0b7": "•", "\uf0a7": "▪", "\uf0d8": "➢", "\uf0fc": "✓", "\u
          "\uf076": "❖", "\uf0e0": "→", "\uf0e8": "➔", "\uf06e": "■", "\uf06c": "●", "\uf02d": "−", "\uf0fe": "☑", "\uf0fb": "✗"}
 BLANK = re.compile(r"[^\W_].*_{6,}\s*$")          # a line that ends with a blank to fill in
 LED = re.compile(r"[^\s.]\s*(\.{6,}|(\. ){5,})[\s\u2060\u200b]*(\w{1,5}|[€$]?\s*-?\d[\d.,]*\s*[€$%]?)\s*$")           # a line of an index, or of a price list: dots, and a number at the end
-MARK = re.compile(r"^\s*(?!P\.\s?IVA|C\.\s?F\.|[np]\.\s+[A-Z]{0,3}\d)([☐☑•◦▪■●○‣▷▶▸►➤✔∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|\[\d{1,3}\]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
+MARK = re.compile(r"^\s*(?!P\.\s?IVA|C\.\s?F\.|[npv]\.\s+[A-Z]{0,3}\d)([☐☑•◦▪■●○‣▷▶▸►➤✔∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|\[\d{1,3}\]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
 _nothing = re.compile("[\u2060\u200b\ufeff]")           # signs without a shape (Typst puts one before the number of a page)
 _control = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
@@ -772,6 +772,11 @@ def drawn_bullets(page):
             out.append((r, "○" if all(i[0] == "c" for i in d["items"]) else "☐"))
         elif d.get("fill") and 7 < r.width < 15 and abs(r.width - r.height) < 1 and d["items"] and all(i[0] == "c" for i in d["items"]) and sum(d["fill"]) < 2 * len(d["fill"]):
             full.append(r)
+    # (small circles on a row, each with its words after it, are to choose from too)
+    if 1 < sum(sign == "◦" and r.width > 5.8 for r, sign in out) and len(out) < 400:
+        said = [_shown(page, w[:4]) for w in page.get_text("words")]
+        ring = [r for r, sign in out if sign == "◦" and r.width > 5.8 and any(1 < w.x0 - r.x1 < 9 and w.y0 < (r.y0 + r.y1) / 2 < w.y1 for w in said)]
+        out = [(r, "○" if sign == "◦" and any(r is q for q in ring) and any(q is not r and abs(q.y0 - r.y0) < 1 and abs(q.width - r.width) < 0.5 for q in ring) else sign) for r, sign in out]
     # (the one chosen, in a row or a column of circles to choose from)
     out += [(r, "●") for r in full if len(out) < 400 and any(s == "○" and abs(q.width - r.width) < 1.2 and (abs(q.y0 + q.y1 - r.y0 - r.y1) < 2 or abs(q.x0 + q.x1 - r.x0 - r.x1) < 2) for q, s in out)
             and not any(s in "○☑●" and q.contains(fitz.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)) for q, s in out)]
@@ -1184,7 +1189,10 @@ def verse(rows):
     if not 2 < len(rows) < 15 or max(len(t) for _, t in rows) > 60 or any(re.search(r"[-\u00ad\u2010]$", t.strip()) for _, t in rows):
         return False
     stops = sum(bool(re.search(r"[.,;:!?\u2026\u00bb\u201d]$", t.strip())) for _, t in rows[:-1])
-    return stops > 1 and stops >= (len(rows) - 1) * 0.6 and max(b[2] - b[0] for b, _ in rows) > 9 * (rows[0][0][3] - rows[0][0][1])
+    # (or some lines that go on in the next, and one that ends with a semicolon before the last: hardly ever in four short lines of prose)
+    some = len(rows) > 3 and max(len(t) for _, t in rows) < 42 and any(t.rstrip().endswith(";") for _, t in rows[:-1]) and re.search(r"[.!?\u2026\u00bb\u201d]$", rows[-1][1].strip()) \
+        and not any(re.search(r"[.:]\s", t) for _, t in rows)
+    return (some or stops > 1 and stops >= (len(rows) - 1) * 0.6) and max(b[2] - b[0] for b, _ in rows) > 9 * (rows[0][0][3] - rows[0][0][1])
 
 
 # what begins a line of its own: the postcode and the town of an address, the days of some opening hours

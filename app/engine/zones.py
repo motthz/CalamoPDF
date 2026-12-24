@@ -369,6 +369,9 @@ def _facing(cols):
         return False
     tops = [[it["block"]["lines"][0]["bbox"][3] for it in c if it["kind"] == "text" and len(it["block"]["lines"]) > 1] for c in cols]
     few, many = sorted(tops, key=len)
+    rows = [[l["bbox"][3] for it in c for l in it["block"]["lines"]] if all(it["kind"] == "text" for it in c) else [] for c in cols]
+    if len(rows[0]) == len(rows[1]) > 5 and all(abs(a - b) < 1.2 for a, b in zip(*rows)) and all(LK.by_hand(LK.said(it["block"]["lines"])) for c in cols for it in c if len(it["block"]["lines"]) > 1):
+        return True                                 # (a poem, verse by verse)
     return len(few) > 2 and len(many) - len(few) < 2 and sum(any(abs(a - b) < 1.2 for b in many) for a in few) > 0.8 * len(few) \
         and len({round(b - a) for a, b in zip(few, few[1:])}) > 1
 

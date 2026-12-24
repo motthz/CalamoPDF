@@ -885,9 +885,10 @@ class PdfToolsMixin:
             drawings = []
         solid = [fitz.Rect(d["rect"]) for d in drawings if d.get("fill") and min(d["fill"][:3]) < 0.95]
         dark = [fitz.Rect(d["rect"]) for d in drawings if d.get("fill") and sum(d["fill"][:3]) < 1.8]
+        rings = [r for r, sign in LK.drawn_bullets(page) if sign == "○" and r.width <= 7]
         for d in drawings:
             r = fitz.Rect(d["rect"])
-            if d["type"] == "s" and 7 < r.width < 20 and abs(r.width - r.height) < 1 and any(i[0] == "c" for i in d["items"]):
+            if d["type"] == "s" and (7 < r.width < 20 or any(abs(r.x0 - q.x0) < 1 and abs(r.y0 - q.y0) < 1 for q in rings)) and abs(r.width - r.height) < 1 and any(i[0] == "c" for i in d["items"]):
                 cands.append(("checkbox", r, label_box(r)))       # a box with round corners, or a circle
                 continue
             if len(d["items"]) > 3 and any(i[0] in ("c", "qu") or i[0] == "l" and min(abs(i[1].x - i[2].x), abs(i[1].y - i[2].y)) > 1 for i in d["items"]):
@@ -934,7 +935,7 @@ class PdfToolsMixin:
         k = 0
         while k < len(boxes):
             j = k + 1
-            while j < len(boxes) and abs(boxes[j].x0 - boxes[j - 1].x1) < 2.5 and abs(boxes[j].y0 - boxes[k].y0) < 1.5 \
+            while j < len(boxes) and abs(boxes[j].x0 - boxes[j - 1].x1) < max(2.5, min(boxes[k].width * 0.35, 5)) and abs(boxes[j].y0 - boxes[k].y0) < 1.5 \
                     and abs(boxes[j].width - boxes[k].width) < 1.5 and abs(boxes[j].height - boxes[k].height) < 1.5:
                 j += 1
             if j - k >= 4 and 6 <= boxes[k].width <= 30 and 6 <= boxes[k].height <= 34:
