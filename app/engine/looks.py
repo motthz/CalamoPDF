@@ -603,7 +603,7 @@ def voices(lines):
 
 # a line that is an address and nothing else, and one that is the name of somebody with a title
 _STREET = re.compile(r"\s*(?i:via|viale|v\.le|piazza|p\.zza|piazzale|corso|c\.so|largo|vico|contrada|c\.da)\s+(?:(?:del|dello|della|dei|degli|delle|di)\s+|(?:dell|d)['\u2019]\s?)?[A-Z\u00c0-\u00dd][^,;:]{2,40},?\s+(?:n\.\s?)?\d+(?:/?\w)?(?:\s?[,\u2013-]\s?(?:\d{5}\s+)?[A-Z\u00c0-\u00dd][\w'\u2019 ]+(?:\([A-Z]{2}\))?)?\s*")
-_TITLED = re.compile(r"\s*(?i:prof|dott|avv|ing|arch|geom|rag|sig)\.?(?:ssa|ra)?\.?\s+[A-Z\u00c0-\u00dd][\w'\u2019.]+(?:\s+[A-Z\u00c0-\u00dd][\w'\u2019.]+)+\s*")
+_TITLED = re.compile(r"\s*(?i:prof|dott|dr|avv|ing|arch|geom|rag|sig)\.?(?:ssa|ra)?\.?\s+[A-Z\u00c0-\u00dd][\w'\u2019.]+(?:\s+[A-Z\u00c0-\u00dd][\w'\u2019.]+)+\s*")
 
 # somebody in a list of who was there: "Guida Marta (genitore)"
 _PRESENT = re.compile(r"(?:[A-Z\u00c0-\u00dd][\w'\u2019]+ ){1,3}[A-Z\u00c0-\u00dd][\w'\u2019]+ \([^()]{2,40}\)")
@@ -630,7 +630,7 @@ def aside(line, then):
         return True
     if said[0][:1].isupper() and line["bbox"][2] - line["bbox"][0] < 24 * (line["bbox"][3] - line["bbox"][1]) and re.search(r"[^\W\d_]{4}$", said[0]):
         slant = [{bool(s["flags"] & 2) for s in l["spans"] if s["text"].strip()} for l in (line, then)]
-        if _STREET.fullmatch(said[1]) or _TITLED.fullmatch(said[1]) and (slant in ([{True}, {False}], [{False}, {True}])
+        if _STREET.fullmatch(said[1]) or _TITLED.fullmatch(said[1]) and (slant in ([{True}, {False}], [{False}, {True}]) or all(bold[1]) and not any(bold[0])
                                                                          or re.fullmatch(r"(?:(?:Il|La|Lo)\s|L['\u2019]\s?)[A-Z\u00c0-\u00dd][\w'\u2019.]+(?:\s[\w'\u2019.]+){0,4}", said[0])):
             return True
     return abs(line["bbox"][0] - then["bbox"][0]) > line["bbox"][3] - line["bbox"][1] and any(t[:1] == "(" and t[-1:] == ")" and t.count("(") == 1 for t in said)

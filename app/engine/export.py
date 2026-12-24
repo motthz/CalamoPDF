@@ -1014,6 +1014,12 @@ def _margins(session, first, run=None):
             wide = [q[2] for q in PG.shades(page) if q.height > 40 and q.width < W * 0.6 and q[0] > room[0] - 3 and room[0] - 3 < W - q[2] < room[2]]
             if wide:
                 room = (*room[:2], W - max(wide), room[3])
+            # (or to the left, as a line does over a short foot in the middle of the page)
+            wide = [q[0] for q in PG.shades(page) if q.height > 40 and q.width < W * 0.6] + [
+                q[0] for q in (_on_page(page, d["rect"]) for d in PG.seen(page)) if q.height < 3 and q.width > W * 0.6 and abs(q[0] + q[2] - W) < 6]
+            wide = [x for x in wide if 18 < x < room[0] - 20]
+            if wide:
+                room = (min(wide), *room[1:])
             if room[2] > room[0] + 4 and any(abs((q[0] + q[2]) / 2 - W / 2) < 1.5 and q[0] > room[0] + 4 for q in boxes):
                 room = (room[0], room[1], room[0], room[3])        # a title in the middle of the page: as much room on both sides
             out = [min(a, b) for a, b in zip(out, room)] if out else room

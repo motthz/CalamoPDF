@@ -36,6 +36,7 @@ SIZES = {"A3": (841.89, 1190.55), "A4": (595.28, 841.89), "A5": (419.53, 595.28)
          "Letter": (612.0, 792.0), "Legal": (612.0, 1008.0)}
 MM = 72 / 25.4
 CHECK_CHARS = "☐□❏◻⬜▢"
+TICKED = "☒☑"
 SIGNS = CHECK_CHARS + "☑☒○●◯✂✄✁•"                   # not part of the name of a field
 PDFA_RGB = "sRGB IEC61966-2.1"
 HIDDEN = fitz.PDF_ANNOT_IS_HIDDEN | fitz.PDF_ANNOT_IS_NO_VIEW
@@ -716,7 +717,10 @@ class PdfToolsMixin:
             ticks = [c.x1 for k, c, _ in cands if k == "checkbox" and c.y0 < y < c.y1 + 6]
             if ticks and any(w[0] > max(ticks) for w in above):         # after the last box to tick
                 above = [w for w in above if w[0] > max(ticks)]
-            return " ".join(w[4] for w in sorted([w for w in above if abs(w[3] - y) < 3], key=lambda w: w[0])).strip(" :")[:40]
+            row = sorted([w for w in above if abs(w[3] - y) < 3], key=lambda w: w[0])
+            if row[0][4][0] in CHECK_CHARS + TICKED:           # (what a box to tick, or a ticked one, says)
+                return ""
+            return " ".join(w[4] for w in row).strip(" :")[:40]
 
         def label_below(r):
             """The name in the middle under the line of a signature."""
@@ -727,7 +731,7 @@ class PdfToolsMixin:
                 return ""
             over = sorted((w for w in words if -3 < r.y1 - w[3] < 30 and w[0] > r.x0 - 12 and w[2] < r.x1 + 12), key=lambda w: w[0])
             taken = over and any(abs(c.x0 - r.x0) < 3 and abs(c.x1 - r.x1) < 3 and 0 <= over[0][3] - c.y1 < 16 and c.y1 < r.y0 + 2 for c in abreast)      # (the name of the line above)
-            if over and not taken and abs(over[0][0] + over[-1][2] - r.x0 - r.x1) < 12:
+            if over and not taken and over[0][4][0] not in CHECK_CHARS + TICKED and abs(over[0][0] + over[-1][2] - r.x0 - r.x1) < 12:
                 return ""                           # (it is over the line)
             t = " ".join(w[4] for w in row).strip(" :")[:40]
             return t.strip("()") if t[0] == "(" else t
