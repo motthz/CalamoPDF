@@ -42,6 +42,12 @@ PDFA_RGB = "sRGB IEC61966-2.1"
 HIDDEN = fitz.PDF_ANNOT_IS_HIDDEN | fitz.PDF_ANNOT_IS_NO_VIEW
 
 
+def _plain_name(name):
+    """The name of a field without points, that would divide it: "C.F." is CF, not C F."""
+    name = re.sub(r"\b(?:[A-Z]\.){2,}", lambda m: m[0].replace(".", "") + " ", name or "")
+    return re.sub(r"[\s.:]+", " ", name).strip()[:40].strip()
+
+
 def _mostly_written(rows, letters):
     """rows: the cells of a table; letters: where its letters are."""
     cells = [fitz.Rect(c) for r in rows for c in r if c]
@@ -457,7 +463,7 @@ class PdfToolsMixin:
         return {w.field_name for p in self.doc for w in (p.widgets() or []) if w.field_name}
 
     def _unique_name(self, base, taken):
-        base = re.sub(r"[\s.:]+", " ", (base or "").strip()).strip()[:40] or "Campo"
+        base = _plain_name(base) or "Campo"
         name, k = base, 2
         while name in taken:
             name = f"{base} {k}"
@@ -512,7 +518,7 @@ class PdfToolsMixin:
                 raise RuntimeError("Trascina un riquadro un po' più grande per il campo.")
             self._checkpoint()
             taken = self._field_names()
-            clean = re.sub(r"[\s.:]+", " ", name or "").strip()[:40]
+            clean = _plain_name(name)
             groups = {w.field_name for p in self.doc for w in (p.widgets(types=[fitz.PDF_WIDGET_TYPE_RADIOBUTTON]) or [])}
             if kind == "radio" and (name in groups or clean in groups):
                 name = name if name in groups else clean       # one more button of an existing group
@@ -693,7 +699,8 @@ class PdfToolsMixin:
                 before = max(((c, name) for k, c, name in cands if k == "text" and abs(c.y1 - r.y1) < 3 and 0 <= r.x0 - c.x1 < 14), key=lambda q: q[0].x1, default=None)
                 if before and before[1]:
                     return before[1][:-6].strip() + " (anno)" if before[1].endswith(" (mese)") else f"{before[1][:33]} (mese)"
-            return " ".join(out).strip(" :;,-.").lstrip(") ").rstrip("( ")[:40]
+            said = " ".join(out).strip(" :;,-.").lstrip(") ").rstrip("( ")[:40]
+            return re.sub(r"\b((?:[A-Z]\.)+[A-Z])$", r"\1.", said)        # ("C.F.", whole)
 
         def label_over(r):
             """The last words of the line above, where a sentence goes on with a blank: "delega / ______ a rappresentarlo"."""

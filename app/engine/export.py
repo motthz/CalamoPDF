@@ -1963,6 +1963,11 @@ def to_xlsx(session, path, progress=None):
         # the hours of a timetable, with a point (7.10 is not seven and a tenth)
         said = [str(val).strip() for row in rows for val in row if re.search(r"\d[.,]\d", str(val or ""))]
         hours = len(said) > 7 and all(re.fullmatch(r"([01]?\d|2[0-3])\.[0-5]\d", t) for t in said) and len({t[-2:] for t in said if t[-1] not in "05"}) > 2
+        # (so are those of a day, one after the other down the first column: 9.30, 11.00, 16.30)
+        day = [str(row[0]).strip() for row in rows if row and re.fullmatch(r"\d.*", str(row[0] or "").strip())]
+        if not hours and len(day) > 2 and all(re.fullmatch(r"([01]?\d|2[0-3])\.[0-5]\d", t) for t in day) and all(float(a) < float(b) for a, b in zip(day, day[1:])) \
+                and all(t[-1] in "05" for t in day) and not any(re.fullmatch(r"\d+\.\d\d", t) for t in said if t not in day):
+            hours, said = True, day
         for ri, row in enumerate(rows, start=1):
             for ci, val in enumerate(row, start=1):
                 v, fmt = _cell(val) if not (hours and str(val).strip() in said) else (str(val).strip(), "@")

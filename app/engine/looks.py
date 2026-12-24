@@ -659,7 +659,7 @@ def aside(line, then):
     said = ["".join(s["text"] for s in l["spans"]).strip() for l in (line, then)]
     if _LEGEND.match(said[1]) or all(re.match(r"[<>\u2264\u2265]\s?\d", t) for t in said):
         return True
-    if all(_PRESENT.match(t) for t in said) or all(_PRICED.fullmatch(t) for t in said) or re.search(r"\S@[\w-]+(?:\.[\w-]+)+$", said[0]) and re.match(r"[A-Z\u00c0-\u00dd]\w", said[1]):
+    if all(_PRESENT.match(t) for t in said) or all(_PRICED.fullmatch(t) for t in said) or re.fullmatch(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", said[0]) or re.search(r"\S@[\w-]+(?:\.[\w-]+)+$", said[0]) and re.match(r"[A-Z\u00c0-\u00dd]\w", said[1]):
         return True
     bold = [[bool(s["flags"] & 16 or "bold" in s["font"].lower()) for s in l["spans"] if s["text"].strip()] for l in (line, then)]
     size, colour = ([[s[k] for s in l["spans"] if s["text"].strip()] for l in (line, then)] for k in ("size", "color"))
@@ -1201,7 +1201,7 @@ def by_hand(rows):
     if not 0 < len(rows) < 7:
         return False
     right, wide = max(r[2] for r, _ in rows), max(r[2] for r, _ in rows) - min(r[0] for r, _ in rows)
-    if len(rows) > 1 and wide < max(230, 17 * (rows[0][0][3] - rows[0][0][1])) and all(re.match(r"\s*([^\Wa-zà-ÿ_]|\+\d|[*\u2022]{4}|(?:del|dal|al|n\.|nr\.|pag\.|rev\.|vers?\.) ?\d|(?:via|viale|vico|vicolo|corso|piazza|piazzale|largo|contrada|c\.da|strada|località|loc\.|fraz\.|c/o) [A-Z\d]|\S+@|www\.|http|[\w-]+(\.[\w-]+)*\.[a-z]{2,}(/\S*)?\s*$)", t) for _, t in rows):
+    if len(rows) > 1 and wide < max(230, 17 * (rows[0][0][3] - rows[0][0][1])) and all(re.match(r"\s*([^\Wa-zà-ÿ_]|\+\d|[*\u2022]{4}|(?:dal?|al?|dalle|alle|il|ogni) (?:\d|(?:lun|mar|mer|gio|ven|sab|dom)[a-zì]+\b)|(?:del|dal|al|n\.|nr\.|pag\.|rev\.|vers?\.) ?\d|(?:via|viale|vico|vicolo|corso|piazza|piazzale|largo|contrada|c\.da|strada|località|loc\.|fraz\.|c/o) [A-Z\d]|\S+@|www\.|http|[\w-]+(\.[\w-]+)*\.[a-z]{2,}(/\S*)?\s*$)", t) for _, t in rows):
         return True
     for (p, a), (q, b) in zip(rows, rows[1:]):
         word = (b.split() or [""])[0]
@@ -1783,6 +1783,18 @@ def page_text(page):
         if name and all(l[2] and abs(l[0].y0 - name[0].y0) < 0.5 for l in name[1]) and name[0].y0 > r.y0 + 3 and abs(name[0].y0 + name[0].y1 - r.y0 - r.y1) < 3 and abs(name[0].height - ls[0][0].height) < 2:
             first = (fitz.Rect(name[0].x0, ls[0][0].y0, ls[0][0].x1, ls[0][0].y1), "\t".join(l[1] for l in name[1]) + "\t" + ls[0][1], True)
             blocks = [(r | name[0], [first, *ls[1:]]) if b is one else b for b in blocks if b is not name]
+    # three texts or more side by side, each cut in two by a line set a hair lower: whole again, or their second parts would be a row
+    for one in [b for b in blocks if len(b[1]) > 1]:
+        row = [b for b in blocks if len(b[1]) > 1 and all("\t" not in m[1] and m[0].y0 > l[0].y0 + l[0].height * 0.6 for l, m in zip(b[1], b[1][1:])) and abs(b[0].y0 - one[0].y0) < 1]
+        if len(row) > 2 and any(b is one for b in row) and all(p[0].x1 < q[0].x0 - 6 for p, q in itertools.pairwise(sorted(row, key=lambda b: b[0].x0))):
+            step = lambda b, q: q[1][0][0].y0 - 2 * b[1][-1][0].y0 + b[1][-2][0].y0          # noqa: E731 (how much further than its lines are)
+            unders = [next((q for q in blocks if q is not b and abs(q[0].x0 - b[0].x0) < 0.6 and -1.2 < step(b, q) < 1.2 and abs(q[1][0][0].height - b[1][-1][0].height) < 0.6
+                            and q[0].x1 < min([r[0].x0 for r in row if r[0].x0 > b[0].x1], default=q[0].x1 + 1)), None) for b in row]
+            if len({len(b[1]) + (len(u[1]) if u else 0) for b, u in zip(row, unders)}) < 2:
+                continue                            # (names with their values, one row of them under the other)
+            for b, under in zip(row, unders):
+                if under:
+                    blocks = [(b[0] | under[0], [*b[1], *under[1]]) if q is b else q for q in blocks if q is not under]
     down = _numbered_down(blocks)
     blocks = by_cards(page, blocks, lambda b: b[0], lambda b: tall([l[:2] for l in b[1]]) or any(b is o for o in down))
     k = 0

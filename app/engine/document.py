@@ -1436,7 +1436,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if not l["flows"] and max(high, low) > min(high, low) * 1.25:
                 full = False                        # a title and what is under it
             tall = [{round(s["size"], 1) for s in q["spans"] if s["text"].strip()} for q in (l, lines[j + 1])]
-            if len(lines) < 5 and len(tall[0]) == len(tall[1]) == 1 and low < high * 0.9 and l["bbox"].width < high * 25 and max(l["spans"], key=lambda s: len(s["text"]))["size"] == high and abs(l["bbox"].x0 - lines[j + 1]["bbox"].x0) < 1.5 and not txt.endswith((",", "-")):
+            if len(lines) < 5 and len(tall[0]) == len(tall[1]) == 1 and low < high * 0.9 and l["bbox"].width < high * 25 and max(l["spans"], key=lambda s: len(s["text"]))["size"] == high and any(abs(s["bbox"][0] - lines[j + 1]["bbox"].x0) < 1.5 for s in l["spans"]) and not txt.endswith((",", "-")):
                 full = False                        # an article and, small under it, its number and its colour
             if not l["flows"] and heavy(l) and not heavy(lines[j + 1]) and lines[j + 1]["text"].strip()[:1].isupper() and not txt.endswith((":", ",")):
                 full = False
@@ -2150,6 +2150,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 inks = [s for s in part_of(top)[3]["spans"] if s["text"].strip()] if nth == 1 and align == "left" and not cells else []
                 mark = _IN_DISC if len(inks) > 1 and inks[0]["text"].strip().isdigit() and (inks[0]["font"], inks[0]["color"]) != (inks[1]["font"], inks[1]["color"]) else LIST_MARK
                 if len(inks) > 1 and len(part_of(top)[1]) > 1 and abs(part_of(top)[1][1] - inks[1]["bbox"][0]) < 1 and inks[1]["bbox"][0] - inks[0]["bbox"][2] > first["size"] * 0.5 and " " not in inks[0]["text"].strip():
+                    mark = _AT
+                elif len(inks) > 1 and re.fullmatch(r"\d{1,2}[.:]\d\d", inks[0]["text"].strip()) and inks[1]["bbox"][0] - inks[0]["bbox"][0] - self._measure(page, self._runs(inks[0]["text"].strip(), [inks[0]] * 5), {}) > first["size"] * 0.5:
                     mark = _AT                      # (the time of an event, with the text set in beside it)
                 sign = mark.match(new_text, pos) if nth == 1 and align == "left" and not cells else None
                 if sign and mark.match(part_of(top)[3]["text"]):
