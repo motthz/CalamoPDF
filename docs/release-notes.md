@@ -160,6 +160,7 @@
 - **Codici da inquadrare e note**: i quadratini di un codice QR non diventano più punti elenco in Word e il testo gli resta accanto; la riga sopra le note a piè di pagina, sotto una tabella, non è più presa per una riga da compilare
 - **Grafici a barre e date**: le barre di un grafico che poggiano su una riga più lunga non spariscono più in Word; una frase che va a capo su una data («il / 15 agosto») resta intera
 - **Excel**: una pagina di soli paragrafi, con i titoli al centro, sta tutta nella prima colonna invece che in due scelte a caso
+- **Grafici distesi e glossari**: le barre orizzontali alte non compaiono più due volte in Word e i loro valori stanno in una sola colonna in Excel; un glossario a due colonne si legge e si esporta una colonna dopo l'altra
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

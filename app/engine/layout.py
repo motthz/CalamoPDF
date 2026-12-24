@@ -358,6 +358,7 @@ def page_items(session, index, with_background=False):
             for r in [r for g in s.graphics(index) if g["kind"] == "vector" for r in [fitz.Rect(g["bbox"]) & R, *_held(page, fitz.Rect(g["bbox"]) & R, said)]]:
                 if (r.width >= 12 and r.height >= 12 and abs(r) < area * 0.5
                         and not any((r & tr).is_valid and not (r & tr).is_empty for tr in trects)
+                        and not any((q + (-1, -1, 1, 1)).contains(r) for q in low)              # (a bar already taken)
                         and not any((r & b).is_valid and (abs(r & b) > abs(b) * 0.4 or abs(r & b) > abs(r) * 0.6) for b in said)):      # (a caption may touch it)
                     drawings.append((r + (-0.7, -0.7, 0.7, 0.7)) & R)          # (its outline is drawn half outside)
             drawings = [r for r in drawings if not any((q + (-1, -1, 1, 1)).contains(r) for q in schemes)]

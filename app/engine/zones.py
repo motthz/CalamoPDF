@@ -602,7 +602,7 @@ def arrange(items, boxes, lines=()):
             k = go
             continue
         cols = _columns(bands[k])
-        lined = _lined(bands, k, lines)
+        lined = _lined(bands, k, lines) or _two_lists(bands, k)
         if not _apart(cols) and not lined:
             k += 1
             continue
@@ -637,6 +637,31 @@ def arrange(items, boxes, lines=()):
         made = True
         k = n
     return _order(items) if made else items
+
+
+def _two_lists(bands, k):
+    """Two columns of short paragraphs, whose rows are not those of each other (a glossary), stay two columns down to their
+    end: the band after their last one, or None. (Cut where a white line crosses both by chance they would be read by turns.)"""
+    if len(_columns(bands[k])) != 2:
+        return None
+    n = last = k + 1
+    while n < len(bands) and all(it["kind"] == "text" for it in bands[n]) and len(_columns([it for b in bands[k:n + 1] for it in b])) == 2:
+        before = [it for b in bands[k:n] for it in b]
+        if len(_columns(bands[n])) != 2:            # (the foot of the longer one)
+            x = min(it["bbox"][0] for it in bands[n])
+            over = [it["bbox"][3] for it in min(_columns(before), key=lambda c: abs(_whole(c).x0 - x))]
+            if min(it["bbox"][1] for it in bands[n]) - max(over) > 14:
+                break
+        n += 1
+        last = n
+    part = [it for b in bands[k:last] for it in b]
+    cols = _columns(part)
+    if last - k < 3 or len(cols) != 2 or any(it["kind"] != "text" for it in part) or min(map(len, cols)) < 5:
+        return None
+    tops = [[it["block"]["lines"][0]["bbox"][1] for it in c] for c in cols]
+    few, many = sorted(tops, key=len)
+    long = [sum(len(_rows(it["block"]["lines"])) > 1 for it in c) for c in cols]
+    return last if min(long) > 1 and sum(any(abs(a - b) < 2 for b in many) for a in few) < len(few) * 0.35 else None
 
 
 def _lined(bands, k, lines):

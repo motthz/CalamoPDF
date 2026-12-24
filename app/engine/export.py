@@ -1925,6 +1925,19 @@ def _layout_rows(page, ink_lines):
                 if all(abs(p[0][0] + p[-1][2] - c[0] - c[1]) < 3 for p, c in zip(parts, near)):
                     grid[k] = [(p[0][0], p[-1][2], LK.shown(" ".join(x[4] for x in p))) for p in parts]
                     break
+    # (the bars of a chart, a name before each and its amount after it: the amounts are one column, however long the bars)
+    k = 0
+    while k < len(grid):
+        n = k
+        while n < len(grid) and len(grid[n]) == 2 and re.fullmatch(r"[-+\u2212]?[€£$]?\s?\d+([.,]\d+)*\s?[€%]?", grid[n][1][2]) and not grid[n][0][2][:1].isdigit() \
+                and min(grid[n][0][1], grid[k][0][1]) > max(grid[n][0][0], grid[k][0][0]):
+            n += 1
+        said = [row[1] for row in grid[k:n]]
+        if len(said) > 2 and min(c[1] for c in said) < max(c[0] for c in said):
+            x0, x1, _ = min(said)
+            for row in grid[k:n]:
+                row[1] = (x0, x1, row[1][2])
+        k = max(n, k + 1)
     if all(len(row) == 1 for row in grid):          # (a page of paragraphs, with some titles in the middle)
         return [[row[0][2]] for row in grid]
     # the columns, from the rows with more cells: what is over or under a cell, however it is lined

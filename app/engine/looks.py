@@ -1338,11 +1338,13 @@ def reading_order(items, box, tall):
         if two and len(group) > 3:
             # a line above or below both, that sticks into the strip, is of neither (a caption)
             strip = lambda a, b: min(box(i)[0] for i in b) - max(box(i)[2] for i in a)       # noqa: E731
+            # (one of the first column, just a little longer than the others, and still far from the second)
+            near = lambda it, two: strip([it], two[1]) > 12 and box(it)[0] < min(box(i)[0] for i in two[0]) + 12 and box(it)[2] < max(box(i)[2] for i in two[0]) + 16 and len(two[0]) > 4        # noqa: E731
             for it in (group[0], max(group, key=lambda i: box(i)[1])):
                 rest = [i for i in group if i is not it]
                 if all(box(i)[1] >= box(it)[3] - 1 for i in rest) or all(box(i)[3] <= box(it)[1] + 1 for i in rest):
                     other = [[i for i in side if i is not it] for side in two]
-                    if all(other) and strip(*other) > strip(*two) + 6:
+                    if all(other) and strip(*other) > strip(*two) + 6 and not near(it, other):
                         return None
                     # nor is one that goes across the strip between two of the other columns
                     more = columns(rest)
