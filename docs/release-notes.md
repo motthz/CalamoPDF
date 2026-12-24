@@ -198,6 +198,9 @@
 - **Excel**: in un foglio senza righe gli importi allineati a destra stanno sotto la loro intestazione, e non in una colonna senza nome.
 - **Testo ed Excel**: 10³ e la nota 2028¹ non diventano più 103 e 20281. **Testo**: i valori di riferimento scritti su tre righe stanno dopo il loro esame, e non prima. **Word**: i titoli della seconda colonna di un contratto stanno a sinistra come i loro paragrafi.
 - **Traduzione**: la frase sopra una tabella non finisce più nella sua prima cella. **Word ed Excel**: una cella larga non si divide allo spazio fra due parole. **Testo**: gli avvisi nel riquadro accanto a un articolo si leggono dopo l'articolo.
+- **Word**: un importo largo quasi quanto la sua cella non va più a capo a metà (350,0 e 0 sotto).
+- **Word**: di due tabelle una sotto l'altra, larghe quasi uguali, la prima non perde più la riga di destra.
+- **Excel**: in un foglio scritto all'inglese 1,650 è milleseicentocinquanta, e non 1,65.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

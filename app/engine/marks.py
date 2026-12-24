@@ -355,7 +355,7 @@ def tables(page):
                 found = again
                 break
     drawn += feet
-    known = [_total_under(page, _notes_across(page, _entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _rows_under(page, _cells_of_lines(page, t, drawn), drawn, found))))))), found)
+    known = [_total_under(page, _notes_across(page, _entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _outer_sides(page, _rows_under(page, _cells_of_lines(page, t, drawn), drawn, found)))))))), found)
              for t in map(_without_tab, found) if _closed(t, drawn + more) and not _plotted(page, t, drawn) and not _stuck_on(page, t, drawn)]
     more_ = [_names_in_boxes(page, t) for t in _ruled(page, drawn, known)]
     if known and more:                              # (a table with a line under each row, of which only some coloured rows were found)
@@ -936,6 +936,25 @@ def _heads_over(page, t):
     top = min(w[1] for w in words) - max(min(y - low, 4), 0.5)
     head = SimpleNamespace(cells=[(c[0], top, c[2], y) for c in first])
     return SimpleNamespace(bbox=(x0, top, *t.bbox[2:]), rows=[head, *t.rows], row_count=len(t.rows) + 1, col_count=t.col_count)
+
+
+def _outer_sides(page, t):
+    """The two sides of a table where they are drawn: find_tables() puts them where those of another table of the page are,
+    if these are only some points further, and then the table has no line there."""
+    high, to = t.bbox[3] - t.bbox[1], {}
+    whole = [x for x, y0, y1 in PG.bars(page) if min(y1, t.bbox[3]) - max(y0, t.bbox[1]) > high * 0.95 and y1 - y0 < high * 1.1 + 4]
+    for x in (t.bbox[0], t.bbox[2]):
+        near = [q for q in whole if abs(q - x) < 4]
+        if near and min(abs(q - x) for q in near) > 0.8 and max(near) - min(near) < 0.8:
+            to[x] = near[0]
+    if not to:
+        return t
+    new = lambda v: next((q for x, q in to.items() if abs(x - v) < 0.5), v)         # noqa: E731
+    out = SimpleNamespace(bbox=(new(t.bbox[0]), t.bbox[1], new(t.bbox[2]), t.bbox[3]), row_count=t.row_count, col_count=t.col_count,
+                          rows=[SimpleNamespace(cells=[c and (new(c[0]), c[1], new(c[2]), c[3]) for c in r.cells]) for r in t.rows])
+    if hasattr(t, "extract"):
+        out.extract = t.extract
+    return out
 
 
 def _true_sides(page, t):

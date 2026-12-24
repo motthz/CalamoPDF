@@ -774,6 +774,15 @@ def _narrow(cells):
     """The room at the two sides of the text of a table: that of Word (5.4 points), or less where the
     longest text of a column would not fit any more on its line (Word does not bring "P." together)."""
     room = [(c["bbox"].width - max(max(ch[1].x1 for ch in l) - min(ch[1].x0 for ch in l), sum(ch[1].width for ch in l) if not _upwards([l]) else 0) - 1) / 2 for c in cells for l in c["lines"] if l]
+    # (one word, an amount: with the font it gets in Word, or it would be cut in two, "350,0" and "0")
+    for c in cells:
+        for l in c["lines"]:
+            said = "".join(ch[0] for ch in l).strip()
+            if said and not re.search(r"\s", said) and not _upwards([l]):
+                bold, _, _, _ = F.style_from(F.clean_name(l[0][2]["font"]), l[0][2]["flags"])
+                font = {"Arial": ("helv", "hebo"), "Times New Roman": ("tiro", "tibo")}.get(F.css_family(l[0][2]["font"], l[0][2]["flags"]))
+                if font:
+                    room.append((c["bbox"].width - fitz.get_text_length(said, font[bool(bold)], round(l[0][2]["size"] * 2) / 2) - 1) / 2)
     # (labels with a wide margin all round keep it)
     inset = min((min(ch[0][1].x0 - c["bbox"].x0, c["bbox"].x1 - ch[-1][1].x1) for c in cells for ch in c["lines"] if ch), default=0)
     return min(max(min(room, default=5.4), 0.4), 5.4 if inset < 8 else min(inset - 0.6, 16))
@@ -1789,6 +1798,20 @@ def to_docx(session, path, progress=None):
 
 
 # --------------------------------------------------------------------------- Excel
+_COMMAS = re.compile(r"[-+\u2212]?\s?[\u20ac£$]?\s?[1-9]\d{0,2}(,\d{3})+\s?[\u20ac£$]?")
+
+
+def _english(rows):
+    """Are the numbers of these rows written the English way, "1,650" for one thousand and more? Alone it could be one and
+    65 hundredths: it is not where "550" and "210" are in its column, or "45.00" in the table, and no other number has a comma."""
+    said = [(k, str(v).strip()) for row in rows for k, v in enumerate(row) if re.search(r"\d", str(v or ""))]
+    large = {k for k, t in said if _COMMAS.fullmatch(t)}
+    if not large or any(re.fullmatch(r"\D{0,3}(0,\d+|\d+,(\d{1,2}|\d{4,})|\d{1,3}(\.\d{3})+(,\d+)?)\D{0,3}", t) for _, t in said):
+        return False
+    return any(re.fullmatch(r"\D{0,3}\d[\d,]*\.\d\d\D{0,3}", t) for _, t in said) \
+        or sum(_COMMAS.fullmatch(t) is not None for _, t in said) > 2 and sum(k in large and re.fullmatch(r"-?[1-9]\d\d", t) is not None for k, t in said) > 1
+
+
 def _cell(v):
     """What a cell of the page becomes in Excel: (value, number format). Amounts are numbers, written
     as on the page; codes stay text (tax codes, post codes and phones would lose their zeros or digits)."""
@@ -2084,8 +2107,10 @@ def to_xlsx(session, path, progress=None):
         if not hours and len(day) > 2 and all(re.fullmatch(r"([01]?\d|2[0-3])\.[0-5]\d", t) for t in day) and all(float(a) < float(b) for a, b in zip(day, day[1:])) \
                 and all(t[-1] in "05" for t in day) and not any(re.fullmatch(r"\d+\.\d\d", t) for t in said if t not in day):
             hours, said = True, day
+        english = _english(rows)
         for ri, row in enumerate(rows, start=1):
             for ci, val in enumerate(row, start=1):
+                val = str(val).replace(",", ".") if english and _COMMAS.fullmatch(str(val or "").strip()) and not re.search(r"[£$]", str(val)) else val
                 v, fmt = _cell(val) if not (hours and str(val).strip() in said) else (str(val).strip(), "@")
                 if ci in codes and isinstance(v, (int, float)) and str(val).strip().isdigit():
                     v, fmt = str(val).strip(), "@"
