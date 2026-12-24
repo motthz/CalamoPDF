@@ -894,6 +894,14 @@ class PdfToolsMixin:
         said = lambda c: c is not None and any(p in c for p in chars)                       # noqa: E731
         corners = [t["rows"][0][0] for t in self._find_tables(index) if len(t["rows"]) > 2 and len(t["rows"][0]) > 2 and t["rows"][0][0] and not said(t["rows"][0][0])
                    and all(said(c) for c in t["rows"][0][1:]) and all(r and said(r[0]) for r in t["rows"][1:])] if boxes and not real.rotation else []
+        # (nor what a row of totals leaves empty under a column of numbers: the only one of its row and of its column)
+        for t in self._find_tables(index) if boxes and not real.rotation else []:
+            last = t["rows"][-1]
+            if len(t["rows"]) > 3 and len(last) > 3 and all(len(r) == len(last) and all(r) for r in t["rows"]):
+                bare = [k for k, c in enumerate(last) if not said(c)]
+                above = [page.get_textbox(r[bare[0]]).strip() for r in t["rows"][1:-1]] if len(bare) == 1 else []
+                if above and all(re.fullmatch(r"[-−+€]?\s?\d[\d.,]*\s?[%€]?", x) for x in above):
+                    corners.append(last[bare[0]])
         paints = [(fitz.Rect(d["rect"]), tuple(d["fill"])) for d in drawings if d.get("fill") and min(d["fill"]) < 0.97 and 5.5 < d["rect"].width < 21 and abs(d["rect"].width - d["rect"].height) < 1]
         for r in boxes:
             if any(max(abs(a - b) for a, b in zip(q, r)) < 3 for q in corners):

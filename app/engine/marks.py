@@ -673,6 +673,7 @@ def _ruled(page, drawn, found):
     alike = lambda l: sum(len(q[1]) == len(l[1]) and max(abs(a - b) for a, b in zip(q[1], l[1])) < 1.5 for q in lines)        # noqa: E731
     lines = [l for l in lines if len(l[1]) > 3 or len(l[1]) == 3 and alike(l) > 3]      # (two columns: only where the lines are many)
     words = [w for w in page.get_text("words") if w[4].strip()]
+    shades = [d["rect"] for d in drawn if d.get("fill") and len(d["items"]) == 1 and min(d["fill"]) < 0.99 and 8 < d["rect"].height < 40]
     out = []
     while lines:
         first = lines.pop(0)
@@ -700,6 +701,11 @@ def _ruled(page, drawn, found):
                 break
             rows, alone = rows + alone, []
             steps = _lines_apart(own, each)
+            # (the coloured strip with the name of a group of rows, over the first of them, without a line between them)
+            strips = [y for r in shades if r.x0 < x0 + 2 and r.x1 > x1 - 2 and top - 2 < r.y0 and r.y1 < low + 2 for y in (r.y0, r.y1) if top + 7 < y < low - 7]
+            for y in strips:
+                if all(abs(y - s) > 6 for s in steps) and not any(w[1] + 1 < y < w[3] - 1 for w in own):
+                    steps = sorted([*steps, y])
             rows += [SimpleNamespace(cells=_with_wide(cols, [w for w in own if a < (w[1] + w[3]) / 2 < b], a, b)) for a, b in zip([top, *steps], [*steps, low])]
         if not rows or len(cols) == 2 and len(rows) < 3:
             continue

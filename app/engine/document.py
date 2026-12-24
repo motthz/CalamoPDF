@@ -1459,7 +1459,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             elif LIST_MARK.match(lines[0]["text"]):
                 if LIST_MARK.match(lines[j + 1]["text"]):
                     full = False                    # the next item of a list
-                elif lines[j + 1]["bbox"].x0 - min(q["bbox"].x0 for q in lines if LIST_MARK.match(q["text"])) > 4:
+                elif lines[j + 1]["bbox"].x0 - min(q["bbox"].x0 for q in lines if LIST_MARK.match(q["text"])) > 4 and not aside(l, lines[j + 1]):
                     full = True                     # the item goes on, further in than its number
             if txt.endswith((".", ";", ":")) and LIST_MARK.match(lines[j + 1]["text"]) and l["bbox"].x0 - lines[j + 1]["bbox"].x0 > high * 0.4:
                 full = False                        # the item after the end of another

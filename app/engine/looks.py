@@ -644,11 +644,16 @@ def aside(line, then):
     """Is one of these lines a note in brackets that stands by itself, and begins elsewhere (how something is said, in a script)?
     Or the second one an address under what somebody does, or the name of who signs, or are they two names of a list?"""
     said = ["".join(s["text"] for s in l["spans"]).strip() for l in (line, then)]
-    if _LEGEND.match(said[1]):
+    if _LEGEND.match(said[1]) or all(re.match(r"[<>\u2264\u2265]\s?\d", t) for t in said):
         return True
     if all(_PRESENT.match(t) for t in said) or all(_PRICED.fullmatch(t) for t in said) or re.search(r"\S@[\w-]+(?:\.[\w-]+)+$", said[0]) and re.match(r"[A-Z\u00c0-\u00dd]\w", said[1]):
         return True
     bold = [[bool(s["flags"] & 16 or "bold" in s["font"].lower()) for s in l["spans"] if s["text"].strip()] for l in (line, then)]
+    size, colour = ([[s[k] for s in l["spans"] if s["text"].strip()] for l in (line, then)] for k in ("size", "color"))
+    if re.search(r"[^\W\d_]{3}[.!?]$", said[0]) and all(size) and max(size[1]) < min(size[0]) * 0.95 and set(colour[0]).isdisjoint(colour[1]):
+        return True                                 # (when and where, small and grey under what is said of it)
+    if all(bold[0]) and bold[1] and not any(bold[1]) and re.match(r"\d{1,2}[.)]\s", said[0]) and re.search(r"[.?!)]$", said[0]) and re.match(r"[^\Wa-z\d_]", said[1]):
+        return True                                 # (a question of a test, and what is to be filled in)
     if bold[0] and all(bold[0]) and bold[1] and not any(bold[1]) and said[0].isupper() and len(said[0].split()) > 1 and re.search(r"[^\W\d_]{4}$", said[0]) and re.match(r"[^\Wa-z\d_][a-z]+ [a-z]", said[1]) \
             and line["bbox"][2] - line["bbox"][0] < 24 * (line["bbox"][3] - line["bbox"][1]):
         return True                                 # (an office, and under it what it does)
@@ -1143,7 +1148,7 @@ def verse(rows):
 
 # what begins a line of its own: the postcode and the town of an address, the days of some opening hours
 NEW_LINE = re.compile(r"\s*(?:\d{5}\s+[A-Z\u00c0-\u00dd][\w'\u2019]+(?:\s+[\w'\u2019]+){0,3}(?:\s+\(?[A-Z]{2}\)?)?\s*$"
-                      r"|(?i:lun|mar|mer|gio|ven|sab|dom)(?:edi|edì|coledi|coledì|ato|enica|erdi|erdì|tedi|tedì|vedi|vedì|\.)?(?:\s*(?:[-\u2013,/ae]|e)\s*(?i:lun|mar|mer|gio|ven|sab|dom)\w*\.?)*:?\s+(?:\d{1,2}[:.]\d\d|chius))")
+                      r"|(?i:lun|mar|mer|gio|ven|sab|dom)(?:edi|edì|coledi|coledì|ato|enica|erdi|erdì|tedi|tedì|vedi|vedì|\.)?(?:\s*(?:[-\u2013,/ae]|e)\s*(?i:lun|mar|mer|gio|ven|sab|dom)\w*\.?)*[:,]?\s+(?:\d{1,2}[:.]\d\d|chius))")
 
 # how to take a medicine ("S: ..."), or where and when something was written
 OWN_LINE = re.compile(r"\s*(?:[A-Z]:\s+\S|[A-Z\u00c0-\u00dd][\w'\u2019]+,?\s(?:l[i\u00ec]\s|il\s)?\d{1,2}[/.]\d{1,2}[/.]\d{2,4}\s*$)")
@@ -1732,12 +1737,12 @@ def page_text(page):
             blocks = [b for b in blocks if b is not one] + [(l[0], [l]) for l in one[1]]
     for one in list(blocks):                        # a value on two lines, and its name half way between them on the left
         r, ls = one
-        if not 1 < len(ls) < 4 or not all(s and len(t) < 28 and re.match(r"[\d€$£]", t) for _, t, s in ls):
+        if not 1 < len(ls) < 4 or not all(s and len(t) < 28 and re.match(r"[\d€$£<>\u2264\u2265]", t) for _, t, s in ls):
             continue
         beside = [b for b in blocks if b is not one and b[0].y0 < (r.y0 + r.y1) / 2 < b[0].y1 and b[0].x1 < r.x0]
         name = max(beside, key=lambda b: b[0].x1, default=None)
-        if name and len(name[1]) == 1 and name[1][0][2] and name[0].y0 > r.y0 + 3 and abs(name[0].y0 + name[0].y1 - r.y0 - r.y1) < 3 and abs(name[0].height - ls[0][0].height) < 2:
-            first = (fitz.Rect(name[0].x0, ls[0][0].y0, ls[0][0].x1, ls[0][0].y1), name[1][0][1] + "\t" + ls[0][1], True)
+        if name and all(l[2] and abs(l[0].y0 - name[0].y0) < 0.5 for l in name[1]) and name[0].y0 > r.y0 + 3 and abs(name[0].y0 + name[0].y1 - r.y0 - r.y1) < 3 and abs(name[0].height - ls[0][0].height) < 2:
+            first = (fitz.Rect(name[0].x0, ls[0][0].y0, ls[0][0].x1, ls[0][0].y1), "\t".join(l[1] for l in name[1]) + "\t" + ls[0][1], True)
             blocks = [(r | name[0], [first, *ls[1:]]) if b is one else b for b in blocks if b is not name]
     down = _numbered_down(blocks)
     blocks = by_cards(page, blocks, lambda b: b[0], lambda b: tall([l[:2] for l in b[1]]) or any(b is o for o in down))
