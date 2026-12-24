@@ -1779,6 +1779,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             return "center"                                 # (the longest of some lines, that begins before all of them)
         if len(near) > 1 and all(by(r.x0 + r.x1, q.x0 + q.x1) for r in near) and any(abs(r.x0 - q.x0) > 5 for r in near):
             return "center"                                 # (one of them is as long as this by chance)
+        if begin and all(0.3 < abs(r.x0 - q.x0) for r in around if by(r.x0, q.x0) and r != q) and sum(abs(r.x1 - q.x1) < 0.3 and abs(r.x0 - q.x0) > 0.3 for r in around) > 1:
+            return "right"                                  # (they end together to a hair, and begin nearly together by chance)
         if q.x0 < min((r.x0 for r in texts), default=0) + 1 or begin and not (begin == 1 and sum(by(r.x1, q.x1) and abs(r.x0 - q.x0) > 2 for r in around) > 1):
             return "left"
         # what is written just before a box, with nothing before it on its row (the final amount of a form)
@@ -1932,7 +1934,11 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             left, right = [l["ink"].x0 for l in lines], [l["ink"].x1 for l in lines]
             boxed = lambda: any(r.contains(brect) and abs(r.x0 + r.x1 - 2 * mid[0]) < 2 and r.x0 < brect.x0 - 3 and r.height < brect.height * 4      # noqa: E731
                                 for r in (_shown(page, d["rect"]) for d in PG.seen(page)))
-            if len(lines) > 1 and max(mid) - min(mid) < 1 and min(max(left) - min(left), max(right) - min(right)) > (1.5 if len(lines) > 2 else 0.8) and not style.get("align") \
+            # (two lines in a box, as long as each other by chance, under a title in the middle of it)
+            twins = lambda: len(lines) == 2 and boxed() and any(                # noqa: E731
+                abs(r.x0 + r.x1 - 2 * mid[0]) < 1.2 and abs(r.x0 - brect.x0) > 5 and -0.4 * first["size"] < brect.y0 - r.y1 < first["size"] and r.y0 < brect.y0
+                for r in (_shown(page, o["bbox"]) for o in self._text_blocks(page) if o.get("type") == 0))
+            if len(lines) > 1 and max(mid) - min(mid) < 1 and (min(max(left) - min(left), max(right) - min(right)) > (1.5 if len(lines) > 2 else 0.8) or twins()) and not style.get("align") \
                     and (len(lines) > 2 or not common and (boxed() or any(
                         abs(r.x0 + r.x1 - 2 * mid[0]) < 1.2 and abs(r.x0 - brect.x0) > 5 and max(r.y0 - brect.y1, brect.y0 - r.y1) < first["size"] and not r.intersects(brect + (0, 2, 0, -2))
                         for r in (_shown(page, o["bbox"]) for o in self._text_blocks(page) if o.get("type") == 0)))):

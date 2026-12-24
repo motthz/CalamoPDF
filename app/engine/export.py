@@ -251,7 +251,7 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
     if whole == "right" and len(b["lines"]) < 7 and bb[2] - bb[0] < W * 0.4 and not any(LK.cut_word(_line_text(p), _line_text(l)) for p, l in zip(b["lines"], b["lines"][1:])):       # (who signs, at the right)
         b = dict(b, loose=True)
     parts = _paragraphs(b, upright)
-    for lines in parts:
+    for nth, lines in enumerate(parts):
         para = word.add_paragraph()
         pf = para.paragraph_format
         if gap is not None:
@@ -347,13 +347,13 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             if steps and tall * (1.02 if tall < 20 else 0.9) < min(steps) and max(steps) - min(steps) < tall * 0.5:
                 pf.line_spacing = Pt(sum(steps) / len(steps))
         elif upright and all(j == "\t" for j, _ in lines[1:]) and len(parts) > 1:        # (an address: a line, a paragraph)
-            k, ends = parts.index(lines), [_ends([l for _, l in q]) for q in parts]
+            k, ends = nth, [_ends([l for _, l in q]) for q in parts]
             step = ends[max(k, 1)][0][3] - ends[max(k, 1) - 1][-1][3]
             size = max(sp["size"] for sp in lines[0][1]["spans"])
             if size * (1.02 if size < 20 else 0.9) < step < size * (3 if any(LK.BLANK.search(_line_text(l)) for q in parts for _, l in q) else 2):
                 pf.line_spacing = Pt(step)
-        if upright and len(lines) > 1 and all(j == " " for j, _ in lines[1:]) and lines is not parts[0]:          # (with some room over it)
-            over = boxes[0][3] - _ends([l for _, l in parts[next(k for k, q in enumerate(parts) if q is lines) - 1]])[-1][3]
+        if upright and len(lines) > 1 and all(j == " " for j, _ in lines[1:]) and nth:          # (with some room over it)
+            over = boxes[0][3] - _ends([l for _, l in parts[nth - 1]])[-1][3]
             size = max(sp["size"] for sp in lines[0][1]["spans"])
             over -= pf.line_spacing.pt if hasattr(pf.line_spacing, "pt") else size * 1.15
             if 1.5 < over < size * 2:
@@ -457,13 +457,9 @@ def _rule(para, width, color, side="bottom", alone=False, dots=False, space=2):
     over = para._p.getprevious() if not alone else None
     was = over.pPr.find(qn("w:pBdr")) if over is not None and over.tag == qn("w:p") and over.pPr is not None else None
     was_low = was.find(qn("w:" + side)) if was is not None else None
-    if was_low is not None and dict(was_low.attrib) == dict(low.attrib):       # alike paragraphs in a row show one line only, without it
-        for b in (bdr, was):
-            if b.find(qn("w:between")) is None:
-                between = OxmlElement("w:between")
-                for k, v in low.attrib.items():
-                    between.set(k, v)
-                b.append(between)
+    if was_low is not None and dict(was_low.attrib) == dict(low.attrib):       # (alike paragraphs in a row show one line only: a hair of difference)
+        ink = int(low.get(qn("w:color")), 16)
+        low.set(qn("w:color"), "%06X" % (ink - 1 if ink & 255 else ink + 1))
     pr = para._p.get_or_add_pPr()
     if pr.find(qn("w:pBdr")) is not None:           # (it has a bar on its left)
         pr.find(qn("w:pBdr")).insert(0 if side in ("top", "left") else len(pr.find(qn("w:pBdr"))), low)
@@ -1402,7 +1398,8 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
                 if x0 - 3 < bb[0] and bb[2] < x1 + 3:
                     bb, text_to = [bb[0] - x0 + left, bb[1], bb[2] - x0 + left, bb[3]], text_to - x0 + left if text_to > x0 else text_to
                     break
-            if text_below is not None and bb[1] - text_below < 14 and bb[0] < text_to + 20 and it["width"] < 3 and not (before is not None and bb[0] > max(before["bbox"][0], left) + 12) and not (text_to > bb[2] + 12 and bb[2] - bb[0] < usable * 0.9) and word.paragraphs and not (
+            short = before is not None and bb[0] > before["bbox"][0] + 3 and bb[2] < before["bbox"][2] - 3      # an ornament in the middle, under a longer line
+            if text_below is not None and not (short and word.paragraphs and word.paragraphs[-1].alignment == WD_ALIGN_PARAGRAPH.CENTER) and bb[1] - text_below < 14 and bb[0] < text_to + 20 and it["width"] < 3 and not (before is not None and bb[0] > max(before["bbox"][0], left) + 12) and not (text_to > bb[2] + 12 and bb[2] - bb[0] < usable * 0.9) and word.paragraphs and not (
                     word.paragraphs[-1].paragraph_format.left_indent and word.paragraphs[-1].paragraph_format.left_indent.pt > bb[0] - left + 25):
                 para = word.paragraphs[-1]
                 if bb[2] > left + usable + 1 and not para.alignment:
@@ -1690,6 +1687,7 @@ def to_docx(session, path, progress=None):
                 high = max(grid[1], 0)
                 sec.top_margin = Pt(high)
             over = min((it["bbox"][1] for it in items if it["kind"] in ("rule", "image")), default=high)
+            over = min([over] + [p["bbox"][1] for p in info["panels"] if p["bbox"][1] < high < p["bbox"][3]])       # (the frame the page begins with)
             if "top" not in running and not around and 15 < over < high - 5:        # (a line over the title, a drawn emblem)
                 high = over
                 sec.top_margin = Pt(high)

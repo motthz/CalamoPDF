@@ -888,12 +888,16 @@ class PdfToolsMixin:
         # a table of data, mostly written (a time sheet): its empty cells, with a colour of their own, ask for nothing
         full = [t["bbox"] for t in self._find_tables(index) if len(t["rows"]) > 6 and len(t["rows"][0]) > 4 and _mostly_written(t["rows"], chars)] if boxes and not real.rotation else []
         grids = [t["bbox"] + (-1, -1, 1, 1) for t in self._find_tables(index) if len(t["rows"]) > 2 and len(t["rows"][0]) > 6] if boxes and not real.rotation else []
+        paints = [(fitz.Rect(d["rect"]), tuple(d["fill"])) for d in drawings if d.get("fill") and min(d["fill"]) < 0.97 and 5.5 < d["rect"].width < 21 and abs(d["rect"].width - d["rect"].height) < 1]
         for r in boxes:
             if r.height <= 34 and any((fitz.Rect(q) + (-2, -2, 2, 2)).contains(r) for q in full):
                 continue
             if 6 <= r.width <= 20 and 6 <= r.height <= 20 and abs(r.width - r.height) < 3:
                 if r in solid and any(r in t for t in grids):
                     continue                        # (a square cell of a table, with a colour: a day in a register)
+                mine = next((c for q, c in paints if max(abs(a - b) for a, b in zip(q, r)) < 1.2), None)
+                if mine and any(c != mine and abs(q.y0 - r.y0) < 1.2 and abs(q.y1 - r.y1) < 1.2 and abs(q.x0 - r.x0) > 3 for q, c in paints):
+                    continue                        # (the squares of a legend, each of a colour of its own)
                 cands.append(("checkbox", fitz.Rect(r), label_box(r)))
             elif r.width >= 60 and 12 <= r.height <= 300:
                 inner = fitz.Rect(r.x0 + 2, r.y0 + 2, r.x1 - 2, r.y1 - 2)

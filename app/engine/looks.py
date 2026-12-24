@@ -143,8 +143,11 @@ def rules_apart(page, lines, taken):
               if r.width > 60 and not any(q.height > 6 and q.y0 < r.y1 + 1.5 and q.y1 > r.y0 - 1.5 and q.x0 < r.x1 + 1.5 and q.x1 > r.x0 - 1.5 for q in boxes)
               and not any(r.intersects(g) for g in gauges(page, []))]
     thick += [[r, r.height, c] for r, c in slim if r.width > 60 and any(r.y0 < q[1] - 1 and abs(r.y1 - q[1]) < 2.5 and abs(r.x0 - q[0]) < 3 and abs(r.x1 - q[2]) < 3 for q in taken)]
+    # (a short one in the middle of the page, alone, is an ornament between two parts)
+    alone = lambda r: r.width > 28 and abs(r.x0 + r.x1 - page.rect.width) < 3 and r.y0 > 20 and not any(l["bbox"].y0 - 3 < r.y0 < l["bbox"].y1 + 3 for l in lines) \
+        and not any(q.height > 6 and q.width < page.rect.width * 0.5 and q.x0 < r.x1 + 1.5 and q.x1 > r.x0 - 1.5 and q.y0 < r.y1 + 1.5 and q.y1 > r.y0 - 1.5 for q in boxes)        # noqa: E731
     for r, t, color in joined + thick:
-        if r.width < 60 or any(meet(r, q, 3) and not (t >= 3 and r.y0 < q[1] - 1 and r.y1 < q[1] + 2.5) for q in taken):        # (a thick one between a title and its table)
+        if r.width < 60 and not alone(r) or any(meet(r, q, 3) and not (t >= 3 and r.y0 < q[1] - 1 and r.y1 < q[1] + 2.5) for q in taken):        # (a thick one between a title and its table)
             continue
         # the one over the notes of a page touches the top of the first: it is before it
         top = min((l["bbox"].y0 for l in lines if l["bbox"].y0 <= r.y0 < l["bbox"].y0 + l["bbox"].height * 0.2 and l["bbox"].x0 < r.x1 and l["bbox"].x1 > r.x0), default=None)
@@ -768,6 +771,9 @@ def _ticked(page, dots):
         bordered = any(d["type"] == "s" and near.contains(q) and q.width > r.width * 0.85 for d, q in drawn)
         if marks:
             out.append((r, "●" if sign == "○" else "☑"))
+            gone.append(near)
+        elif sign == "■" and any(q is not r and abs(q.y0 - r.y0) < 1 and abs(q.height - r.height) < 1 and s == "■" and getattr(q, "paint", None) != getattr(r, "paint", None) for q, s in boxes):
+            out.append((r, "■"))                   # (the squares of a legend, each of a colour of its own, not to tick)
             gone.append(near)
         elif sign == "■" and ground > 0.6 and bordered:
             out.append((r, "☐"))                   # (an empty one, slightly coloured)
@@ -1404,7 +1410,15 @@ def by_cards(page, items, box, tall, sides=None):
         cards = [(fitz.Rect(r.x0, min(box(it)[1] for it in own), r.x1, r.y1), own)]
     whole = [(tuple(r), own) for r, own in cards] + [(tuple(box(it)), [it]) for it in items if id(it) not in held]
     out = reading_order(whole, lambda w: w[0], lambda w: len(w[1]) == 1 and tall(w[1][0]) and not (len(cards) > 2 and id(w[1][0]) in held) or len(cards) == 1 and len(w[1]) > 2)
-    return [it for _, own in out for it in (reading_order(own, box, tall) if len(own) > 1 else own)]
+
+    def inside(r, own):
+        """What is in a card: first what is on a colour of its own down its left side (the number of the day)."""
+        side = next((p["bbox"] for p in boxes if p["fill"] and p["bbox"].width < (r[2] - r[0]) * 0.5 and abs(p["bbox"].x0 - r[0]) < 2.5 and p["bbox"].height > (r[3] - r[1]) * 0.9
+                     and p["bbox"].y0 > r[1] - 3 and p["bbox"].y1 < r[3] + 3), None)
+        first = [it for it in own if side and mid(it) in side]
+        rest = [it for it in own if not any(it is q for q in first)]
+        return [it for part in (first, rest) if part for it in reading_order(part, box, tall)]
+    return [it for r, own in out for it in (inside(r, own) if len(own) > 1 else own)]
 
 
 def reading_turn(page, box=None):
@@ -1599,8 +1613,19 @@ def page_text(page):
         if all(l[2] for l in lines):
             lines = stretched(lines, lambda l: l[0], lambda row: (row[0][0] | row[-1][0], " ".join(l[1] for l in row), True))
         for part in apart(lines, lambda l: l[0], lambda l: l[1]) if all(l[2] for l in lines) else [lines]:
-            if len(part) == 2 and part[0][2] and part[1][2] and two_cards(part[0][0], part[1][0]):
-                blocks += [(fitz.Rect(l[0]), [l]) for l in part]
+            if len(part) > 1 and all(l[2] for l in part) and any(two_cards(a[0], b[0]) for a, b in zip(part, part[1:])):
+                each = []
+                for l in part:
+                    own = next((g for g in each if g[-1][0].x0 < l[0].x1 and g[-1][0].x1 > l[0].x0), None)
+                    if own is None:
+                        each.append([l])
+                    else:
+                        own.append(l)
+                for g in each:
+                    box = fitz.Rect(g[0][0])
+                    for l in g:
+                        box |= l[0]
+                    blocks.append((box, g))
                 continue
             box = fitz.Rect(part[0][0])
             for r, _, _ in part:
@@ -1629,10 +1654,20 @@ def page_text(page):
         labels = one[1]
         if 2 < len(labels) < 15 and all(b[0].y0 > a[0].y0 + a[0].height * 0.6 for a, b in zip(labels, labels[1:])) and all(s and len(t) < 28 and not re.search(r"\d", t) for _, t, s in labels):
             for two in blocks:
-                if two is not one and len(two[1]) == len(labels) and 0 < two[0].x0 - one[0].x1 < one[0].width * 2 and any(re.search(r"\d", t) for _, t, _ in two[1]) \
+                if two is not one and len(two[1]) == len(labels) and len([x for x, y0, y1 in edges if one[0].x1 - 1 < x < two[0].x0 + 1 and y0 < labels[0][0].y1 and y1 > labels[-1][0].y0]) < 2 and 0 < two[0].x0 - one[0].x1 < one[0].width * 2 and any(re.search(r"\d", t) for _, t, _ in two[1]) \
                         and all(s and abs(p.y0 - q.y0) < 1.2 for (p, _, _), (q, _, s) in zip(labels, two[1])):
                     blocks = [(b[0] | two[0], [l for pair in zip(labels, two[1]) for l in pair]) if b is one else b for b in blocks if b is not two]
                     break
+    heads = []                                      # two or more names on a row, each over a list of its own: each goes with its list
+    for one in blocks:
+        r, first = one[0], one[1][0]
+        if len(one[1]) == 1 and first[2] and any(b is not one and len(b[1]) == 1 and abs(b[0].y0 - r.y0) < 1 and abs(b[0].y1 - r.y1) < 1 for b in blocks):
+            low = next((b for b in blocks if len(b[1]) > 1 and all(l[2] for l in b[1]) and 0 <= b[0].y0 - r.y1 < r.height and -2 < b[0].x0 - r.x0 < 16 and abs(b[1][0][0].height - r.height) < 2), None)
+            if low and not any(b is not one and b is not low and b[0].intersects(r | low[0]) for b in blocks):
+                heads.append((one, low))
+    rows = [(one, low) for one, low in heads if any(two is not one and abs(two[0].y0 - one[0].y0) < 1 and abs(under[0].y0 - low[0].y0) < 1 for two, under in heads)]
+    for one, low in rows:
+        blocks = [(b[0] | one[0], one[1] + b[1]) if b is low else b for b in blocks if b is not one]
     for one in list(blocks):                        # the last of some amounts under their names, in one text with its name: a row of names, a row of amounts
         alone = [b for b in blocks if b is not one and len(b[1]) == 1 and b[1][0][2]]
         if 1 < len(one[1]) < 4 and all(l[2] and sum(abs(b[0].y0 - l[0].y0) < 1 and abs(b[0].y1 - l[0].y1) < 1 for b in alone) > 1 for l in one[1]):

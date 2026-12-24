@@ -47,6 +47,9 @@ def panels(page, tables):
             return False
         words = [_shown(page, w[:4]) for w in page.get_text("words")] if words is None else words
         some = [w for w in words if w.y0 < r.y1 and w.y1 > r.y0 and w.x1 > r.x0 - 60 and w.x0 < r.x1 + 60]
+        beside = [q for q in inks if abs(q.y0 - r.y0) < 1 and abs(q.y1 - r.y1) < 1 and 36 < q.width < 260 and (q.x0 > r.x1 + 3 or q.x1 < r.x0 - 3)]
+        within = beside and any((q + (-1, -1, 1, 1)).contains(r) and q.height > r.height * 1.5 and abs(q) < area * 0.5 for q in (_shown(page, d["rect"]) for d in PG.seen(page)))
+        some = [w for w in some if within or not any((q + (-1, -1, 1, 1)).contains(w) for q in beside)]        # (what another button says)
         return bool(some) and all((r + (-2, -2, 2, 2)).contains(w) for w in some) and r.width - (max(w.x1 for w in some) - min(w.x0 for w in some)) > 12 \
             and abs(min(w.x0 for w in some) - r.x0 - r.x1 + max(w.x1 for w in some)) < 4
 
