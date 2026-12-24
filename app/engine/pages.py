@@ -523,22 +523,22 @@ def shades(page):
                 log[k] = tuple(r)
     if "fill-shade" not in log and not any(isinstance(k, tuple) for k in log):
         return []
-    out, open_, at = [], None, -1
+    out, open_, at = [], [], -1
     for d in page.get_drawings(extended=True) + [{"seqno": len(log), "type": "f"}]:
         if d["type"] == "clip":
-            open_ = d if not open_ or d.get("level", 0) >= open_.get("level", 0) else open_
+            open_ = [c for c in open_ if c.get("level", 0) >= d.get("level", 0)] + [d] if not open_ or d.get("level", 0) >= open_[-1].get("level", 0) else open_
         elif d.get("seqno") is not None:
             some = log[at + 1:d["seqno"]]
             tiles = [fitz.Rect(k) for k in some if isinstance(k, tuple)]
             if open_ and "fill-shade" in some:
-                tiles = [fitz.Rect(open_["scissor"])]
+                tiles = [fitz.Rect(c["scissor"]) for c in open_[-some.count("fill-shade"):]]      # (two side by side have a shape each)
             elif open_:                             # (of a pattern only what its shape lets be seen)
-                tiles = [q & fitz.Rect(open_["scissor"]) for q in tiles]
+                tiles = [q & fitz.Rect(open_[-1]["scissor"]) for q in tiles]
             for r in tiles:
                 r = r * page.rotation_matrix & page.rect
                 if not r.is_empty and r not in out:
                     out.append(r)
-            open_, at = None, d["seqno"]
+            open_, at = [], d["seqno"]
     return out
 
 

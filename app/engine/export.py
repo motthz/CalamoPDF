@@ -1010,6 +1010,10 @@ def _margins(session, first, run=None):
             sides = [q[2] for q in (_on_page(page, d["rect"]) for d in PG.seen(page)) if q.width > 40 and q[0] > room[0] - 3 and abs(W - q[2] - room[0]) < 3]
             if room[2] > room[0] + 30 and len(sides) > 2:
                 room = (*room[:2], W - max(sides), room[3])
+            # (a fading picture that goes further to the right than the words)
+            wide = [q[2] for q in PG.shades(page) if q.height > 40 and q.width < W * 0.6 and q[0] > room[0] - 3 and room[0] - 3 < W - q[2] < room[2]]
+            if wide:
+                room = (*room[:2], W - max(wide), room[3])
             if room[2] > room[0] + 4 and any(abs((q[0] + q[2]) / 2 - W / 2) < 1.5 and q[0] > room[0] + 4 for q in boxes):
                 room = (room[0], room[1], room[0], room[3])        # a title in the middle of the page: as much room on both sides
             out = [min(a, b) for a, b in zip(out, room)] if out else room
@@ -1255,7 +1259,7 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
     last_bottom, late = top, 0.0               # late: how much lower than on the page Word is by now
     real, done, wrapped = top, 0.0, False       # about how low Word is, with what the last thing takes; has the page gone on from the top of a column?
     row_para, row_bottom = None, None
-    beside = None                               # the pictures just written
+    beside, moved = None, 0                     # the pictures just written
     usual = 0                                   # how far a paragraph is from the one before
     before = None                               # the text just written, if the last thing is text
     ruled = 0                                   # how many lines to write on, one after the other
@@ -1388,6 +1392,8 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
         elif kind == "image":
             try:
                 off = next((x0 - left for x0, x1 in columns if not inside and x0 - 12 < bb[0] and bb[2] < x1 + 12), 0)
+                if off and beside and not moved and min(beside[3], bb[3]) - max(beside[1], bb[1]) > (bb[3] - bb[1]) * 0.7:
+                    off = 0                             # (one of two photographs over the columns)
                 bb = [bb[0] - off, bb[1], bb[2] - off, bb[3]]               # (in the second column of an article)
                 w = min(bb[2] - bb[0], usable)
                 if beside and min(beside[3], bb[3]) - max(beside[1], bb[1]) > (bb[3] - bb[1]) * 0.7 and bb[0] >= beside[2] - 1 and bb[2] - beside[0] < usable + 12:
@@ -1409,7 +1415,7 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
                     continue
                 out = not inside and bb[2] - bb[0] > usable + 6             # (wider than the text, up to the sides of the sheet)
                 _picture(word.add_paragraph().add_run(), it["png"], bb[2] - bb[0] if out else w)
-                beside = bb
+                beside, moved = bb, off
                 word.paragraphs[-1].paragraph_format.space_before = gap
                 pf, room = word.paragraphs[-1].paragraph_format, left + usable - bb[2]       # where it was across the page
                 if out:

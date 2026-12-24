@@ -821,8 +821,8 @@ def out_of_boxes(lines, dots):
 
 
 def with_signs(lines, dots):
-    """The lines of page_lines with the boxes to tick drawn before their words as letters (in a table)."""
-    dots = [(r, sign) for r, sign in dots if sign in "☐☑○●■"]
+    """The lines of page_lines with the boxes to tick and the dots of a list drawn before their words as letters (in a table)."""
+    dots = [(r, sign) for r, sign in dots if sign in "☐☑○●■•◦▪"]
     out = []
     for l in lines if dots else ():
         chars = []
