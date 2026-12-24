@@ -124,6 +124,7 @@ def _rows(font, line, size, wide):
 
 
 # what begins a line of its own under a name: the town with its code, the tax number, how to call
+_AT = re.compile(r"\s*\S+\s+(?=\S)")
 _IN_DISC = re.compile(r"\s*\d{1,2} +(?=\S)")
 # a word cut short, after which a sentence goes on: "difesa dall'avv. | Pasquale Dilena"
 _SHORT = re.compile(r"(?:^|[\s'\u2019(])(?i:avv|dott|prof|ing|arch|geom|rag|sigg?|artt?|pagg?|nn?|cfr|es|ill|on|mons)\.(?:(?:ssa|ra|mo|ma)\.?)?$|(?:^|\s)(?:sig|dott|prof)\.(?:ssa|ra)$")
@@ -2064,6 +2065,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 # (or the number in a disc before a title, in a font or a colour of its own)
                 inks = [s for s in part_of(top)[3]["spans"] if s["text"].strip()] if nth == 1 and align == "left" and not cells else []
                 mark = _IN_DISC if len(inks) > 1 and inks[0]["text"].strip().isdigit() and (inks[0]["font"], inks[0]["color"]) != (inks[1]["font"], inks[1]["color"]) else LIST_MARK
+                if len(inks) > 1 and len(part_of(top)[1]) > 1 and abs(part_of(top)[1][1] - inks[1]["bbox"][0]) < 1 and inks[1]["bbox"][0] - inks[0]["bbox"][2] > first["size"] * 0.5 and " " not in inks[0]["text"].strip():
+                    mark = _AT                      # (the time of an event, with the text set in beside it)
                 sign = mark.match(new_text, pos) if nth == 1 and align == "left" and not cells else None
                 if sign and mark.match(part_of(top)[3]["text"]):
                     old_line, said = part_of(top)[3], 0
@@ -2072,7 +2075,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                             break                       # (the sign and the first words are one piece)
                         if said >= mark.match(old_line["text"]).end() > 0:
                             lead = sign.end() - pos
-                            at = x + (s["origin"][0] - old_line["spans"][0]["origin"][0]) * size_ratio
+                            at = x + (s["origin"][0] - old_line["spans"][0]["origin"][0]) * (1 if mark is _AT else size_ratio)
                             further = at - x - self._measure(page, self._runs(new_text[pos:pos + lead], styles[pos:pos + lead]), style)
                             break
                         said += len(s["text"])

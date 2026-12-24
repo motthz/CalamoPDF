@@ -711,6 +711,10 @@ def drawn_bullets(page):
             out.append((r, "•" if d["items"][0][0] == "c" and d.get("fill") else "◦" if d["items"][0][0] == "c" else "▪"))
         elif d["type"] == "s" and 7 < r.width < 15 and abs(r.width - r.height) < 1 and d["items"]:
             out.append((r, "○" if all(i[0] == "c" for i in d["items"]) else "☐"))
+    if any(sign == "○" for _, sign in out) and len(out) < 400:       # (a number in a circle is no circle to tick)
+        said = [((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) for w in page.get_text("words") if w[4].isalnum() and len(w[4]) < 3 and w[4] not in "xXvV"]
+        said = [fitz.Point(q) * page.rotation_matrix for q in said]
+        out = [(r, sign) for r, sign in out if sign != "○" or not any(r.contains(q) for q in said)]
     return _ticked(page, out) if len(out) < 400 else []
 
 

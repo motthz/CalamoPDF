@@ -578,6 +578,15 @@ def _rows_under(page, t, drawn, found=()):
             break
         rows.append(SimpleNamespace(cells=cells))
         top = low
+    if len(rows) > len(t.rows):                     # the totals, often without a line under them
+        tall = max(c[3] - c[1] for c in rows[-1].cells if c)
+        own = [w for w in words if top < (w[1] + w[3]) / 2 < top + tall * 1.2 and x0 - 1 < (w[0] + w[2]) / 2 < x1 + 1]
+        own = [w for w in own if w[1] < min(q[3] for q in own) - 1]
+        on = [[w for w in own if a - 1 < w[0] and w[2] < b + 1] for a, b in cols]
+        foot = max((w[3] for w in own), default=top) + max(min(min((w[1] for w in own), default=top) - top, 5), 1)
+        if on[0] and on[-1] and _TOTAL.match(on[0][0][4]) and sum(map(len, on)) == len(own) and _set_alike(on, rows[len(t.rows):], words) and not any(top + 2 < v < foot for v in others):
+            rows.append(SimpleNamespace(cells=[(a, top, b, foot) for a, b in cols]))
+            top = foot
     if len(rows) == len(t.rows):
         return t
     return SimpleNamespace(bbox=(x0, t.bbox[1], x1, top), rows=rows, row_count=len(rows), col_count=t.col_count)

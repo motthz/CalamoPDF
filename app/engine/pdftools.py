@@ -700,6 +700,9 @@ class PdfToolsMixin:
 
         def label_box(r):
             """After a box to tick, just before it, or what its row begins with (in a table)."""
+            own = [w[4] for w in words if len(w[4]) < 3 and w[4].isalnum() and w[4] not in "xXvV" and r.contains(fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2))]
+            if len(own) == 1:
+                return own[0]                       # (the number in a circle)
             row = sorted([w for w in words if w[2] <= r.x0 and min(w[3], r.y1) - max(w[1], r.y0) > 0.4 * (w[3] - w[1])], key=lambda w: w[0])
             n = next((k for k in range(1, len(row)) if row[k][0] - row[k - 1][2] > 8), len(row))
             return label_right(r) or label_left(r, 15) or " ".join(w[4] for w in row[:n]).strip(" :;,.")[:40]
