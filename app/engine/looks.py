@@ -1360,6 +1360,14 @@ def reading_order(items, box, tall):
     three lines or more? (The words of a form side by side are not columns.)"""
     items = PG.by_rows(items, box)
 
+    def numbered(band):
+        """The big number of a step, on the left of its title and of what it says, is read before them."""
+        if len(band) == 2:
+            p, q = box(band[1]), box(band[0])
+            if p[2] - p[0] < 30 and p[2] < q[0] and q[1] < p[1] and p[3] < q[3] + 1:
+                return band[::-1]
+        return band
+
     def split(group):
         two = columns(group)
         if two and len(group) > 3:
@@ -1391,6 +1399,17 @@ def reading_order(items, box, tall):
         """(left, right) if a white strip divides the group and there are paragraphs on both sides."""
         if len(group) < 3:
             return None
+        # three columns or more, as wide as each other, whose texts begin at different heights (a menu that goes on from one to the next)
+        sides = {}
+        for it in group:
+            sides.setdefault(next((x for x in sides if abs(x - box(it)[0]) < 1), box(it)[0]), []).append(it)
+        at = sorted(sides)
+        step = [b - a for a, b in zip(at, at[1:])]
+        if len(at) > 2 and min(map(len, sides.values())) > 2 and max(step) - min(step) < 2 and all(box(i)[2] < b for a, b in zip(at, at[1:]) for i in sides[a]):
+            level = sum(any(abs(box(i)[1] - box(j)[1]) < 3 for x in at if x != a for j in sides[x]) for a in at for i in sides[a])
+            line = min(box(i)[3] - box(i)[1] for i in group)
+            if level < len(group) * 0.5 and sum(box(i)[3] - box(i)[1] > line * 1.6 for i in group) > len(group) * 0.4:
+                return sides[at[0]], [i for a in at[1:] for i in sides[a]]
         reach = None
         for it in sorted(group, key=lambda it: box(it)[0]):
             x0, x1 = box(it)[0], box(it)[2]
@@ -1407,6 +1426,12 @@ def reading_order(items, box, tall):
                     # short paragraphs beside long ones: columns if their rows are not those of the others
                     few, many = (right, left) if a else (left, right)
                     at = lambda i: (box(i)[1], (box(i)[1] + box(i)[3]) / 2, box(i)[3])       # noqa: E731
+                    # (nor the years of a curriculum, each on the row where what was done then begins)
+                    line = min(box(j)[3] - box(j)[1] for j in group)
+                    starts = sum(any(abs(box(i)[1] - box(j)[1]) < 3 for j in many) for i in few)
+                    if few is left and starts > 2 and starts > len(few) * 0.35 and all(box(i)[3] - box(i)[1] < line * 1.9 for i in few) and max(box(i)[2] - box(i)[0] for i in few) < 0.45 * max(box(j)[2] - box(j)[0] for j in many):
+                        reach = max(reach, x1)
+                        continue
                     if sum(all(abs(v - w) > 3 for j in many for v, w in zip(at(i), at(j))) for i in few) > 1:
                         return left, right
                     # or one of more lines, as wide as the long ones, that begins and ends where none of those does
@@ -1450,7 +1475,7 @@ def reading_order(items, box, tall):
                 bands[-1].append(it)
             low = b[3] if low is None else max(low, b[3])
         if len(bands) < 2:
-            return group
+            return numbered(group)
         out, i = [], 0
         while i < len(bands):
             for j in range(len(bands), i, -1):
@@ -1466,7 +1491,7 @@ def reading_order(items, box, tall):
                     i = j
                     break
             else:
-                out += bands[i]
+                out += numbered(bands[i])
                 i += 1
         return out
     return order(items)
@@ -1550,7 +1575,14 @@ def by_cards(page, items, box, tall, sides=None):
         under = [it for it in items if box(it)[1] > r.y1 - 1]
         if len(own) > 2 and len(under) > 1 and any(box(it)[0] < r.x1 and box(it)[2] > r.x0 for it in under) and any(box(it)[3] > r.y0 and box(it)[1] < r.y1 for it in items if id(it) not in held):
             return by_cards(page, [it for it in items if box(it)[1] <= r.y1 - 1], box, tall, sides) + by_cards(page, under, box, tall, sides)
-        beside = [box(it) for it in items if id(it) not in held and box(it)[3] > r.y0 and box(it)[1] < r.y1]
+        near = [it for it in items if id(it) not in held and box(it)[3] > r.y0 and box(it)[1] < r.y1]
+        beside = [box(it) for it in near]
+        # a notice at the right of a table: after its rows, and not between them
+        if len(own) > 1 and len(near) > 3 and all(b[2] < r.x0 for b in beside) and sum(abs(b[0] - beside[0][0]) < 1 for b in beside) > 2 and r.x0 > x0 + (x1 - x0) * 0.5:
+            over = [it for it in items if box(it)[3] <= r.y0]
+            under = [it for it in items if not any(it is q for q in over + near + own)]
+            if not over or max(box(it)[3] for it in over) < min(b[1] for b in beside) + 1:
+                return [it for part in (over, near, own, under) if part for it in (reading_order(part, box, tall) if part is own else by_cards(page, part, box, tall, sides))]
         first = len(own) > 1 and all(b[0] > r.x1 and b[1] > r.y0 - 1 for b in beside)       # (the date of an evening, on its colour before what there is)
         cards = [(fitz.Rect(r.x0, r.y0 if first else min(box(it)[1] for it in own), r.x1, r.y1), own)]
     whole = [(tuple(r), own) for r, own in cards] + [(tuple(box(it)), [it]) for it in items if id(it) not in held]
