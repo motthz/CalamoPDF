@@ -321,6 +321,10 @@ def _write_text(word, b, bb, gap, W, left, usable, edges=()):
             pf.right_indent = Pt(max(usable - indent - (x1 - x0) * 1.08, 0))
         elif mode in ("left", "justify") and (len(lines) == 1 and -9 < indent or left < 18.5 and -18 < indent) and indent < -3:
             pf.left_indent = Pt(indent)
+        if len(lines) == 1 and upright and mode in ("left", "center") and x1 - x0 > max(usable - 1.5, 120) and not pf.right_indent and not hang:
+            pf.right_indent = Pt(-5)                # (the line as wide as the text: Word measures a hair more, and its last word must not go down)
+            if mode == "center":
+                pf.left_indent = Pt(-5)
         if mode == "left" and upright and not hang and not sign and len(boxes) > 1 and indent > 12 and not pf.right_indent and all(j == " " for j, _ in lines[1:]):
             # (narrow on purpose, as what is said in a script: no line had room for the next word, but the page had)
             next_ = [q[2] + (r[2] - r[0]) * (len(_line_text(l).split()[0]) + 1) / max(len(_line_text(l)), 1) for q, r, (_, l) in zip(boxes, boxes[1:], lines[1:]) if _line_text(l).split()]
@@ -1307,6 +1311,13 @@ def _write_items(word, items, W, left, usable, top, inside=False, placed=None, r
         q = _ends(it["block"]["lines"]) if it["kind"] == "text" else ()
         if len(q) == 2 and 4 < q[0][0] - q[1][0] < 30 and abs(q[0][2] - q[1][2]) < 1.6 and any(abs(q[1][0] - m) < 0.8 for m in margins) and q[1][1] > q[0][3] - 3:
             it["block"] = dict(it["block"], set_in=True)
+    if W:                                       # (W: twice the middle) the longest line of a page where every other one is in the middle too
+        alone = [it for it in items if it["kind"] == "text" and all(l["dir"][0] > 0.99 for l in it["block"]["lines"])]
+        middle = [it for it in alone if abs(it["bbox"][0] + it["bbox"][2] - W) < 4]
+        if len(alone) > 3 and len(middle) == len(alone) and sum(it["bbox"][0] - left > 20 for it in alone) >= len(alone) - 1:
+            for it in alone:
+                if len(it["block"]["lines"]) == 1 and it["bbox"][0] - left <= 20:
+                    it["block"] = dict(it["block"], side="center")
     items = _one_row(_side_by_side(items))
     tall = [it["bbox"] for it in items if it["kind"] == "text" and LK.tall(LK.said(it["block"]["lines"]))]
     columns = [(q[0], q[2]) for q in tall if q[0] - left > 20 and q[2] - q[0] < usable * 0.6

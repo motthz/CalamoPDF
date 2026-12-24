@@ -738,6 +738,10 @@ class PdfToolsMixin:
             t = " ".join(w[4] for w in row).strip(" :")[:40]
             return t.strip("()") if t[0] == "(" else t
 
+        def over_start(r):
+            """How high over the line r the words are that begin where it does (0: there are none)."""
+            return next((round(r.y1 - w[3]) for w in words if abs(w[0] - r.x0) < 3 and 4 < r.y1 - w[3] < 24), 0)
+
         def label(r):
             """Beside it, above it where it begins, or on its row further to the left."""
             close = any(abs(w[0] - r.x0) < 12 and w[3] <= r.y0 + 2 and r.y0 - w[3] < 10
@@ -747,6 +751,11 @@ class PdfToolsMixin:
             under = label_below(r)
             if close and under and any(abs(c.y0 - r.y0) < 2 and abs(c.width - r.width) < 2 and c.x0 > r.x1 for c in abreast):
                 close = False                       # two who sign side by side, each under a line
+            row = [c for c in abreast if abs(c.y1 - r.y1) < 2 and abs(c.width - r.width) < 2]
+            if len(row) > 2 and len({x for x in map(over_start, row) if x}) == 1 and all(map(over_start, row)):
+                said = label_above(r + (0, 4, 0, 4))
+                if said:
+                    return said                     # a row of equal lines, each with its name over its beginning
             return label_left(r) or (label_above(r) if close else "") or under or label_left(r, 160) or label_above(r)
 
         abreast = []                                    # the lines to write on, each with the room over it

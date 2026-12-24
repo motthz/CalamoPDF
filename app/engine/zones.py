@@ -63,7 +63,7 @@ def panels(page, tables):
         if r.is_empty or r.width < 30 or r.height < 14 and not (d.get("fill") and heading(r)) or r.height < 24 and r.width < 150 and not (d.get("fill") and button(r)) or r.width < 60 and not d.get("color") and not badge(r) and not button(r) or abs(r) > area * 0.6 and not half(r) and not stub(r):
             continue
         # (the frame around a table and its title is one, that of a table alone is a side of its cells)
-        if any(abs(r & t) > abs(r) * 0.5 and not (r.x0 < t[0] - 2 and r.x1 > t[2] + 2 and r.y0 < t[1] - 12 and r.y1 > t[3] + 2) or abs(r & t) > 0 and not (r + (-1, -1, 1, 1)).contains(t) for t in tables):
+        if any(abs(r & t) > abs(r) * 0.5 and not (r.x0 < t[0] - 2 and r.x1 > t[2] + 2 and r.y0 < t[1] - 12 and r.y1 > t[3] + 2) or min((r & t).width, (r & t).height) > 1.2 and not (r + (-1, -1, 1, 1)).contains(t) for t in tables):
             continue
         fill, line = (d["mean"], None) if "mean" in d else (None, d["side"]) if "side" in d else _box(d)
         thick = _one_thicker(d)

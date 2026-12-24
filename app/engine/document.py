@@ -1353,7 +1353,9 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             other = lambda l, s: any(x["font"] != s["font"] and re.search(r"[^\W\d_]{2}", x["text"]) for x in l["spans"])       # noqa: E731
             half = half or A.width > size * 30 and abs(A.x0 - B.x0) < 1.5 and sa["font"] == sb["font"] and sa.get("color") == sb.get("color") and other(last, sa) and other(first, sb)
             half = half or full
-            if len(la) < 2 and not half or not full and not word[:1].isalpha() and not (word[:1].isdigit() and _SHORT.search(text)) or A.width + B.width * (len(word) + 1) / len(first["text"]) < wide:
+            alike = lambda s: (s["font"], s.get("color"), round(s["size"], 1))       # noqa: E731
+            under_title = len(la) == 2 and alike(la[0]["spans"][-1]) != alike(sa) and len(la[0]["text"]) < 25       # (the first dish under "Primi")
+            if (len(la) < 2 or under_title) and not half or not full and not word[:1].isalpha() and not (word[:1].isdigit() and _SHORT.search(text)) or A.width + B.width * (len(word) + 1) / len(first["text"]) < wide:
                 return False
         if A.width < size * (8 if len(la) > 1 or cut_word(text, first["text"]) else 15) or A.width < wide * 0.75:
             return False
@@ -1430,6 +1432,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if not l["flows"] and len(lines) < 5 and (_OF_ADDRESS.match(lines[j + 1]["text"]) or txt.endswith((".", "!", "?", "\u00bb", "\u201d", '"'))
                                                       and re.match(r"\s*[\u2013\u2014]\s?[^\W\d_]", lines[j + 1]["text"])):      # (who said it)
                 full = False
+            if len(lines) < 5 and len(set(slant[0])) == len(set(slant[1])) == 1 and slant[0][0] != slant[1][0] and set(colour[0]).isdisjoint(colour[1]) and not txt.endswith((",", "-")):
+                full = False                        # a course and, in grey italics, "with laboratory"
             if j + 1 in days:
                 full = False
             if not l["flows"] and len(lines) < 7 and (NEW_LINE.match(lines[j + 1]["text"]) or FIRM.search(txt) and lines[j + 1]["text"].strip()[:1].isupper()) and max(q["bbox"].width for q in lines) < high * 26:
@@ -2061,6 +2065,10 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                 if align != "left":
                     x = brect.x0
                 limit = max(page.rect.x1 - 36 - x, brect.x1 - x + 1.5) if loose or cells else (edge - x + 1.5)
+                if single and align == "left" and not cells and brect.width > first["size"] * 25:       # a paragraph as the others of its column
+                    column = [r.x1 for r in (_shown(page, o["bbox"]) for o in self._text_blocks(page) if o.get("type") == 0 and len(o["lines"]) > 1)
+                              if abs(r.x0 - brect.x0) < 1 and r.x1 > brect.x1 - 1.5]
+                    limit = min(limit, max(column) - x + 1.5) if column else limit
                 if cells and part[0] in until:
                     limit = until[part[0]] - x + 1.5
                 if loose and not single and not cells and common in ("center", "right") and not style.get("align"):
