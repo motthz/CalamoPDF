@@ -358,6 +358,14 @@ def tables(page):
     known = [_total_under(page, _notes_across(page, _entries(page, _columns_again(page, _heads_over(page, _rows_whole(page, _true_sides(page, _rows_under(page, _cells_of_lines(page, t, drawn), drawn, found))))))), found)
              for t in map(_without_tab, found) if _closed(t, drawn + more) and not _plotted(page, t, drawn) and not _stuck_on(page, t, drawn)]
     more_ = [_names_in_boxes(page, t) for t in _ruled(page, drawn, known)]
+    if known and more:                              # (a table with a line under each row, of which only some coloured rows were found)
+        for t in _ruled(page, drawn, []):
+            box = fitz.Rect(t.bbox) + (-3, -3, 3, 3)
+            part = [q for q in known if box.contains(fitz.Rect(q.bbox))]
+            if part and t.col_count > 2 and all(q.col_count == t.col_count for q in part) and sum(q.row_count for q in part) < t.row_count - 1 \
+                    and not any(fitz.Rect(q.bbox).intersects(box) and not any(q is p for p in part) for q in known):
+                known = [q for q in known if not any(q is p for p in part)]
+                more_ = [q for q in more_ if not box.intersects(q.bbox)] + [_names_in_boxes(page, t)]
     return sorted(known + more_, key=lambda t: (t.bbox[1], t.bbox[0])) if more_ else known
 
 
@@ -760,7 +768,9 @@ def _ruled(page, drawn, found):
                 continue
             cells = _with_wide(cols, own, top, low) if own else []
             if sum(any(c and c[0] - 1 < (w[0] + w[2]) / 2 < c[2] + 1 for w in own) for c in cells) < (2 if len(cols) > 1 else 1):
-                if rows and not alone and len({w[5:7] for w in own}) == 1 and low - top < 3 * (own[0][3] - own[0][1]):
+                # (or the name of the first part, on its colour, before all the rows)
+                named = own and not rows and len(cols) > 2 and any(r.x0 < x0 + 2 and r.x1 > x1 - 2 and abs(r.y0 - top) < 2 and abs(r.y1 - low) < 2 for r in shades)
+                if (rows or named) and not alone and len({w[5:7] for w in own}) == 1 and low - top < 3 * (own[0][3] - own[0][1]):
                     alone.append(SimpleNamespace(cells=cells))
                     continue
                 break

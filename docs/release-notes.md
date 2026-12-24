@@ -174,6 +174,8 @@
 - **Elenchi di nomi e indirizzi in colonne**: nel testo semplice si legge una colonna alla volta, senza mescolare i nomi.
 - **Titoli e biglietti**: un titolo appena più grande delle parole sotto non si unisce più a loro (prima, traducendo, una
   sua parola poteva finire nella riga dopo); il tagliando colorato di un biglietto si legge dopo il biglietto.
+- **Excel: rendiconti a parti colorate**: una tabella con una linea sotto ogni riga e solo alcune righe colorate si esporta
+  tutta (prima le prime righe potevano mancare).
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.
