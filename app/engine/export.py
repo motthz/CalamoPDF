@@ -1913,6 +1913,15 @@ def _layout_rows(page, ink_lines):
     starts = [c[0][0] for row in rows for c in divide(row)]
     cuts = [(p[-1][2] + q[0][0]) / 2 for row in rows for c in [divide(row)] for p, q in zip(c, c[1:]) if amount(p[-1]) and amount(q[0])]       # between two columns of numbers
     grid = [[(c[0][0], c[-1][2], LK.shown(" ".join(x[4] for x in c))) for c in divide(row, starts, cuts)] for row in rows]
+    # (some short words in large letters, near to each other, and under each what it is: "20 min", "facile" over "tempo", "difficoltà")
+    for k, row in enumerate(rows):
+        for near in (grid[k - 1] if k else (), grid[k + 1] if k + 1 < len(grid) else ()):
+            if len(grid[k]) < len(near) <= len(row) < 9:
+                at = sorted(sorted(range(1, len(row)), key=lambda i: row[i - 1][2] - row[i][0])[:len(near) - 1])        # noqa: B023
+                parts = [row[a:b] for a, b in zip([0, *at], [*at, len(row)])]
+                if all(abs(p[0][0] + p[-1][2] - c[0] - c[1]) < 3 for p, c in zip(parts, near)):
+                    grid[k] = [(p[0][0], p[-1][2], LK.shown(" ".join(x[4] for x in p))) for p in parts]
+                    break
     # the columns, from the rows with more cells: what is over or under a cell, however it is lined
     # up (12,50 under 1.212,50), is in its column
     columns, place = [], {}

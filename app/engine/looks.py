@@ -19,7 +19,7 @@ SIGNS = {"\uf0b7": "•", "\uf0a7": "▪", "\uf0d8": "➢", "\uf0fc": "✓", "\u
          "\uf076": "❖", "\uf0e0": "→", "\uf0e8": "➔", "\uf06e": "■", "\uf06c": "●", "\uf02d": "−", "\uf0fe": "☑", "\uf0fb": "✗"}
 BLANK = re.compile(r"[^\W_].*_{6,}\s*$")          # a line that ends with a blank to fill in
 LED = re.compile(r"[^\s.]\s*(\.{6,}|(\. ){5,})[\s\u2060\u200b]*(\w{1,5}|[€$]?\s*-?\d[\d.,]*\s*[€$%]?)\s*$")           # a line of an index, or of a price list: dots, and a number at the end
-MARK = re.compile(r"^\s*(?![np]\.\s+[A-Z]{0,3}\d)([☐☑•◦▪■●○‣▷▶▸►➤✔∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|\[\d{1,3}\]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
+MARK = re.compile(r"^\s*(?!P\.\s?IVA|C\.\s?F\.|[np]\.\s+[A-Z]{0,3}\d)([☐☑•◦▪■●○‣▷▶▸►➤✔∙·*–—➢✓❖□→➔-]|\(?\d{1,3}[.)]|\[\d{1,3}\]|[a-zA-Z][.)])(\s|$)")           # of an item of a list
 _nothing = re.compile("[\u2060\u200b\ufeff]")           # signs without a shape (Typst puts one before the number of a page)
 _control = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
@@ -1201,7 +1201,7 @@ def by_hand(rows):
     if not 0 < len(rows) < 7:
         return False
     right, wide = max(r[2] for r, _ in rows), max(r[2] for r, _ in rows) - min(r[0] for r, _ in rows)
-    if len(rows) > 1 and wide < max(230, 17 * (rows[0][0][3] - rows[0][0][1])) and all(re.match(r"\s*([^\Wa-zà-ÿ_]|\+\d|[*\u2022]{4}|(?:del|dal|al|n\.|nr\.|pag\.|rev\.|vers?\.) ?\d|\S+@|www\.|http|[\w-]+(\.[\w-]+)*\.[a-z]{2,}(/\S*)?\s*$)", t) for _, t in rows):
+    if len(rows) > 1 and wide < max(230, 17 * (rows[0][0][3] - rows[0][0][1])) and all(re.match(r"\s*([^\Wa-zà-ÿ_]|\+\d|[*\u2022]{4}|(?:del|dal|al|n\.|nr\.|pag\.|rev\.|vers?\.) ?\d|(?:via|viale|vico|vicolo|corso|piazza|piazzale|largo|contrada|c\.da|strada|località|loc\.|fraz\.|c/o) [A-Z\d]|\S+@|www\.|http|[\w-]+(\.[\w-]+)*\.[a-z]{2,}(/\S*)?\s*$)", t) for _, t in rows):
         return True
     for (p, a), (q, b) in zip(rows, rows[1:]):
         word = (b.split() or [""])[0]

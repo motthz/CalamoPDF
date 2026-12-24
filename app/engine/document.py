@@ -130,7 +130,7 @@ _IN_DISC = re.compile(r"\s*\d{1,2} +(?=\S)")
 _SHORT = re.compile(r"(?:^|[\s'\u2019(])(?i:avv|dott|prof|ing|arch|geom|rag|sigg?|artt?|pagg?|nn?|cfr|es|ill|on|mons)\.(?:(?:ssa|ra|mo|ma)\.?)?$|(?:^|\s)(?:sig|dott|prof)\.(?:ssa|ra)$")
 _TO_STREET = re.compile(r"(?i)\s(c\.da|via|viale|piazza|p\.za|corso|largo|contrada|vico)$")
 _OF_ADDRESS = re.compile(r"\s*(?:\d{5}\s+[A-ZÀ-Ý][\w'’ ]+\([A-Z]{2}\)|P\.?\s?IVA\b|C\.\s?F\.|Cod\. ?[Ff]isc|Partita IVA|Codice fiscale|[Tt]el[.:]|PEC[ :]|[Ee]-?mail[ :]|\+\d{1,3}[ \d./-]{6,})")
-LIST_MARK = re.compile(r"\s*(?![np]\.\s+[A-Z]{0,3}\d)(\d{1,3}[.)]|\[\d{1,3}\]|[A-Za-z][.)]|(?:x{0,3}(?:ix|iv|vi{1,3}|i{2,3})|x{2,3})[.)]|[•·▪◦‣●○■▷▶▸►➢➤✓✔❖➔\u2610\u2611\u2612\uf0a7\uf0b7–-])\s")
+LIST_MARK = re.compile(r"\s*(?!P\.\s?IVA|C\.\s?F\.|[np]\.\s+[A-Z]{0,3}\d)(\d{1,3}[.)]|\[\d{1,3}\]|[A-Za-z][.)]|(?:x{0,3}(?:ix|iv|vi{1,3}|i{2,3})|x{2,3})[.)]|[•·▪◦‣●○■▷▶▸►➢➤✓✔❖➔\u2610\u2611\u2612\uf0a7\uf0b7–-])\s")
 
 
 def risen(spans):
@@ -2018,6 +2018,14 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             if (single or cells) and not style.get("align") and (not LIST_MARK.match(lines[0]["text"]) or single and brect.x0 > page.rect.width * 0.5 and lines[0]["text"].strip()[0] in "\u2013\u2014-"):
                 texts = [_shown(page, l["bbox"]) for o in self._text_blocks(page) if o.get("type") == 0 for l in o["lines"]]
                 sets = {part[0]: self._how_set(page, part[3]["ink"], texts) for part in parts}
+                for part in parts[1:]:          # (the number of the page, against the right margin, far from what the foot begins with)
+                    ink = part[3]["ink"]
+                    row = [q[3]["ink"] for q in parts if q is not part and abs(q[3]["base"] - part[3]["base"]) < first["size"] * 0.5]
+                    ends = [_shown(page, l["bbox"]).x1 for o in self._text_blocks(page) if o.get("type") == 0 and len(o["lines"]) > 1 for l in o["lines"]] \
+                        + [r.x1 for r in (_shown(page, d["rect"]) for d in PG.seen(page)) if r.height < 3 and r.width > page.rect.width * 0.5]
+                    if row and max(q.x1 for q in row) < ink.x0 - first["size"] * 8 and sets.get(part[0]) != "center" and sum(abs(e - ink.x1) < 1 for e in ends if e > page.rect.width * 0.8) > 1 \
+                            and max(ends) < ink.x1 + 5:
+                        sets[part[0]] = "right"
                 if single and sets[parts[0][0]] in ("center", "right"):
                     common = sets[parts[0][0]]
                     frames = [r for r in (_shown(page, d["rect"]) for d in PG.seen(page)) if r.contains(brect) and r.height > brect.height]
