@@ -118,6 +118,8 @@
 - **Scontrini e programmi**: uno scontrino in Word è largo quanto l'originale, le righe in fondo (ora, numero, cassa) restano separate quando si modifica o si traduce, e la linea sotto una voce sta alla sua distanza.
 - **Carta intestata e firme**: la via sotto la professione e il nome in corsivo sotto la carica di chi firma restano sulla loro riga in Word, nelle modifiche e nella traduzione.
 - **Note affiancate**: due note una accanto all'altra, ognuna con la sua barra colorata, restano affiancate in Word e tengono tutte e due le barre.
+- **Tabelle a righe alterne**: i nomi delle colonne e la prima riga, bianca, ora fanno parte della tabella (in Excel mancavano).
+- **Barre di percentuale**: in Word non vengono più disegnate due volte.
 - **Traduzione più veloce** nelle pagine con molti testi: circa la metà del tempo.
 - **Importi con l'unità** ("0,3 g", "12 kg"): cambiandoli in una colonna allineata a destra restano allineati a destra.
 - **Ricevute, preventivi e locandine in Word**: un timbro di traverso ("COPIA") e un titolo scritto in verticale stanno al loro posto invece che in mezzo al testo; un colore trasparente resta chiaro; i tagliandi tratteggiati hanno il loro riquadro; quantità e prezzo restano sulla riga dell'articolo anche se la descrizione è su più righe; i titoli con le lettere larghe restano larghi, anche in PowerPoint e nella pagina web.

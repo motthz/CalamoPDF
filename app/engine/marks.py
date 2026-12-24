@@ -501,6 +501,21 @@ def _stripes(page, fills, drawn):
                     row.append((k, box))
             for k, box in row:
                 out.append(dict(drawn[k], rect=box, items=[("re", box, 1)]))
+    # the first row, if it is white and the names of the columns over it have only a line under them
+    if len(rows) > 1 and same(rows[0], rows[1]):
+        first = sorted(rows[0], key=lambda c: c[1].x0)
+        x0, top, x1, high = first[0][1].x0, first[0][1].y0, first[-1][1].x1, first[0][1].height
+        lines = {}
+        for d in drawn:
+            r = d["rect"]
+            if r.height < 3 and x0 - 1.5 < r.x0 and r.x1 < x1 + 1.5 and high * 0.7 < top - r.y1 < high * 1.4:
+                lines.setdefault(round(r.y1), []).append(r)
+        y = max((min(r.y1 for r in rs) for rs in lines.values() if sum(r.width for r in rs) > (x1 - x0) * 0.95), default=None)
+        words = words or [fitz.Rect(w[:4]) for w in page.get_text("words")]
+        if y and sum(any(c[1].x0 - 1 < w.x0 and w.x1 < c[1].x1 + 1 and y - 1 < w.y0 and w.y1 < top + 1 for w in words) for c in first) > 1:
+            for k, r, _ in first:
+                box = fitz.Rect(r.x0, y, r.x1, top)
+                out.append(dict(drawn[k], rect=box, items=[("re", box, 1)]))
     return out
 
 

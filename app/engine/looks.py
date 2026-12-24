@@ -605,11 +605,16 @@ def voices(lines):
 _STREET = re.compile(r"\s*(?i:via|viale|v\.le|piazza|p\.zza|piazzale|corso|c\.so|largo|vico|contrada|c\.da)\s+[A-Z\u00c0-\u00dd][^,;:]{2,40},?\s+(?:n\.\s?)?\d+(?:/?\w)?(?:\s?[,\u2013-]\s?(?:\d{5}\s+)?[A-Z\u00c0-\u00dd][\w'\u2019 ]+(?:\([A-Z]{2}\))?)?\s*")
 _TITLED = re.compile(r"\s*(?i:prof|dott|avv|ing|arch|geom|rag|sig)\.?(?:ssa|ra)?\.?\s+[A-Z\u00c0-\u00dd][\w'\u2019.]+(?:\s+[A-Z\u00c0-\u00dd][\w'\u2019.]+)+\s*")
 
+# somebody in a list of who was there: "Guida Marta (genitore)"
+_PRESENT = re.compile(r"(?:[A-Z\u00c0-\u00dd][\w'\u2019]+ ){1,3}[A-Z\u00c0-\u00dd][\w'\u2019]+ \([^()]{2,40}\)")
+
 
 def aside(line, then):
     """Is one of these lines a note in brackets that stands by itself, and begins elsewhere (how something is said, in a script)?
-    Or the second one an address under what somebody does, or the name of who signs, in italics?"""
+    Or the second one an address under what somebody does, or the name of who signs, or are they two names of a list?"""
     said = ["".join(s["text"] for s in l["spans"]).strip() for l in (line, then)]
+    if all(_PRESENT.match(t) for t in said):
+        return True
     if said[0][:1].isupper() and line["bbox"][2] - line["bbox"][0] < 24 * (line["bbox"][3] - line["bbox"][1]) and re.search(r"[^\W\d_]{4}$", said[0]):
         slant = [{bool(s["flags"] & 2) for s in l["spans"] if s["text"].strip()} for l in (line, then)]
         if _STREET.fullmatch(said[1]) or _TITLED.fullmatch(said[1]) and (slant in ([{True}, {False}], [{False}, {True}])
@@ -1072,7 +1077,7 @@ def by_hand(rows):
     if not 0 < len(rows) < 7:
         return False
     right, wide = max(r[2] for r, _ in rows), max(r[2] for r, _ in rows) - min(r[0] for r, _ in rows)
-    if len(rows) > 1 and wide < max(230, 17 * (rows[0][0][3] - rows[0][0][1])) and all(re.match(r"\s*([^\Wa-zà-ÿ_]|\+\d|(?:del|dal|al|n\.|nr\.|pag\.|rev\.|vers?\.) ?\d|\S+@|www\.|http|[\w-]+(\.[\w-]+)*\.[a-z]{2,}(/\S*)?\s*$)", t) for _, t in rows):
+    if len(rows) > 1 and wide < max(230, 17 * (rows[0][0][3] - rows[0][0][1])) and all(re.match(r"\s*([^\Wa-zà-ÿ_]|\+\d|[*\u2022]{4}|(?:del|dal|al|n\.|nr\.|pag\.|rev\.|vers?\.) ?\d|\S+@|www\.|http|[\w-]+(\.[\w-]+)*\.[a-z]{2,}(/\S*)?\s*$)", t) for _, t in rows):
         return True
     for (p, a), (q, b) in zip(rows, rows[1:]):
         word = (b.split() or [""])[0]
