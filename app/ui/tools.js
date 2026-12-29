@@ -10,13 +10,16 @@ Object.assign(S, { ann: "highlight", annColor: null, ins: "signature", sig: null
                    sens: [], diffs: [], dragPage: null });
 
 function resetExtras() {
-  S.sel = null; S.sens = []; S.diffs = [];
+  S.sel = null; S.sens = []; S.sensQuery = null; S.diffs = [];
   $("#sensList").innerHTML = ""; $("#cmpList").innerHTML = "";
   $("#redactBtn").disabled = true;
   updateObjButtons();
 }
 const annColor = () => S.annColor || ANN_DEFAULT[S.ann];
 const pageOf = i => S.pages[i];
+// copies of a protected document: with its password, or (merged, PDF/A) without
+const stillLocked = r => r.protected ? ", con la stessa password" : "";
+const NO_LOCK = " Attenzione: è senza password.";
 
 // ---------------------------------------------------------------- tool options bar
 function showToolOpts(t) {
@@ -83,7 +86,7 @@ function drawExtras(P, frag, s) {
     Object.assign(d.style, box(h.bbox, s, 1));
     frag.appendChild(d);
   });
-  const dp = S.diffs.find(x => x.page === P.i);
+  const dp = S.diffs.find(x => x.page === P.i && x.status !== "added");
   if (dp) dp.boxes.forEach(b => {
     const d = document.createElement("div");
     d.className = "diff" + (dp.status === "removed" ? " gone" : "");
@@ -95,6 +98,12 @@ const objOf = (P, id) => P && P.data && (P.data.objects || []).find(o => String(
 function selectObj(sel) {
   const old = S.sel;
   S.sel = sel;
+  if (S.multi && S.multi.length) {          // another choice, an empty point, another tool
+    const Q = pageOf(S.multi[0].page);
+    S.multi = [];
+    if (Q) drawOverlay(Q);
+    updateMulti();
+  }
   if (old && pageOf(old.page)) drawOverlay(pageOf(old.page));
   if (sel && pageOf(sel.page) && (!old || old.page !== sel.page)) drawOverlay(pageOf(sel.page));
   updateObjButtons();
@@ -113,6 +122,26 @@ async function objectsChanged(P, r) {
   if (!$('[data-panel="comments"]').hidden) refreshComments();
 }
 
+// a drag straight along a line encloses nothing: say so, instead of doing nothing (or worse,
+// saying "Area oscurata" with nothing under it)
+function flatRect(r) {
+  if (r[2] - r[0] >= 3 && r[3] - r[1] >= 3) return false;
+  toast("Trascina in diagonale: il riquadro deve avere una larghezza e un'altezza.");
+  return true;
+}
+// Esc while the mouse is dragging leaves everything as it was; returns how to stop listening
+function onEscape(fn) {
+  const key = e => {
+    if (e.key !== "Escape") return;
+    e.preventDefault(); e.stopPropagation();
+    window.addEventListener("mouseup", () => { S.suppressClick = Date.now(); }, { once: true, capture: true });   // not a click
+    fn();
+  };
+  window.addEventListener("keydown", key, true);
+  return () => window.removeEventListener("keydown", key, true);
+}
+// a drag that goes off the page ends at its edge: what is outside would not be seen
+function inPage(P, pt) { return { x: Math.min(Math.max(pt.x, 0), P.w), y: Math.min(Math.max(pt.y, 0), P.h) }; }
 // a drag on the page: rectangle (and the two end points, for arrows)
 function startDrag(P, e, done, cls = "sel-rect") {
   e.preventDefault();
@@ -121,14 +150,16 @@ function startDrag(P, e, done, cls = "sel-rect") {
   r.className = cls;
   P.overlay.appendChild(r);
   let b = a;
+  const quit = onEscape(() => { stop(); r.remove(); });
+  const stop = () => { quit(); window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
   const rectOf = () => [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)];
-  const move = ev => { b = pagePoint(P, ev); Object.assign(r.style, box(rectOf(), s)); };
+  const move = ev => { b = inPage(P, pagePoint(P, ev)); Object.assign(r.style, box(rectOf(), s)); };
   const up = async () => {
-    window.removeEventListener("mousemove", move);
-    window.removeEventListener("mouseup", up);
+    stop();
     r.remove();
     const rect = rectOf();
     if (rect[2] - rect[0] < 3 && rect[3] - rect[1] < 3) return;
+    if (S.tool !== "annotate" && flatRect(rect)) return;
     await done(rect, a, b);
   };
   window.addEventListener("mousemove", move);
@@ -185,10 +216,10 @@ function dragObject(P, o, e, resize) {
     }
     if (el) Object.assign(el.style, box(rect, s, 2));
   };
+  const quit = onEscape(() => { stop(); if (el) Object.assign(el.style, box(r0, s, 2)); });
+  const stop = () => { quit(); clearGuides(P); window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
   const up = async () => {
-    window.removeEventListener("mousemove", move);
-    window.removeEventListener("mouseup", up);
-    clearGuides(P);
+    stop();
     if (!moved) return;
     await guarded(async () => objectsChanged(P, await call("move_object", P.i, o.src, o.id, rect)));
   };
@@ -214,7 +245,7 @@ function toolClick(P, e, pt) {
   return S.tool === "redact" || S.tool === "select";
 }
 async function addNote(P, pt) {
-  const text = await modal("Nuova nota", "Scrivi il commento: comparirà come un'icona sulla pagina.", [["Annulla", false, "ghost"], ["Aggiungi", true, "primary"]], "");
+  const text = await modal("Nuova nota", "Scrivi il commento: comparirà come un'icona sulla pagina. Maiusc+Invio va a capo.", [["Annulla", false, "ghost"], ["Aggiungi", true, "primary"]], "", "lines");
   if (!text) return;
   await guarded(async () => objectsChanged(P, await call("add_note", P.i, pt.x, pt.y, text, annColor())));
 }
@@ -225,14 +256,14 @@ $("#pages").addEventListener("dblclick", async e => {
   if (o && o.src === "annot" && !PICTURE_TYPES.includes(o.type)) editNote(P.i, o);
 });
 async function editNote(page, o) {
-  const text = await modal(`Modifica: ${o.label}`, "Il testo del commento.", [["Annulla", false, "ghost"], ["Salva", true, "primary"]], o.content || "");
+  const text = await modal(`Modifica: ${o.label}`, "Il testo del commento. Maiusc+Invio va a capo.", [["Annulla", false, "ghost"], ["Salva", true, "primary"]], (o.content || "").replace(/\r\n?/g, "\n"), "lines");
   if (text == null) return;
-  await guarded(async () => objectsChanged(pageOf(page), await call("edit_object", page, o.id, text, null)));
+  await guarded(async () => objectsChanged(pageOf(page), await call("edit_object", page, o.id, text)));
 }
 async function deleteSelected() {
   const sel = S.sel, P = sel && pageOf(sel.page), o = P && objOf(P, sel.id);
   if (!o) return;
-  await guarded(async () => { const r = await call("delete_object", P.i, o.src, o.id); S.sel = null; await objectsChanged(P, r); toast(`${o.label} eliminata`, "ok"); });
+  await guarded(async () => { const r = await call("delete_object", P.i, o.src, o.id); S.sel = null; await objectsChanged(P, r); toast("Elemento eliminato (Ctrl+Z per annullare)", "ok"); });
 }
 $("#objDelete").onclick = deleteSelected;
 $("#objReplace").onclick = () => {
@@ -247,14 +278,7 @@ $("#objCrop").onclick = async () => {
   if (!v) return;
   const f = v.split(/[\s,;]+/).map(x => Math.min(45, Math.max(0, parseFloat(x) || 0)) / 100);
   while (f.length < 4) f.push(0);
-  await guarded(async () => {
-    let id = o.id, src = o.src;
-    if (src === "image") {   // a picture of the page becomes an object first
-      const m = await call("move_object", P.i, src, id, o.rect);
-      id = m.id; src = "annot";
-    }
-    await objectsChanged(P, await call("crop_picture", P.i, id, f.slice(0, 4)));
-  });
+  await guarded(async () => objectsChanged(P, await call("crop_picture", P.i, o.id, f.slice(0, 4))));
 };
 
 // ---------------------------------------------------------------- signatures
@@ -281,6 +305,7 @@ let sigMode = "draw", sigInk = false;
 function openSigModal() {
   $("#sigModal").hidden = false;
   clearSig();
+  setTimeout(() => $("#sigName").select(), 30);
   $("#sigName").value = S.sigs.length ? `Firma ${S.sigs.length + 1}` : "La mia firma";
 }
 function clearSig() {
@@ -295,15 +320,15 @@ $("#sigCancel").onclick = () => { $("#sigModal").hidden = true; };
   const c = $("#sigCanvas"), g = c.getContext("2d");
   let last = null;
   const at = e => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) * c.width / r.width, (e.clientY - r.top) * c.height / r.height]; };
-  c.addEventListener("pointerdown", e => { c.setPointerCapture(e.pointerId); last = at(e); });
-  c.addEventListener("pointermove", e => {
-    if (!last) return;
-    const p = at(e);
+  // (a tap leaves a dot: the one of an "i")
+  c.addEventListener("pointerdown", e => { c.setPointerCapture(e.pointerId); last = at(e); draw(e, last); });
+  c.addEventListener("pointermove", e => { if (last) draw(e, at(e)); });
+  const draw = (e, p) => {
     g.strokeStyle = "#14213d"; g.lineCap = g.lineJoin = "round";
     g.lineWidth = 2.2 + 1.6 * (e.pressure && e.pointerType === "pen" ? e.pressure : 0.5);
-    g.beginPath(); g.moveTo(last[0], last[1]); g.lineTo(p[0], p[1]); g.stroke();
+    g.beginPath(); g.moveTo(last[0], last[1]); g.lineTo(p[0] + 0.01, p[1]); g.stroke();       // (a line of no length is not drawn)
     last = p; sigInk = true;
-  });
+  };
   const end = () => { last = null; };
   c.addEventListener("pointerup", end); c.addEventListener("pointercancel", end);
 })();
@@ -368,19 +393,22 @@ Object.assign(COMMANDS, {
   }, "Unione dei PDF…"),
   extractPages: () => guarded(async () => {
     const r = await call("extract_pages", pageSpec());
-    if (r) toast(`${r.pages === 1 ? "Salvata 1 pagina" : `Salvate ${r.pages} pagine`} in un nuovo PDF`, "ok", reveal(r));
+    if (r) toast(`${r.pages === 1 ? "Salvata 1 pagina" : `Salvate ${r.pages} pagine`} in un nuovo PDF${stillLocked(r)}`, "ok", reveal(r));
   }),
   deletePages: async () => {
-    const spec = pageSpec();
-    const ok = await modal("Eliminare le pagine?", `Le pagine ${spec} verranno rimosse. Puoi annullare con Ctrl+Z.`, [["Annulla", false, "ghost"], ["Elimina", true, "primary"]]);
-    if (ok) guarded(async () => { S.inkCache = {}; await afterChange(await call("delete_pages", spec)); setCurrent(Math.min(S.current, S.pages.length - 1)); });
+    const spec = pageSpec(), n = S.pages.length, pages = parseSpec(spec, n).map(i => i + 1);
+    if (!pages.length) return toast(`Pagine non valide: “${spec}”. Scrivi numeri da 1 a ${n}, per esempio 1-3, 5.`, "warn");
+    if (pages.length >= n) return toast("Il documento deve avere almeno una pagina.", "warn");
+    const ok = await modal(pages.length === 1 ? "Eliminare la pagina?" : `Eliminare ${pages.length} pagine?`,
+      `${pages.length === 1 ? `La pagina ${pages[0]} verrà rimossa` : `Le pagine ${spec} verranno rimosse`}. Puoi annullare con Ctrl+Z.`, [["Annulla", false, "ghost"], ["Elimina", true, "primary"]]);
+    if (ok) guarded(async () => { S.inkCache = {}; await afterChange(await call("delete_pages", spec)); $("#pageSpec").value = ""; toast(`${pages.length === 1 ? "Eliminata 1 pagina" : `Eliminate ${pages.length} pagine`} (Ctrl+Z per annullare)`, "ok"); });
   },
   filesTool: () => openFilesModal("merge"),
   splitCurrent: () => openFilesModal("split", true),
   stampPages: () => guarded(async () => {
     const r = await call("stamp_pages", {
       header: $("#stHeader").value, footer: $("#stFooter").value, align: $("#stAlign").value,
-      size: parseFloat($("#stSize").value) || 10, pages: $("#stPages").value, start: parseInt($("#stStart").value) || 1,
+      size: numOf("#stSize", 10), pages: $("#stPages").value, start: Math.floor(numOf("#stStart", 1)),
       watermark: $("#stWatermark").value, wm_opacity: (+$("#stOpacity").value || 18) / 100, wm_color: $("#stWmColor").value,
     });
     await afterChange(r);
@@ -388,12 +416,13 @@ Object.assign(COMMANDS, {
   }, "Applicazione alle pagine…"),
   findSensitive: () => guarded(async () => {
     const kinds = $$("#sensKinds input:checked").map(x => x.value);
-    const hits = await call("find_sensitive", kinds, $("#sensTerm").value);
+    S.sensQuery = [kinds, $("#sensTerm").value];
+    const hits = await call("find_sensitive", ...S.sensQuery);
     S.sens = hits.map(h => ({ ...h, on: true }));
     renderSensitive();
     if (hits.length) toast(`Trovati ${plural(hits.length, "dato", "dati")} da oscurare: controllali e premi Oscura i selezionati.`, "ok");
     S.pages.forEach(drawOverlay);
-    if (hits.length) goToPage(hits[0].page, hits[0].bbox[1]);
+    if (hits.length) goToPage(hits[0].page, hits[0].bbox);
     else toast("Nessun dato sensibile trovato.", "ok");
   }, "Ricerca dei dati sensibili…"),
   redactSelected: async () => {
@@ -418,7 +447,7 @@ Object.assign(COMMANDS, {
   }, "Confronto delle versioni…"),
   optimize: () => guarded(async () => {
     const r = await call("save_optimized", $("#optQuality").value);
-    if (r) toast(`Copia leggera salvata: ${kb(r.before)} → ${kb(r.after)}`, "ok", reveal(r));
+    if (r) toast(`Copia leggera salvata: ${kb(r.before)} → ${kb(r.after)}${stillLocked(r)}`, "ok", reveal(r));
   }, "Alleggerimento…"),
   protect: () => guarded(async () => {
     const r = await call("save_protected", $("#pwUser").value, $("#pwOwner").value, $("#pwPrint").checked, $("#pwCopy").checked, $("#pwEdit").checked);
@@ -426,6 +455,18 @@ Object.assign(COMMANDS, {
   }),
 });
 
+// the pages changed: the same search again, what was left out stays out
+const sensitiveAgain = debounce(async () => {
+  if (!S.sens.length || !S.sensQuery || !S.doc) return;
+  const doc = S.docGen, key = h => `${h.page}|${h.label}|${h.text}`;
+  const off = new Set(S.sens.filter(h => !h.on).map(key));
+  let hits;
+  try { hits = await call("find_sensitive", ...S.sensQuery); } catch (e) { return; }
+  if (doc !== S.docGen || !S.sens.length) return;
+  S.sens = hits.map(h => ({ ...h, on: !off.has(key(h)) }));
+  renderSensitive();
+  S.pages.forEach(drawOverlay);
+}, 200);
 function renderSensitive() {
   const L = $("#sensList");
   const MAX = 300;
@@ -433,17 +474,17 @@ function renderSensitive() {
     <span><b>${esc(h.text)}</b><small>${esc(h.label)} · pagina ${h.page + 1}</small></span></label>`).join("")
     + (S.sens.length > MAX ? `<p class="muted small">…e altri ${S.sens.length - MAX} (${S.sens.slice(MAX).filter(h => h.on).length} selezionati). Sono tutti segnati sulle pagine.</p>` : "");
   $$("input", L).forEach(c => c.onchange = () => { S.sens[+c.dataset.k].on = c.checked; S.pages.forEach(drawOverlay); $("#redactBtn").disabled = !S.sens.some(h => h.on); });
-  $$(".sens-item span", L).forEach((sp, k) => sp.onclick = e => { e.preventDefault(); goToPage(S.sens[k].page, S.sens[k].bbox[1]); });
+  $$(".sens-item span", L).forEach((sp, k) => sp.onclick = e => { e.preventDefault(); goToPage(S.sens[k].page, S.sens[k].bbox); });
   $("#redactBtn").disabled = !S.sens.some(h => h.on);
 }
 function renderCompare(r) {
   const what = { changed: "modificata", added: "solo nell'altra versione", removed: "non c'è nell'altra versione" };
   $("#cmpList").innerHTML = `<p class="small">${r.changed ? `<b>${r.changed}</b> ${r.changed === 1 ? "pagina" : "pagine"} su ${r.total} ${r.changed === 1 ? "diversa" : "diverse"} da “${esc(r.other)}”.` : `Nessuna differenza con “${esc(r.other)}”.`}</p>`
-    + S.diffs.map((p, k) => `<button class="cmp-item" data-k="${k}"><b>Pagina ${p.page + 1}</b> <small>${what[p.status] || ""}${p.pixels ? " (scansione)" : ""}</small>
+    + S.diffs.map((p, k) => `<button class="cmp-item" data-k="${k}" data-page="${p.page}"><b>Pagina ${(p.otherPage ?? p.page) + 1}</b> <small>${what[p.status] || ""}${p.look ? " nell'aspetto, non nel testo" : p.pixels ? " (scansione)" : ""}</small>
       ${p.added.length ? `<span class="add">+ ${esc(p.added.join(" ").slice(0, 160))}</span>` : ""}
       ${p.removed.length ? `<span class="del">− ${esc(p.removed.join(" ").slice(0, 160))}</span>` : ""}</button>`).join("")
     + (S.diffs.length ? `<button class="btn ghost sm" id="cmpClear">Togli i segni del confronto</button>` : "");
-  $$("#cmpList .cmp-item").forEach(b => b.onclick = () => { const p = S.diffs[+b.dataset.k]; if (p.page < S.pages.length) goToPage(p.page, p.boxes[0] && p.boxes[0][1]); });
+  $$("#cmpList .cmp-item").forEach(b => b.onclick = () => { const p = r.pages.filter(x => x.status !== "same")[+b.dataset.k]; if (p.page < S.pages.length) goToPage(p.page, p.boxes[0]); });
   const c = $("#cmpClear");
   if (c) c.onclick = () => { S.diffs = []; $("#cmpList").innerHTML = ""; S.pages.forEach(drawOverlay); };
 }
@@ -452,7 +493,9 @@ function renderCompare(r) {
 async function refreshComments() {
   if (!S.doc) return;
   let list;
+  const doc = S.docGen;
   try { list = await call("comments"); } catch (e) { return; }
+  if (doc !== S.docGen) return;
   $("#cmtCount").textContent = list.length ? `(${list.length})` : "";
   const L = $("#cmtList");
   if (!list.length) { L.innerHTML = `<div class="empty small">Nessun commento. Usa lo strumento <b>Annota</b> per evidenziare o lasciare una nota.</div>`; return; }
@@ -464,7 +507,7 @@ async function refreshComments() {
     const c = list[+el.dataset.k];
     el.onclick = async e => {
       const a = e.target.closest("[data-a]");
-      if (!a) { goToPage(c.page, c.rect[1]); flashBox(c.page, c.rect); return; }
+      if (!a) { goToPage(c.page, c.rect); flashBox(c.page, c.rect); return; }
       if (a.dataset.a === "del") {
         await guarded(async () => { await call("delete_object", c.page, "annot", c.id); await afterChange(); refreshComments(); });
       } else editNote(c.page, { id: c.id, label: c.type, content: c.text });
@@ -494,7 +537,6 @@ function openFilesModal(mode, current) {
 }
 segSwitch($("#filesMode"), "m", m => { $("#mergeBox").hidden = m !== "merge"; $("#splitBox").hidden = m !== "split"; });
 $("#filesClose").onclick = () => { $("#filesModal").hidden = true; };
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 function renderMerge() {
   const L = $("#mergeList");
   L.innerHTML = FM.items.length ? FM.items.map((it, k) => `<div class="merge-item" draggable="true" data-k="${k}">
@@ -507,7 +549,7 @@ function renderMerge() {
     : `<div class="empty small">Nessun PDF: premi <b>Aggiungi PDF…</b> e scegline due o più.</div>`;
   $$(".merge-item", L).forEach(el => {
     const k = +el.dataset.k;
-    $("input", el).oninput = e => { FM.items[k].spec = e.target.value; };
+    $("input", el).oninput = e => { FM.items[k].spec = e.target.value; mergeTotal(); };
     $("input", el).onkeydown = e => e.stopPropagation();
     $$("[data-a]", el).forEach(b => b.onclick = () => {
       const a = b.dataset.a;
@@ -530,15 +572,26 @@ function renderMerge() {
       renderMerge();
     });
   });
-  const pages = FM.items.reduce((n, it) => n + (it.pages || 0), 0);
+  mergeTotal();
+}
+function mergeTotal() {
+  const pages = FM.items.reduce((n, it) => n + ((it.spec || "").trim() ? parseSpec(it.spec, it.pages || 0).length : it.pages || 0), 0);
   $("#mergeTotal").textContent = FM.items.length ? `${plural(FM.items.length, "file", "file")}${pages ? ", " + plural(pages, "pagina", "pagine") : ""}` : "";
   $("#mergeGo").disabled = !FM.items.length || (FM.items.length < 2 && !FM.items.some(it => it.spec));
 }
-$("#mergeAdd").onclick = () => guarded(async () => {
-  const list = await call("pick_pdfs", true);
+// the PDFs chosen by the user; one that cannot be read does not stop the others
+async function pickPdfs() {
+  return readable(await call("pick_pdfs", true));
+}
+function readable(list) {
+  list.filter(f => f.error).forEach(f => toast(f.error, "warn"));
+  return list.filter(f => !f.error);
+}
+$("#mergeAdd").onclick = () => guarded(async () => addMerge(await pickPdfs()));
+function addMerge(list) {
   list.forEach(f => { if (f.locked) toast(`“${f.name}” è protetto da password: aprilo e salvane una copia senza password.`, "warn"); else FM.items.push({ path: f.path, name: f.name, pages: f.pages }); });
   renderMerge();
-});
+}
 $("#mergeAddCurrent").onclick = () => {
   if (!S.doc) return;
   FM.items.push({ path: "@current", name: S.doc.name, pages: S.doc.pages.length, current: true });
@@ -547,12 +600,13 @@ $("#mergeAddCurrent").onclick = () => {
 $("#mergeGo").onclick = async () => {
   const open = $("#mergeOpen").checked;
   await guarded(async () => {
+    const locked = S.doc && S.doc.protected && FM.items.some(it => it.path === "@current");
     const r = await call("merge_files", FM.items.map(it => ({ path: it.path, pages: it.spec || "" })), open);
     if (!r) return;
     $("#filesModal").hidden = true;
     FM.items = [];
     if (r.info) loadDoc(r.info);
-    toast(`Uniti ${plural(r.files, "file", "file")} in “${r.name}” (${plural(r.pages, "pagina", "pagine")})`, "ok", r.info ? null : reveal(r));
+    toast(`Uniti ${plural(r.files, "file", "file")} in “${r.name}” (${plural(r.pages, "pagina", "pagine")})${locked ? NO_LOCK : ""}`, "ok", r.info ? null : reveal(r));
   }, "Unione dei PDF…");
 };
 function renderSplitSrc() {
@@ -561,22 +615,24 @@ function renderSplitSrc() {
 }
 $("#splitPick").onclick = () => guarded(async () => {
   const [f] = await call("pick_pdfs", false);
-  if (!f) return;
+  if (f) setSplit(f);
+});
+function setSplit(f) {
   if (f.locked) return toast(`“${f.name}” è protetto da password: aprilo e salvane una copia senza password.`, "warn");
   FM.split = { path: f.path, name: f.name };
   renderSplitSrc();
-});
+}
 $$("#splitModes input:not([type=radio])").forEach(i => {
   i.onfocus = () => { i.closest("label").querySelector("input[type=radio]").checked = true; };
   i.onkeydown = e => e.stopPropagation();
 });
 $("#splitGo").onclick = () => guarded(async () => {
   const mode = $("#splitModes input[type=radio]:checked").value;
-  const value = { every: +$("#splitN").value || 1, ranges: $("#splitRanges").value, size: +$("#splitMB").value || 10 }[mode] ?? null;
+  const value = { every: Math.floor(numOf("#splitN", 1)), ranges: $("#splitRanges").value, size: numOf("#splitMB", 10) }[mode] ?? null;
   const r = await call("split_file", FM.split.path, mode, value);
   if (!r) return;
   $("#filesModal").hidden = true;
-  toast(`Creati ${plural(r.files.length, "file", "file")} da ${plural(r.pages, "pagina", "pagine")}`, "ok", { label: "Apri cartella", run: () => call("reveal", r.folder) });
+  toast(`${r.files.length === 1 ? "Creato" : "Creati"} ${plural(r.files.length, "file", "file")} da ${plural(r.pages, "pagina", "pagine")}${stillLocked(r)}`, "ok", { label: "Apri cartella", run: () => call("reveal", r.folder) });
 }, "Divisione del PDF…");
 
 // ---------------------------------------------------------------- the other elements of a page
@@ -641,15 +697,18 @@ function startResize(P, e, el, item, kind) {
   const move = ev => {
     const b = pagePoint(P, ev);
     let w = Math.max(6, w0 + b.x - a.x), h = Math.max(4, h0 + b.y - a.y);
-    if (keep || ev.shiftKey) { const k = Math.max(w / w0, h / h0); w = w0 * k; h = h0 * k; }
+    if (keep || ev.shiftKey) { const k = h0 < 4 ? w / w0 : w0 < 6 ? h / h0 : Math.max(w / w0, h / h0); w = w0 * k; h = h0 * k; }
     w = Math.min(w, P.w - bb[0]); h = Math.min(h, P.h - bb[1]);
     rect = [bb[0], bb[1], bb[0] + w, bb[1] + h];
     Object.assign(out.style, box(rect, s, 2));
   };
-  const up = async () => {
-    window.removeEventListener("mousemove", move);
-    window.removeEventListener("mouseup", up);
+  const quit = onEscape(() => { stop(); out.remove(); el.classList.remove("drag-src"); });
+  const stop = () => {
+    quit(); window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up);
     document.body.classList.remove("resizing-el");
+  };
+  const up = async () => {
+    stop();
     S.suppressClick = Date.now();
     if (Math.abs(rect[2] - bb[2]) + Math.abs(rect[3] - bb[3]) < 1) { out.remove(); el.classList.remove("drag-src"); return; }
     await guarded(async () => {
@@ -710,13 +769,16 @@ function startElementDrag(P, e) {
     }
     ghost.style.transform = `translate(${d.x * s}px, ${d.y * s}px)`;
   };
-  const up = async () => {
-    window.removeEventListener("mousemove", move);
-    window.removeEventListener("mouseup", up);
+  const quit = onEscape(() => { stop(); if (ghost) ghost.remove(); el.classList.remove("drag-src"); });
+  const stop = () => {
+    quit(); window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up);
     document.body.classList.remove("dragging-el");
     clearGuides(P);
+  };
+  const up = async () => {
+    stop();
     if (!ghost) {
-      if (isGfx && S.tool === "select") selectObj(null);     // a click on a drawing: nothing chosen
+      if (S.tool === "select") pickOne(P, isGfx ? "gfx" : isInk ? "ink" : "blk", item.id);     // chosen: it can be aligned
       return;
     }
     S.suppressClick = Date.now();

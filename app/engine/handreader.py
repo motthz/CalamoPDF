@@ -6,13 +6,14 @@ of handwriting at a time. The model (about 60 MB) is downloaded once, on request
 %APPDATA%\\CalamoPDF\\modelli; without it the app keeps working with Windows OCR only."""
 import json
 import os
+import sys
 import threading
 import types
 import urllib.request
 
 import numpy as np
 
-from .storage import path as data_path
+from .storage import friendly, path as data_path
 
 REPO = "Xenova/trocr-small-handwritten"
 MIRRORS = [f"https://huggingface.co/{REPO}/resolve/main/", f"https://hf-mirror.com/{REPO}/resolve/main/",
@@ -109,7 +110,6 @@ class HandReader:
 
     def _probe(self):
         import subprocess
-        import sys
         if os.environ.get("CALAMO_NO_PROBE"):
             return True
         if getattr(sys, "frozen", False):
@@ -230,7 +230,7 @@ class HandReader:
                 except OSError:
                     pass
         if last is not None:
-            raise RuntimeError(f"Download del lettore veloce non riuscito: {last}")
+            raise RuntimeError(f"Download del lettore veloce non riuscito. {friendly(last)}")
         with self._lock:                        # the next reading opens the new encoder
             if self._lanes and not any(l.lock.locked() for l in self._lanes):
                 self._enc = None
@@ -255,7 +255,8 @@ class HandReader:
                 if last is None:
                     break
             if last is not None:
-                raise RuntimeError(f"Download del modello non riuscito ({name}): {last}")
+                print(f"download {name}: {last!r}", file=sys.stderr, flush=True)
+                raise RuntimeError(f"Download del lettore non riuscito. {friendly(last)}")
         try:
             self.download_fast()
         except Exception:
@@ -279,7 +280,10 @@ class HandReader:
                 done += len(chunk)
                 if total:
                     progress(done / total)
-        if os.path.getsize(part) < 64:
+        if total and done != total:               # (a connection cut midway raises nothing)
+            os.remove(part)
+            raise ConnectionError("file incompleto")
+        if done < 64:
             os.remove(part)
             raise RuntimeError("file vuoto")
         os.replace(part, target)
@@ -295,7 +299,8 @@ class HandReader:
         try:
             return self._open()
         except Exception as e:                  # a broken download: don't retry on every line
-            self.error = f"Lettore non disponibile: {e}"
+            print(f"reader: {e!r}", file=sys.stderr, flush=True)
+            self.error = "Il lettore scaricato non si apre: il file è danneggiato. Scaricalo di nuovo."
             self._enc = None
             raise
 

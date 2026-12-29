@@ -23,24 +23,31 @@ def start(sessions):
         def log_message(self, *a):
             pass
 
+        def _no(self, code):
+            """No picture: said so that the window can read it."""
+            self.send_response(code)
+            self.send_header("Content-Length", "0")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+
         def do_GET(self):
             u = urlparse(self.path)
             parts = u.path.strip("/").split("/")
             if len(parts) != 2 or parts[0] != token or parts[1] != "page":
-                self.send_error(404)
+                self._no(404)
                 return
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             try:
                 sid, index, scale = int(q["sid"]), int(q["i"]), float(q["s"])
                 fmt = q.get("f", "auto") if q.get("f") in ("png", "jpeg", "auto") else "auto"
-                s = next((x for x in sessions() if id(x) == sid), None)
+                s = next((x for x in sessions() if x.sid == sid), None)
                 if s is None or not 0 <= index < len(s.doc):
-                    self.send_error(404)
+                    self._no(404)
                     return
                 mime, data = s.render_bytes(index, max(0.05, min(scale, 8.0)), fmt)
             except Exception:
                 traceback.print_exc()
-                self.send_error(500)
+                self._no(500)
                 return
             self.send_response(200)
             self.send_header("Content-Type", mime)

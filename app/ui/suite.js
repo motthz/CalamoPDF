@@ -13,7 +13,7 @@ const MORE_TOOLS = ["select", "erase", "redact", "link", "crop", "field", "mark"
 
 // ---------------------------------------------------------------- a hint for every tool
 const HINTS = {
-  view: "Scorri il documento. Clicca un collegamento per seguirlo.",
+  view: "Trascina sul testo per copiarlo (Ctrl+C) · clicca un collegamento per seguirlo.",
   edit: "Clicca una frase per riscriverla · trascinala per spostarla · Ctrl+Invio applica",
   text: "Clicca un punto della pagina e scrivi il nuovo testo.",
   hand: "Clicca un punto vuoto e scrivi: Calamo usa la calligrafia della pagina.",
@@ -64,16 +64,21 @@ setTool = function (t) {
   $("#toolMoreLabel").textContent = more && item ? $("b", item).textContent : "Altro";
   $("#toolMoreIcon").innerHTML = `<use href="#${more && item ? $("use", item).getAttribute("href").slice(1) : "i-dots"}"/>`;
   $("#toolMenu").hidden = true;
+  fitToolbar();
 };
 $("#toolMoreBtn").onclick = e => { e.stopPropagation(); $("#toolMenu").hidden = !$("#toolMenu").hidden; };
 $$("#toolMenu [data-tool]").forEach(b => b.onclick = () => setTool(b.dataset.tool));
 document.addEventListener("click", e => { if (!e.target.closest("#toolMore")) $("#toolMenu").hidden = true; });
 
+let MARKS = [], marksGen = 0, markSel = -1;     // bookmarks; markSel: the one clicked, with its buttons under it
 const _setDocUI = setDocUI;
 setDocUI = function (has) {
   _setDocUI(has);
   $("#toolOpts").hidden = !has;
-  if (!has) { $("#marks").hidden = true; }
+  fitToolbar();
+  markSel = -1;
+  if (!has) $("#marks").hidden = true;
+  else if (S.sideView === "marks") showSide("marks");      // the bookmarks were being shown: those of this document
 };
 
 // ---------------------------------------------------------------- panels of the right side
@@ -172,6 +177,8 @@ const HUB = [
     ["Commenti", "Tutti i commenti del documento", "i-note", 1, () => showPanel("comments"), "note"],
     ["Confronta due versioni", "Le differenze tra due PDF", "i-compare", 1, () => cmd("compare"), "differenze"],
     ["Traduci", "Una copia tradotta con la stessa impaginazione", "i-translate", 1, () => focusCard("trLang"), "lingua inglese"],
+    ["Vai alla pagina", "Scrivi il suo numero (Ctrl+G)", "i-doc", 1, () => cmd("goPage"), "numero salta"],
+    ["Copia il testo", "Sceglilo con il mouse, poi Ctrl+C", "i-files", 1, () => setTool("view"), "seleziona appunti"],
     ["Leggi la scrittura a mano", "Riconosce e corregge il testo a mano", "i-read", 1, () => cmd("analyze"), "calligrafia ocr"],
     ["Leggi ad alta voce", "Con le voci di Windows", "i-speak", 1, () => cmd("speak"), "audio"],
     ["Presenta", "A schermo intero", "i-present", 1, () => cmd("present"), "schermo"],
@@ -242,7 +249,6 @@ function showSide(view) {
   if (view === "marks") loadMarks();
 }
 $$("#sideSwitch [data-side]").forEach(b => b.onclick = () => showSide(b.dataset.side));
-let MARKS = [], marksGen = 0;
 async function loadMarks() {
   if (!S.doc) return;
   const gen = ++marksGen;
@@ -258,9 +264,9 @@ function renderMarks() {
     L.innerHTML = `<div class="empty small">Nessun segnalibro.<br><b>Aggiungi</b> crea un segnalibro per la pagina che guardi; <b>Dai titoli</b> li crea dai titoli del documento.</div>`;
     return;
   }
-  L.innerHTML = MARKS.map((m, k) => `<div class="mark" data-k="${k}" style="--lvl:${m.level - 1}" title="Pagina ${m.page + 1} · doppio clic per rinominare">
-      <span class="mark-t">${esc(m.title)}</span><small>${m.page + 1}</small>
-      <span class="mark-acts">
+  L.innerHTML = MARKS.map((m, k) => `<div class="mark${k === markSel ? " on" : ""}" data-k="${k}" style="--lvl:${m.level - 1}" title="${m.page >= 0 ? `Pagina ${m.page + 1}` : esc((m.out || {}).uri || (m.out || {}).file || "Non porta a nessuna pagina")} · doppio clic per rinominare">
+      <span class="mark-t">${esc(m.title)}</span><small>${m.page >= 0 ? m.page + 1 : (m.out || {}).uri || (m.out || {}).file ? "↗" : ""}</small>
+      <span class="mark-acts"><button data-a="name" title="Rinomina"><svg><use href="#i-edit"/></svg></button>
         <button data-a="out" title="Sposta a sinistra (livello superiore)">‹</button><button data-a="in" title="Sposta a destra (dentro il precedente)">›</button>
         <button data-a="up" title="Su">↑</button><button data-a="down" title="Giù">↓</button><button data-a="del" title="Elimina">×</button>
       </span></div>`).join("");
@@ -268,15 +274,24 @@ function renderMarks() {
     const k = +el.dataset.k;
     el.onclick = e => {
       const a = e.target.closest("[data-a]");
-      if (!a) return goToPage(MARKS[k].page);
+      if (!a) {
+        markSel = k;
+        $$(".mark", L).forEach(x => x.classList.toggle("on", x === el));
+        const t = MARKS[k];
+        if (t.page >= 0) goToPage(t.page, t.to && t.to[1] > 40 ? t.to[1] : 0);
+        else if ((t.out || {}).uri) followLink(null, { kind: "uri", uri: t.out.uri });
+        return;
+      }
+      if (a.dataset.a === "name") return el.ondblclick();
       const m = MARKS.slice();
-      if (a.dataset.a === "del") m.splice(k, 1);
+      if (a.dataset.a === "del") { m.splice(k, 1); markSel = -1; }
       else if (a.dataset.a === "in") m[k] = { ...m[k], level: m[k].level + 1 };
       else if (a.dataset.a === "out") m[k] = { ...m[k], level: Math.max(1, m[k].level - 1) };
-      else { const j = a.dataset.a === "up" ? k - 1 : k + 1; if (j < 0 || j >= m.length) return; [m[k], m[j]] = [m[j], m[k]]; }
+      else { const j = a.dataset.a === "up" ? k - 1 : k + 1; if (j < 0 || j >= m.length) return; [m[k], m[j]] = [m[j], m[k]]; markSel = j; }
       saveMarks(m);
     };
-    el.ondblclick = async () => {
+    el.ondblclick = async e => {
+      if (e && e.target.closest("[data-a]")) return;
       const t = await modal("Rinomina il segnalibro", "Il testo che compare nell'indice.", [["Annulla", false, "ghost"], ["Rinomina", true, "primary"]], MARKS[k].title);
       if (!t) return;
       const m = MARKS.slice(); m[k] = { ...m[k], title: t }; saveMarks(m);
@@ -312,7 +327,6 @@ async function fieldsChanged(r, quiet) {
 }
 async function fillField(f, value) {
   if (JSON.stringify(f.value) === JSON.stringify(value)) return;
-  S.fillFocusAfter = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.fid : null;
   // saving waits for it (commitPending)
   const p = S.filling = guarded(async () => fieldsChanged(await call("fill_fields", [{ page: f.page, id: f.id, value }])));
   try { await p; } finally { if (S.filling === p) S.filling = null; }
@@ -329,7 +343,11 @@ function drawFill(P, frag, s) {
       el.onchange = () => fillField(f, el.checked);
     } else if (f.kind === "combo" || f.kind === "list") {
       el = document.createElement("select");
-      el.innerHTML = f.options.map(o => `<option${o === f.value ? " selected" : ""}>${esc(o)}</option>`).join("");
+      // nothing chosen yet, or something written that is not among the choices: it is seen so (a
+      // menu alone would show its first choice as if it were chosen, and that one could not be)
+      const now = f.value == null ? "" : String(f.value), all = f.kind === "combo" ? [...new Set(["", ...(f.options.includes(now) ? [] : [now]), ...f.options])] : f.options;
+      el.innerHTML = all.map(o => `<option value="${esc(o)}"${o === now ? " selected" : ""}>${esc(o)}</option>`).join("");
+      if (!all.includes(now)) el.selectedIndex = -1;
       if (f.kind === "list") el.size = Math.max(2, Math.min(f.options.length, Math.floor(h / 16)));
       el.onchange = () => fillField(f, el.value);
     } else if (f.kind === "signature") {
@@ -339,6 +357,7 @@ function drawFill(P, frag, s) {
       el.onclick = () => { if (!f.signed) signInto(f.name); };
     } else {
       el = document.createElement(f.multiline ? "textarea" : "input");
+      if (f.most) el.maxLength = f.most;
       el.value = f.value == null ? "" : f.value;
       el.spellcheck = false;
       el.style.fontSize = Math.max(9, Math.min(h * 0.62, 15 * s)) + "px";
@@ -414,7 +433,7 @@ async function renameField(f) {
   let options = null;
   if (f.kind === "combo" || f.kind === "list") {
     const v = await modal("Opzioni", "Le scelte, separate da virgole.", [["Lascia così", false, "ghost"], ["Cambia", true, "primary"]], f.options.join(", "));
-    if (v) options = v.split(",").map(x => x.trim()).filter(Boolean);
+    if (v && v !== f.options.join(", ")) options = v.split(",").map(x => x.trim()).filter(Boolean);
   }
   await guarded(async () => fieldsChanged(await call("edit_field", f.page, f.id, name, options, null, null)));
 }
@@ -435,7 +454,7 @@ function renderFieldList(list) {
     const f = list[+el.dataset.k];
     el.onclick = async e => {
       const a = e.target.closest("[data-a]");
-      if (!a) { goToPage(f.page, f.rect[1]); flashBox(f.page, f.rect); return; }
+      if (!a) { goToPage(f.page, f.rect); flashBox(f.page, f.rect); return; }
       if (a.dataset.a === "del") await guarded(async () => fieldsChanged(await call("delete_field", f.page, f.id)));
       else renameField(f);
     };
@@ -466,7 +485,8 @@ async function createLink(P, rect) {
     web ? "Scrivi l'indirizzo (es. www.esempio.it) o un'email." : `Il numero della pagina (da 1 a ${S.pages.length}).`,
     [["Annulla", false, "ghost"], ["Crea", true, "primary"]], web ? "" : String(Math.min(S.current + 2, S.pages.length)));
   if (!v) return;
-  if (!web && !(+v >= 1 && +v <= S.pages.length)) return toast("Pagina non valida.", "warn");
+  if (!web && !(Number.isInteger(+v) && +v >= 1 && +v <= S.pages.length)) return toast(`Pagina non valida: scrivi un numero da 1 a ${S.pages.length}.`, "warn");
+  if (web && (/\s/.test(v.trim()) || !/^[a-z][a-z0-9+.-]*:|[^.]\.[^.]|@/i.test(v))) return toast(`“${v}” non è un indirizzo valido (es. www.esempio.it).`, "warn");
   await guarded(async () => {
     const r = await call("add_link", P.i, rect, web ? v : null, web ? null : +v - 1);
     await afterChange(r);
@@ -486,6 +506,9 @@ function followLink(P, l) {
 // ---------------------------------------------------------------- the page: drawing and mouse
 const _drawExtras = drawExtras;
 drawExtras = function (P, frag, s) {
+  // redrawing must not take away the field being filled: its focus, text and cursor come back
+  const was = document.activeElement, fid = was && P.overlay.contains(was) && was.matches(".fill-in") ? was.dataset.fid : null;
+  const keep = fid && { value: was.value, text: was.matches(".fk-text"), a: was.selectionStart, b: was.selectionEnd };
   $$(".fill-in, .fld, .lnk", P.overlay).forEach(n => n.remove());
   _drawExtras(P, frag, s);
   if (S.tool === "fill" || S.tool === "field") {
@@ -493,11 +516,17 @@ drawExtras = function (P, frag, s) {
     if (S.tool === "fill") drawFill(P, frag, s); else drawFieldBoxes(P, frag, s);
   }
   if (S.tool === "link" || S.tool === "view") drawLinks(P, frag, s);
-  if (S.fillFocusAfter && S.tool === "fill") {
-    const id = S.fillFocusAfter;
-    setTimeout(() => { const el = $(`.fill-in[data-fid="${id}"]`); if (el && document.activeElement !== el) el.focus(); }, 0);
-    S.fillFocusAfter = null;
-  }
+  if (fid && S.tool === "fill") queueMicrotask(() => {      // once the caller has put the new fields on the page
+    const el = $(`.fill-in[data-fid="${fid}"]`, P.overlay);
+    if (!el || el.disabled) return;
+    el.focus({ preventScroll: true });
+    if (!keep.text) return;
+    if (el.value !== keep.value) {                          // typed meanwhile: "change" would not fire for it
+      el.value = keep.value;
+      el.addEventListener("blur", () => el.onchange(), { once: true });
+    }
+    el.setSelectionRange(keep.a, keep.b);
+  });
 };
 const _toolMouseDown = toolMouseDown;
 toolMouseDown = function (P, e) {
@@ -551,7 +580,7 @@ async function cropRect(P, rect) {
 Object.assign(COMMANDS, {
   cropTool: () => setTool("crop"),
   cropMargins: () => guarded(async () => {
-    const m = ["cropT", "cropR", "cropB", "cropL"].map(id => +$("#" + id).value || 0);
+    const m = ["cropT", "cropR", "cropB", "cropL"].map(id => numOf("#" + id, 0));
     const r = await call("crop_pages", $("#cropPages").value, null, m, false);
     S.inkCache = {};
     await afterChange(r);
@@ -620,7 +649,7 @@ async function loadCerts(select) {
   try { S.certs = await call("certificates"); } catch (e) { S.certs = []; }
   const sel = $("#certSel"), cur = select || sel.value || (S.settings && S.settings.cert);
   sel.innerHTML = S.certs.length ? S.certs.map(c => `<option value="${esc(c.path)}">${esc(c.name)}</option>`).join("")
-    : `<option value="">Nessun certificato: creane uno o scegli un file</option>`;
+    : `<option value="">Nessun certificato</option>`;
   if (cur && S.certs.some(c => c.path === cur)) sel.value = cur;
 }
 $("#certSel").onchange = e => saveSetting("cert", e.target.value);
@@ -628,7 +657,13 @@ async function signReady() {
   const cert = $("#certSel").value, pw = $("#certPw").value;
   if (!cert) { focusCard("certSel"); toast("Prima crea un certificato personale o scegli il file del tuo certificato.", "warn"); return null; }
   if (!pw) { focusCard("certPw"); toast("Scrivi la password del certificato.", "warn"); return null; }
-  try { await call("certificate_info", cert, pw); } catch (e) { toast(e.message, "err"); focusCard("certPw"); return null; }
+  let info;
+  try { info = await call("certificate_info", cert, pw); } catch (e) { toast(e.message, "err"); focusCard("certPw"); return null; }
+  if (info.expired && S.certOld !== cert) {                 // asked once
+    if (!await modal("Il certificato è scaduto", `“${info.name}” valeva fino al ${info.validTo}: chi riceve il documento vedrà una firma non valida.`,
+      [["Annulla", false, "ghost"], ["Firma lo stesso", true, "primary"]])) return null;
+    S.certOld = cert;
+  }
   return { cert, pw };
 }
 async function doSign(index, rect, field) {
@@ -680,7 +715,7 @@ Object.assign(COMMANDS, {
     if (!r.signatures.length) { L.innerHTML = `<p class="muted small">Questo PDF non ha firme digitali.</p>`; return; }
     L.innerHTML = (r.dirty ? `<p class="muted small">Verificata la versione salvata del file (le modifiche non salvate non sono firmate).</p>` : "")
       + r.signatures.map(x => {
-        const cls = !x.intact ? "bad" : x.trusted || x.later || x.valid ? (x.changedAfter ? "warn" : "ok") : "warn";
+        const cls = !x.intact ? "bad" : x.expired ? "warn" : x.trusted || x.later || x.valid ? (x.changedAfter ? "warn" : "ok") : "warn";
         return `<div class="sig-res ${cls}"><svg><use href="#${cls === "ok" ? "i-check-c" : "i-warn"}"/></svg>
           <div><b>${esc(x.signer || "Firmatario sconosciuto")}</b><small>${x.time ? "il " + esc(x.time) : ""}${x.timestamped ? " · marca temporale" : ""} · campo “${esc(x.field)}”</small>
           <p>${esc(x.summary)}</p></div></div>`;
@@ -718,7 +753,7 @@ Object.assign(COMMANDS, {
   bates: () => guarded(async () => {
     const [where, align] = $("#batesPos").value.split("-");
     const r = await call("stamp_pages", { [where]: "{bates}", align, size: 9, bates_prefix: $("#batesPrefix").value,
-      bates_start: +$("#batesStart").value || 1, bates_digits: +$("#batesDigits").value || 6 });
+      bates_start: Math.floor(numOf("#batesStart", 1)), bates_digits: Math.floor(numOf("#batesDigits", 6)) });
     await afterChange(r);
     toast(`Numerate ${plural(r.stamped, "pagina", "pagine")} (Ctrl+Z per annullare)`, "ok");
   }),
@@ -732,7 +767,7 @@ Object.assign(COMMANDS, {
   savePdfa: async () => { $("#exportMenu").hidden = true; await commitPending(); return guarded(async () => {
     const r = await call("save_pdfa");
     if (!r) return;
-    if (r.ok) toast("Copia PDF/A salvata: pronta per l'archiviazione.", "ok", reveal(r));
+    if (r.ok) toast(`Copia PDF/A salvata: pronta per l'archiviazione.${S.doc && S.doc.protected ? NO_LOCK : ""}`, "ok", reveal(r));
     else toast(`Copia salvata, ma resta da sistemare: ${r.left.map(x => x.label).join(", ")}.`, "warn", reveal(r));
   }, "Creazione del PDF/A…"); },
   repair: () => guarded(async () => {
@@ -776,7 +811,6 @@ async function exportOther(kind, label) {
   await commitPending();
   await guarded(async () => {
     const r = await call("export_other", kind);
-    busy(false);
     if (r) pagesRead();
     if (r) toast(`Esportato “${r.name}”${r.slides ? ` (${plural(r.slides, "diapositiva", "diapositive")})` : ""}`, "ok", { label: "Apri", run: () => call("reveal", r.path) });
   }, `Esportazione in ${label}…`);
@@ -787,6 +821,13 @@ Object.assign(COMMANDS, {
   exportTxt: () => exportOther("txt", "testo"),
   exportImages: () => { $("#exportMenu").hidden = true; openFilesModal("convert"); setTimeout(() => $("#imgPages").focus(), 50); },
   toolsHub: openHub,
+  goPage: async () => {
+    const n = S.pages.length;
+    const v = await modal("Vai alla pagina", `Scrivi un numero da 1 a ${n}.`, [["Annulla", false, "ghost"], ["Vai", true, "primary"]], String(S.current + 1));
+    if (!v) return;
+    if (!/^\d+$/.test(v) || +v < 1 || +v > n) return toast(`La pagina “${v}” non c'è: scrivi un numero da 1 a ${n}.`, "warn");
+    goToPage(+v - 1);
+  },
   settings: () => showPanel("settings"),
   markAdd: async () => {
     if (S.sideView !== "marks") showSide("marks");
@@ -812,7 +853,7 @@ Object.assign(COMMANDS, {
     }
     if (S.sideView !== "marks") showSide("marks");
     await saveMarks(list);
-    toast(`Creati ${plural(list.length, "segnalibro", "segnalibri")} dai titoli`, "ok");
+    toast(`${list.length === 1 ? "Creato" : "Creati"} ${plural(list.length, "segnalibro", "segnalibri")} dai titoli`, "ok");
   }, "Cerco i titoli…"),
   print: () => { $("#printMenu").hidden = true; printDoc(); },
   printMenu: async () => {
@@ -855,9 +896,11 @@ async function printDoc() {
   }
   const area = $("#printArea");
   area.innerHTML = "";
+  let stopped = false;
   try {
     for (let k = 0; k < pages.length; k++) {
-      busy(`Preparo la stampa… ${k + 1}/${pages.length}`, (k + 1) / pages.length);
+      if (stopped) throw new Error("Operazione interrotta.");
+      busy(`Preparo la stampa… ${k + 1}/${pages.length}`, (k + 1) / pages.length, () => { stopped = true; });
       const P = S.pages[pages[k]];
       const img = new Image();
       img.src = await call("render", P.i, 2.4, "jpeg");
@@ -865,7 +908,7 @@ async function printDoc() {
       await img.decode().catch(() => {});
       area.appendChild(img);
     }
-  } catch (e) { busy(false); area.innerHTML = ""; return toast(e.message, "err"); }
+  } catch (e) { busy(false); area.innerHTML = ""; return toast(e.message, stopped ? "" : "err"); }
   busy(false);
   document.body.classList.add("printing");
   let done = false;
@@ -908,11 +951,11 @@ function batchOpts() {
 $("#batchAction").onchange = batchOpts;
 $$(".batch-form input").forEach(i => i.addEventListener("keydown", e => e.stopPropagation()));
 $("#batchClose").onclick = () => { $("#batchModal").hidden = true; };
-$("#batchAdd").onclick = () => guarded(async () => {
-  const list = await call("pick_pdfs", true);
+$("#batchAdd").onclick = () => guarded(async () => addBatch(await pickPdfs()));
+function addBatch(list) {
   list.forEach(f => { if (!BT.items.some(x => x.path === f.path)) BT.items.push(f); });
   renderBatch();
-});
+}
 $("#batchGo").onclick = () => guarded(async () => {
   const a = $("#batchAction").value;
   if (a === "protect" && !$("#batchNewPw").value) return toast("Scrivi la nuova password.", "warn");
@@ -921,7 +964,7 @@ $("#batchGo").onclick = () => guarded(async () => {
   const r = await call("batch_run", BT.items.map(it => it.path), a, opts);
   busy(false);
   if (!r) return;
-  $("#batchResults").innerHTML = `<p class="small"><b>${r.ok} di ${r.total}</b> file elaborati.</p>` + r.results.map(x =>
+  $("#batchResults").innerHTML = `<p class="small"><b>${r.ok} di ${r.total}</b> file elaborati${r.results.length < r.total ? ": interrotto prima della fine" : ""}.</p>` + r.results.map(x =>
     `<div class="bres ${x.ok ? "ok" : "bad"}"><i>${x.ok ? "✓" : "!"}</i><span>${esc(x.name)}</span><small>${esc(x.ok ? x.note || "fatto" : x.error)}</small></div>`).join("")
     + `<button class="btn ghost sm" id="batchFolder"><svg><use href="#i-open"/></svg>Apri la cartella</button>`;
   $("#batchFolder").onclick = () => call("reveal", r.folder);
@@ -932,35 +975,43 @@ $("#batchGo").onclick = () => guarded(async () => {
 const _save = COMMANDS.save;
 COMMANDS.save = async () => {
   await commitPending();
+  if (S.doc && S.doc.dirty && !S.props) try { S.props = await call("properties"); } catch (e) { /* later */ }
   if (S.doc && S.doc.dirty && S.props && S.props.signatures) {
     const r = await modal("Il documento è firmato digitalmente", "Salvando le modifiche sullo stesso file le firme non saranno più valide. Ti conviene salvare una copia con un altro nome.",
       [["Annulla", null, "ghost"], ["Salva comunque", "save", "ghost"], ["Salva una copia…", "copy", "primary"]]);
-    if (r === "copy") return cmd("saveAs");
-    if (r !== "save") return;
+    if (r === "copy") return saveAs();
+    if (r !== "save") return null;
   }
   return _save();
 };
 
 // ---------------------------------------------------------------- opening a document
+const TOLD = new Set();
 const _loadDoc2 = loadDoc;
 loadDoc = function (info) {
-  S.fieldSel = null; S.linkSel = null; MARKS = [];
+  $$("#toasts .of-doc").forEach(t => t.remove());
+  S.fieldSel = null; S.linkSel = null; MARKS = []; markSel = -1; S.props = null;
   $("#sigResults").innerHTML = ""; $("#checkList").innerHTML = "";
   const r = _loadDoc2(info);
   if (S.sideView === "marks") loadMarks();
   showToolOpts(S.tool);
+  $("#stTool").textContent = TOOL_NAMES[S.tool];
   if (!$('[data-panel="doc"]').hidden) loadProps();
   if (!$('[data-panel="forms"]').hidden) refreshFieldList();
   updateHint();
-  // what this document is: a form to fill, a signed document
-  const gen = S.docGen;
+  // what this document is: damaged, a form to fill, signed (said once, not at every change of tab)
+  const gen = S.docGen, first = !TOLD.has(info.sid);
+  TOLD.add(info.sid);
+  if (first && info.repaired) toast(info.lost?.length ? `Il file era danneggiato: ${info.lost.length === 1 ? "la pagina " + info.lost[0] + " non si può leggere" : info.lost.length + " pagine non si possono leggere"}, le altre sì. Salvane una copia.`
+    : "Il file era danneggiato: Calamo ha recuperato quello che si può leggere. Salvane una copia.", "warn", { label: "Salva una copia…", run: () => cmd("saveAs"), doc: true });
   setTimeout(async () => {
     let p;
     try { p = await call("properties"); } catch (e) { return; }
     if (gen !== S.docGen) return;
     S.props = p;
-    if (p.signatures) toast(`Questo PDF è firmato digitalmente (${plural(p.signatures, "firma", "firme")}).`, "", { label: "Verifica", run: () => { showPanel("security"); cmd("verifySigs"); } });
-    else if (p.forms && S.tool !== "fill") toast("Questo PDF è un modulo da compilare.", "", { label: "Compila", run: () => setTool("fill") });
+    if (!first) return;
+    if (p.signatures) toast(`Questo PDF è firmato digitalmente (${plural(p.signatures, "firma", "firme")}).`, "", { label: "Verifica", run: () => { showPanel("security"); cmd("verifySigs"); }, doc: true });
+    else if (p.forms && S.tool !== "fill") toast("Questo PDF è un modulo da compilare.", "", { label: "Compila", run: () => setTool("fill"), doc: true });
   }, 700);
   return r;
 };
@@ -973,10 +1024,10 @@ document.addEventListener("keydown", e => {
   if (a && a !== document.body && a.closest && !a.closest(".popover, .editor") && a.getClientRects().length === 0) a.blur();
   if (!e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
-  const global = { o: "open", s: e.shiftKey ? "saveAs" : "save", p: "print", k: "toolsHub", f: "find" }[k];
+  const global = { o: "open", s: e.shiftKey ? "saveAs" : "save", p: "print", k: "toolsHub", f: "find", g: "goPage" }[k];
   if (!global) return;
-  if (!$("#modal").hidden || !$("#tour").hidden) return;
   e.preventDefault(); e.stopImmediatePropagation();
+  if (topModal()) return;
   if (global !== "open" && global !== "toolsHub" && !S.doc) return;
   if (global === "print") return printDoc();
   if (global === "toolsHub") return openHub();
@@ -985,11 +1036,10 @@ document.addEventListener("keydown", e => {
 document.addEventListener("keydown", e => {
   const k = e.key.toLowerCase();
   if (e.key === "Escape") {
-    for (const id of ["hubModal", "batchModal", "certModal"]) if (!$("#" + id).hidden) { $("#" + id).hidden = true; if (document.activeElement) document.activeElement.blur(); e.stopImmediatePropagation(); return; }
     if (S.tool === "sigbox") { setTool("edit"); return; }
   }
   if (e.ctrlKey || e.altKey || !S.doc || S.pres || e.target.closest("input, textarea, select, [contenteditable]")) return;
-  if (!$("#tour").hidden || !$("#modal").hidden) return;
+  if (topModal()) return;
   const more = { c: "fill", l: "link", k: "crop", q: "field" }[k];
   if (more) { setTool(more); e.stopImmediatePropagation(); }
   if (e.key === "Delete" && S.tool === "field" && S.fieldSel) { e.preventDefault(); $("#fieldDelete").click(); }

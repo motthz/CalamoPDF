@@ -6,7 +6,8 @@ import re
 import pymupdf as fitz
 
 from .editing import parse_pages
-from .storage import gc
+from .pages import carry_files, copy_pages, insert, mend, read_toc, settle, sub_toc, take, write_toc
+from .storage import gc, open_pdf
 
 
 def _open(src, password=None):
@@ -14,21 +15,18 @@ def _open(src, password=None):
     if isinstance(src, (tuple, list)):
         doc = fitz.open(stream=src[1], filetype="pdf")
     else:
-        doc = fitz.open(src)
+        doc = open_pdf(src)
     if doc.needs_pass and not (password and doc.authenticate(password)):
         name = src[0] if isinstance(src, (tuple, list)) else os.path.basename(src)
         raise RuntimeError(f"“{name}” è protetto da password: aprilo e salvane una copia senza password.")
-    return doc
+    return mend(settle(doc))[0] if doc.is_repaired else settle(doc)
 
 
 def describe(path):
     """Name, pages and size of a PDF, for the list of files to merge."""
-    try:
-        doc = fitz.open(path)
-        locked = doc.needs_pass
-        pages = 0 if locked else len(doc)
-    except Exception:
-        raise RuntimeError(f"“{os.path.basename(path)}” non è un PDF valido.")
+    doc = open_pdf(path)
+    locked = doc.needs_pass
+    pages = 0 if locked else len(doc)
     return {"path": path, "name": os.path.basename(path), "pages": pages, "locked": bool(locked),
             "size": os.path.getsize(path)}
 
@@ -43,24 +41,15 @@ def merge(items, out_path, bookmarks=True):
         doc = _open(it["src"])
         pages = parse_pages(it.get("pages", ""), len(doc))
         start = len(out)
-        # consecutive runs keep links and annotations of each run together
-        run = [pages[0]]
-        for p in pages[1:] + [None]:
-            if p is not None and p == run[-1] + 1:
-                run.append(p)
-                continue
-            out.insert_pdf(doc, from_page=run[0], to_page=run[-1], annots=True, links=True)
-            if p is not None:
-                run = [p]
+        copy_pages(doc, pages, out)
+        carry_files(doc, out)
         if bookmarks:
             toc.append([1, os.path.splitext(it.get("name") or "Documento")[0], start + 1])
             # the bookmarks of each file go under its own
-            for lvl, title, page, *rest in doc.get_toc(simple=True):
-                if page - 1 in pages:
-                    toc.append([lvl + 1, title, start + pages.index(page - 1) + 1])
+            toc += [[lvl, title, page + start if page >= 1 else -1, d] for lvl, title, page, d in sub_toc(read_toc(doc), pages, level=1)]
     if bookmarks:
         try:
-            out.set_toc(toc)
+            write_toc(out, toc)
         except Exception:
             out.set_toc([t for t in toc if t[0] == 1])
     out.save(out_path, garbage=gc(out, 3), deflate=True)
@@ -72,11 +61,12 @@ def _safe(name):
     return name[:60] or "parte"
 
 
-def split(src, base, folder, mode, value=None):
+def split(src, base, folder, mode, value=None, crypt=None):
     """Split a PDF into files in folder. mode:
     'every' (value = pages per file), 'ranges' (value = '1-3; 4-6' or '1-3, 4-6'),
     'single' (one file per page), 'bookmarks' (one file per top-level bookmark),
-    'size' (value = MB per file at most)."""
+    'size' (value = MB per file at most).
+    crypt: how the files are protected (Session._crypt), when src is a protected document."""
     doc = _open(src)
     n = len(doc)
     groups, names = [], []
@@ -114,7 +104,7 @@ def split(src, base, folder, mode, value=None):
         cur, total = [], 0
         for i in range(n):
             one = fitz.open()
-            one.insert_pdf(doc, from_page=i, to_page=i)
+            insert(one, doc, from_page=i, to_page=i)
             w = len(one.tobytes(garbage=gc(one, 3), deflate=True))
             if cur and total + w > limit:
                 groups.append(cur)
@@ -130,9 +120,7 @@ def split(src, base, folder, mode, value=None):
     paths = []
     width = len(str(len(groups)))
     for k, g in enumerate(groups):
-        out = fitz.open()
-        for p in g:
-            out.insert_pdf(doc, from_page=p, to_page=p, annots=True, links=True)
+        out = take(doc, g)
         label = names[k] if k < len(names) and names[k] else (
             f"pagina {g[0] + 1}" if mode == "single" else f"parte {str(k + 1).zfill(width)}")
         path = os.path.join(folder, f"{_safe(base)} - {label}.pdf")
@@ -140,12 +128,12 @@ def split(src, base, folder, mode, value=None):
         while os.path.exists(path):
             path = os.path.join(folder, f"{_safe(base)} - {label} ({j}).pdf")
             j += 1
-        out.save(path, garbage=gc(out, 3), deflate=True)
+        out.save(path, garbage=gc(out, 3), deflate=True, **(crypt or {}))
         paths.append(path)
-    return {"files": paths, "folder": folder, "pages": n}
+    return {"files": paths, "folder": folder, "pages": n, "protected": bool(crypt)}
 
 
-def repair(src, out_path):
+def repair(src, out_path, password=None):
     """A damaged PDF read as far as possible and written again clean. Pages that cannot be
     read are left out and listed."""
     import pymupdf as fz
@@ -158,26 +146,11 @@ def repair(src, out_path):
         doc = fz.open(stream=data, filetype="pdf")
     except Exception:
         raise RuntimeError("Il file è troppo danneggiato: non riesco a leggerlo.")
-    if doc.needs_pass:
-        raise RuntimeError("Il PDF è protetto da password: aprilo con la password e salvane una copia.")
-    out = fz.open()
-    bad = []
-    for i in range(doc.page_count):
-        try:
-            doc[i].get_pixmap(matrix=fz.Matrix(0.2, 0.2))
-            out.insert_pdf(doc, from_page=i, to_page=i, annots=True, links=True)
-        except Exception:
-            bad.append(i + 1)
-    if not len(out):
-        raise RuntimeError("Nessuna pagina leggibile in questo file.")
-    try:
-        toc = [t for t in doc.get_toc(simple=False) if 1 <= t[2] <= len(out)]
-        if toc and not bad:
-            out.set_toc(toc)
-        out.set_metadata({k: v for k, v in doc.metadata.items() if k in ("title", "author", "subject", "keywords") and v})
-    except Exception:
-        pass
+    if doc.needs_pass and not doc.authenticate(password or ""):
+        raise RuntimeError("Password errata." if password else "Il PDF è protetto da password: aprilo con la password e salvane una copia.")
+    damaged = doc.is_repaired
+    out, bad = mend(settle(doc))
     warnings = fz.TOOLS.mupdf_warnings()
-    out.save(out_path, garbage=gc(out, 4), deflate=True, clean=True)
-    return {"path": out_path, "name": os.path.basename(out_path), "pages": len(out), "bad": bad,
-            "repaired": bool(doc.is_repaired or warnings or bad)}
+    out.save(out_path, garbage=gc(out, 4), deflate=True, clean=True, encryption=fz.PDF_ENCRYPT_NONE)
+    return {"path": out_path, "name": os.path.basename(out_path), "pages": len(out), "bad": [i + 1 for i in bad],
+            "repaired": bool(damaged or warnings or bad)}

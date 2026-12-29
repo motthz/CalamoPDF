@@ -18,7 +18,7 @@ function setStyles(page, styles) {
 }
 function fillStyleSelect(sel, page, kindFilter, selected, withNew) {
   const sts = pageStyles(page).filter(st => !kindFilter || st.kind === kindFilter);
-  sel.innerHTML = sts.map(st => `<option value="${st.id}">${esc(st.name)}${st.kind === "print" ? " (stampato)" : ""} · ${st.lines} righe</option>`).join("")
+  sel.innerHTML = sts.map(st => `<option value="${st.id}">${esc(st.name)}${st.kind === "print" ? " (stampato)" : ""} · ${plural(st.lines, "riga", "righe")}</option>`).join("")
     + (withNew ? `<option value="new">+ Nuova scrittura (solo questa riga)</option>` : "");
   if (selected != null) sel.value = String(selected);
 }
@@ -41,13 +41,20 @@ async function guarded(fn, busyText) {
     if (busyText) busy(busyText);
     return await fn();
   } catch (e) {
-    toast(e.message || String(e), "err");
+    toast(e.message || String(e), e.message === "Operazione interrotta." ? "" : "err");
   } finally {
     if (busyText) busy(false);
   }
 }
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 const scale = () => S.zoom * PT;
+// the number written in a field, within its limits; empty or not a number = the usual value
+function numOf(sel, usual) {
+  const i = $(sel), v = parseFloat(i.value);
+  if (Number.isNaN(v)) return usual;
+  return Math.min(i.max === "" ? Infinity : +i.max, Math.max(i.min === "" ? -Infinity : +i.min, v));
+}
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 // ---------------------------------------------------------------- feedback
@@ -57,16 +64,30 @@ function toast(msg, kind = "", action) {
   el.className = "toast " + kind;
   el.innerHTML = `<i></i><span>${esc(msg)}</span>`;
   if (action) {
+    if (action.doc) el.classList.add("of-doc");       // it acts on the document it speaks of: gone with it
     const b = document.createElement("button");
     b.textContent = action.label;
-    b.onclick = () => { action.run(); close(); };
+    b.onclick = () => { guarded(async () => action.run()); close(); };
     el.appendChild(b);
   }
   $("#toasts").appendChild(el);
+  placeToasts();
   const live = $$("#toasts .toast:not(.out)");
   if (live.length > 3) live[0].classList.add("out"), setTimeout(() => live[0].remove(), 260);
   const close = () => { el.classList.add("out"); setTimeout(() => el.remove(), 260); };
-  setTimeout(close, action ? 7000 : kind === "err" ? 6000 : 3400);
+  // a long message stays as long as it takes to read it
+  setTimeout(close, Math.max(action ? 7000 : kind === "err" ? 6000 : 3400, Math.min(msg.length * 55, 9000)));
+}
+// the messages leave the open popup alone: they go beside it, never over its buttons
+function placeToasts() {
+  const box = $("#toasts"), pop = $("#inkPop");
+  box.style.left = box.style.maxWidth = "";
+  if (pop.hidden || !box.children.length) return;
+  const r = pop.getBoundingClientRect(), left = r.left, right = window.innerWidth - r.right;
+  if (Math.max(left, right) < 240) return;
+  const room = Math.max(left, right) - 24;
+  box.style.maxWidth = room + "px";
+  box.style.left = (left >= right ? r.left - 12 - Math.min(room, 560) / 2 : r.right + 12 + Math.min(room, 560) / 2) + "px";
 }
 // errors of the interface: kept in the log, and said once, never a silent stop
 let lastUiError = "";
@@ -82,25 +103,44 @@ window.addEventListener("error", e => uiError((e.error && e.error.stack) || e.me
 window.addEventListener("unhandledrejection", e => uiError((e.reason && (e.reason.stack || e.reason.message)) || e.reason));
 // the busy layer stays while any of the operations that asked for it is still running
 let busyCount = 0;
-function busy(text, frac) {
+// stop: how to interrupt it, for what takes long
+let busyStop = null;
+function busy(text, frac, stop) {
   const b = $("#busy");
-  if (text === false) { busyCount = Math.max(0, busyCount - 1); if (!busyCount) b.hidden = true; return; }
+  if (text === false) { busyCount = Math.max(0, busyCount - 1); if (!busyCount) { b.hidden = true; busyStop = null; $("#busyStop").disabled = false; } return; }
+  busyStop = stop || null;
+  $("#busyStop").hidden = !stop;
   if (frac == null) busyCount++;            // a progress update is not a new operation
   b.hidden = false;
   $("#busyText").textContent = text;
   $("#busyBar").style.width = frac == null ? "0" : Math.round(frac * 100) + "%";
   $("#busyBar").parentElement.style.display = frac == null ? "none" : "";
 }
-function modal(title, text, buttons, input) {
+$("#busyStop").onclick = () => { $("#busyStop").disabled = true; if (busyStop) busyStop(); };
+// Esc is the first button (Annulla), Enter the main one; the keys stay in the window
+// (type "lines": what is asked may have more lines, Maiusc+Invio starts one)
+function modal(title, text, buttons, input, type) {
   return new Promise(resolve => {
+    if (S.modalDone) S.modalDone(buttons[0] && buttons[0][1]);     // never two questions at once
     $("#modalTitle").textContent = title;
     $("#modalText").textContent = text;
-    const inp = $("#modalInput");
+    const inp = $(type === "lines" ? "#modalText2" : "#modalInput");
+    $("#modalInput").hidden = $("#modalText2").hidden = true;
     inp.hidden = input == null;
+    if (type !== "lines") inp.type = type || "text";
+    inp.setAttribute("aria-label", title);
     inp.value = input || "";
     const box = $("#modalActions");
     box.innerHTML = "";
-    const done = value => { $("#modal").hidden = true; inp.onkeydown = null; resolve(input == null ? value : (value ? inp.value.trim() : null)); };
+    const back = document.activeElement;
+    const done = value => {
+      $("#modal").hidden = true; inp.onkeydown = null; S.modalDone = null;
+      if (busyCount) $("#busy").hidden = false;
+      if (back && back.isConnected && back.closest(".modal-back")) back.focus(); else if (document.activeElement) document.activeElement.blur();
+      resolve(input == null ? value : (value ? inp.value.trim() : null));
+    };
+    S.modalDone = done;
+    $("#busy").hidden = true;                 // while Calamo waits for an answer it is not working
     buttons.forEach(([label, value, cls]) => {
       const b = document.createElement("button");
       b.className = "btn sm " + (cls || "");
@@ -110,11 +150,48 @@ function modal(title, text, buttons, input) {
     });
     $("#modal").hidden = false;
     if (input != null) {
-      inp.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); };
-      setTimeout(() => { inp.focus(); inp.select(); }, 30);
-    }
+      inp.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); done(true); } };
+      setTimeout(() => { inp.focus(); if (type === "lines" && input) inp.setSelectionRange(input.length, input.length); else inp.select(); }, 30);
+    } else ($(".primary", box) || box.lastElementChild).focus();
   });
 }
+// the window on top of the others (a question over everything, then the guide)
+const topModal = () => ["modal", "tour"].map(id => $("#" + id)).find(m => !m.hidden) || $$(".modal-back").filter(m => !m.hidden).pop() || null;
+// what Esc does in each window, when it is more than hiding it
+const MODAL_CLOSE = {
+  modal: () => S.modalDone && S.modalDone(null),
+  tour: () => endTour(),
+  lettersModal: () => cmd("lettersClose"),
+};
+function closeModal(m) {
+  if (MODAL_CLOSE[m.id]) return MODAL_CLOSE[m.id]();
+  m.hidden = true;
+  if (document.activeElement) document.activeElement.blur();
+}
+const MENUS = ["exportMenu", "printMenu", "toolMenu", "styleMenu"];
+// before every other key handler: Esc closes what is on top (a window, then a menu), Tab
+// stays inside the window
+document.addEventListener("keydown", e => {
+  // Calamo is working: what is typed now would end up in the wrong place
+  if (!$("#busy").hidden && $("#modal").hidden) { if (e.key === "Escape" && busyStop) $("#busyStop").click(); e.preventDefault(); e.stopImmediatePropagation(); return; }
+  const m = S.pres ? null : topModal();
+  if (e.key === "Escape") {
+    if (m) { e.preventDefault(); e.stopImmediatePropagation(); return closeModal(m); }
+    const open = MENUS.filter(id => !$("#" + id).hidden), picks = $$(".table-pick");
+    if (open.length || picks.length) {
+      open.forEach(id => { $("#" + id).hidden = true; });
+      picks.forEach(n => n.remove());
+      e.preventDefault(); e.stopImmediatePropagation();
+    }
+    return;
+  }
+  if (m && e.key === "Tab" && m.id !== "lettersModal") {
+    const all = $$("button, input, select, textarea", m).filter(x => !x.disabled && x.getClientRects().length);
+    if (!all.length) return;
+    const k = all.indexOf(document.activeElement), last = all.length - 1;
+    if (k < 0 || (e.shiftKey ? k === 0 : k === last)) { e.preventDefault(); all[k < 0 || !e.shiftKey ? 0 : last].focus(); }
+  }
+}, true);
 function status(msg) { $("#stMsg").textContent = msg || ""; }
 
 // ---------------------------------------------------------------- boot
@@ -125,6 +202,8 @@ window.addEventListener("pywebviewready", async () => {
   S.settings = b.settings;
   S.fonts = b.fonts;
   applyTheme(S.settings.theme || "dark");
+  document.body.offsetWidth;                       // the colours settle before anything can animate
+  document.documentElement.classList.remove("starting");
   fillSelect($("#ebFont"), S.fonts);
   fillSelect($("#newFont"), S.fonts.filter(f => f !== "Originale"));
   $("#newFont").value = "Arial";
@@ -155,8 +234,14 @@ function renderRecent(list) {
     <svg><use href="#i-pdf"/></svg><div><b>${esc(r.name)}</b><small>${esc(r.folder)}</small></div></button>`).join("");
   $$("#recentList .recent-item").forEach(el => el.onclick = () => openPath(el.dataset.path));
 }
+// the start screen comes back (every document closed): the files opened meanwhile are there
+async function refreshRecent() { try { renderRecent(await call("recent")); } catch (e) { /* the old list stays */ } }
 function applyTheme(t) {
-  document.documentElement.dataset.theme = t;
+  const root = document.documentElement;
+  root.classList.add("switching");               // all at once: some parts fade more slowly than others
+  root.dataset.theme = t;
+  void getComputedStyle(document.body).color;
+  requestAnimationFrame(() => root.classList.remove("switching"));
   $$("#themeSwitch button").forEach(b => b.classList.toggle("active", b.dataset.theme === t));
 }
 function setDocUI(has) {
@@ -184,6 +269,7 @@ function autoPanel() {
 
 // ---------------------------------------------------------------- document
 async function openPath(path) {
+  await closeEditor(true);
   if (!(await confirmDiscard())) return;
   await guarded(async () => openResult(await call("open_path", path)), "Apertura del documento…");
 }
@@ -191,7 +277,7 @@ async function openPath(path) {
 async function openResult(info) {
   while (info && info.needPassword) {
     const pw = await modal("Documento protetto", info.wrong ? "Password errata, riprova." : `“${info.path.split(/[\\/]/).pop()}” è protetto: scrivi la password per aprirlo.`,
-      [["Annulla", false, "ghost"], ["Apri", true, "primary"]], "");
+      [["Annulla", false, "ghost"], ["Apri", true, "primary"]], "", "password");
     if (!pw) return;
     busy("Apertura del documento…");
     try { info = await call("open_with_password", info.path, pw); } finally { busy(false); }
@@ -223,17 +309,19 @@ async function confirmDiscard() {
   if (!S.doc || !S.doc.dirty) return true;
   const r = await modal("Modifiche non salvate", `Vuoi salvare le modifiche a “${S.doc.name}”?`,
     [["Annulla", null, "ghost"], ["Non salvare", "discard", "ghost"], ["Salva", "save", "primary"]]);
-  if (r === "save") return !!(await save());
+  if (r === "save") return !!(await COMMANDS.save());      // (it asks what it has to: see suite.js)
   return r === "discard";
 }
 
 function loadDoc(info) {
   closeEditor(false); closePop();
+  if (S.modalDone) S.modalDone(null);       // a question about the document that was open (the text of a note…)
   S.docGen = (S.docGen || 0) + 1;
   if (reading) { reading.cancelled = true; call("cancel_analysis").catch(() => {}); }
   S.doc = info;
   S.inkCache = {};
   S.hits = []; S.hitIdx = -1;
+  $("#findCount").textContent = "";
   resetExtras();
   setDocUI(true);
   buildPages();
@@ -255,7 +343,7 @@ function loadDoc(info) {
 
 function updateInfo(info) {
   S.doc = info;
-  $("#docName").textContent = info.name;
+  $("#docName").textContent = info.name; $("#docName").title = info.path || info.name;
   $("#dirtyDot").hidden = !info.dirty;
   $("#btnUndo").disabled = !info.canUndo;
   $("#btnRedo").disabled = !info.canRedo;
@@ -268,10 +356,23 @@ async function afterChange(info) {
   info = info || await call("info");
   const rebuild = info.pages.length !== S.pages.length;
   updateInfo(info);
-  if (rebuild) { buildPages(); layoutPages(); return; }
+  if (rebuild) {
+    // pages added or removed: what was marked by page number is no longer there
+    const wrap = $("#pages"), top = wrap.scrollTop, cur = Math.min(Math.max(S.current, 0), info.pages.length - 1);
+    S.inkCache = {}; S.sel = null; S.multi = [];
+    buildPages();
+    wrap.scrollTop = top;
+    S.current = -1;
+    setCurrent(cur);
+    updateObjButtons(); updateMulti();
+    documentChanged(null);
+    return;
+  }
+  const moved = [];
   info.pages.forEach((p, i) => {
     const P = S.pages[i];
     if (P.v !== p.v || P.w !== p.w || P.h !== p.h) {
+      moved.push(i);
       P.v = p.v; P.w = p.w; P.h = p.h;
       P.dataV = -1;
       sizePage(P);
@@ -280,7 +381,29 @@ async function afterChange(info) {
       if (P.thumbVisible) loadThumb(P);
     }
   });
+  documentChanged(moved);
 }
+// after a change (pages: the numbers of those that changed, null = all of them): what the
+// panels, the search and the marks on the pages show follows the document
+function documentChanged(pages) {
+  const hit = i => !pages || pages.includes(i);
+  if (S.hits.length && (!pages || pages.length)) searchAgain();
+  if (S.sens.some(h => hit(h.page))) sensitiveAgain();
+  if (S.diffs.some(d => hit(d.page))) {
+    // the differences found are those of the page as it was
+    S.diffs = S.diffs.filter(d => !hit(d.page));
+    if (!S.diffs.length) $("#cmpList").innerHTML = `<p class="muted small">Il documento è cambiato: rifai il confronto per vedere le differenze.</p>`;
+    else $$("#cmpList .cmp-item").forEach(b => { if (hit(+b.dataset.page)) b.remove(); });
+    S.pages.forEach(drawOverlay);
+  }
+  refreshPanels();
+}
+const refreshPanels = debounce(() => {
+  if (!S.doc) return;
+  if (!$('[data-panel="comments"]').hidden) refreshComments();
+  if (!$('[data-panel="forms"]').hidden) refreshFieldList();
+  if (!$("#marks").hidden) loadMarks();
+}, 80);
 
 // ---------------------------------------------------------------- pages
 let pageObserver, thumbObserver, farObserver;
@@ -346,7 +469,12 @@ function sizePage(P) {
   return tw;
 }
 function layoutPages() {
-  S.pages.forEach(P => { sizePage(P); P.renderKey = null; });
+  // the marks over a page follow its new size at once; those of the pages out of sight are put
+  // away until they are drawn again: at the old size they would stick out and widen the area
+  S.pages.forEach(P => {
+    sizePage(P); P.renderKey = null;
+    if (P.visible && P.data) drawOverlay(P); else P.overlay.hidden = true;
+  });
   S.pages.filter(P => P.visible).forEach(P => loadPage(P));
   $("#zoomVal").textContent = Math.round(S.zoom * 100) + "%";
 }
@@ -365,6 +493,16 @@ async function pageImage(P, ratio, fmt) {
   return call("render", P.i, ratio, fmt);
 }
 function release(url) { if (url && url.startsWith("blob:")) URL.revokeObjectURL(url); }
+// the page may be gone meanwhile (undo of a new page) and the window not know yet: then it is no error
+function pageFailed(P, e) {
+  const v = P.v;
+  const say = () => {
+    if (stale(P) || P.v !== v) return;
+    if ($("#busy").hidden) toast(e.message, "err");
+    else setTimeout(say, 500);
+  };
+  setTimeout(say, 1200);
+}
 async function loadPage(P, force) {
   if (stale(P)) return;
   const k = `${P.v}@${S.zoom}`;
@@ -380,18 +518,19 @@ async function loadPage(P, force) {
         P.img.src = url;
         P.canvas = null;
       }
-    } catch (e) { if (!stale(P)) toast(e.message, "err"); }
+    } catch (e) { pageFailed(P, e); }
   }
   if (stale(P)) return;
   if (P.dataV !== P.v) {
     P.dataV = P.v;
     try {
       const d = await call("blocks", P.i);
+      if (stale(P)) return;                       // another document is open by now
       P.data = d;
       S.inkCache[P.i] = d.ink;
       drawOverlay(P);
       if (P.i === S.current) renderInkList();
-    } catch (e) { if (!stale(P)) toast(e.message, "err"); }
+    } catch (e) { pageFailed(P, e); }
   } else drawOverlay(P);
 }
 async function loadThumb(P) {
@@ -408,6 +547,7 @@ async function loadThumb(P) {
 function drawOverlay(P) {
   if (!P.data) return;
   const s = scale(), ov = P.overlay;
+  ov.hidden = false;
   $$(".gfx, .blk, .ink, .hit, .obj, .diff, .multi-box, .ruler, .guide", ov).forEach(n => n.remove());
   const frag = document.createDocumentFragment();
   drawGraphics(P, frag, s);
@@ -442,6 +582,7 @@ function drawOverlay(P) {
   });
   drawExtras(P, frag, s);
   ov.appendChild(frag);
+  if (S.pop && S.pop.P === P) positionPop();
   P.el.classList.toggle("show-ink", (P.data.ink || []).length > 0);
 }
 function box(b, s, pad = 0) {
@@ -451,7 +592,11 @@ function box(b, s, pad = 0) {
 
 // current page tracking
 $("#pages").addEventListener("scroll", debounce(() => {
+  if (S.goingTo) return;                    // on the way to a chosen page: the pages passed do not count
   const wrap = $("#pages"), mid = wrap.scrollTop + wrap.clientHeight / 2;
+  // arrived at the page chosen: it is the current one even if another is nearer to the middle
+  if (S.landed != null && Math.abs(wrap.scrollTop - S.landed) < 2) return;
+  S.landed = null;
   let best = 0, bd = Infinity;
   S.pages.forEach(P => {
     const c = P.el.offsetTop + P.el.offsetHeight / 2;
@@ -473,12 +618,36 @@ function setCurrent(i) {
     refreshHand();          // every page has its own handwriting
   }
 }
-function goToPage(i, y) {
+// the page chosen is reached, or the user takes over with the wheel or the mouse. The browser
+// may stop a smooth scroll half way (the pages were laid out again meanwhile): it is finished here
+function arrived(e) {
+  const to = S.goingTo;
+  S.goingTo = null;
+  if (!to || !S.pages.includes(to.P) || (e && e.type !== "scrollend")) return;
+  const wrap = $("#pages"), top = Math.max(0, Math.min(to.top(), wrap.scrollHeight - wrap.clientHeight));
+  if (Math.abs(wrap.scrollTop - top) > 2) wrap.scrollTo({ top, behavior: "instant" });
+  S.landed = top;
+}
+["wheel", "pointerdown", "scrollend"].forEach(ev => $("#pages").addEventListener(ev, arrived, { passive: true }));
+// at: a height of the page, or the box [x0, y0, x1, y1] to bring in sight
+function goToPage(i, at, instant) {
   const P = S.pages[i];
   if (!P) return;
   const wrap = $("#pages");
-  const top = P.el.offsetTop - 24 + (y ? y * scale() - wrap.clientHeight / 3 : 0);
-  wrap.scrollTo({ top, behavior: "smooth" });
+  const box = Array.isArray(at) ? at : null, y = box ? box[1] : at;
+  // on a page wider than the window the box may be off to one side
+  let left = wrap.scrollLeft;
+  if (box) {
+    const x0 = P.el.offsetLeft + box[0] * scale() - 30, x1 = P.el.offsetLeft + box[2] * scale() + 30;
+    if (x0 < left || x1 > left + wrap.clientWidth) left = x1 - x0 > wrap.clientWidth ? x0 : (x0 + x1 - wrap.clientWidth) / 2;
+  }
+  const top = () => P.el.offsetTop - 24 + (y ? y * scale() - wrap.clientHeight / 3 : 0);
+  S.landed = null;
+  const to = S.goingTo = { P, top };
+  setTimeout(() => { if (S.goingTo === to) arrived(); }, 1500);      // already there: no scroll, no end of it
+  // far away it jumps: gliding over hundreds of pages would draw every one of them first
+  if (Math.abs(i - S.current) > 3) instant = true;
+  wrap.scrollTo({ top: top(), left, behavior: instant ? "instant" : "smooth" });
   setCurrent(i);
 }
 
@@ -486,25 +655,38 @@ function goToPage(i, y) {
 function setZoom(z, anchor) {
   const wrap = $("#pages");
   const old = S.zoom;
-  z = Math.min(4, Math.max(0.25, z));
+  z = Math.min(4, Math.max(0.1, z));
   if (Math.abs(z - old) < 0.001) return;
+  if (!S.pages.length) { S.zoom = z; $("#zoomVal").textContent = Math.round(z * 100) + "%"; return; }
   const ax = anchor ? anchor.x : wrap.clientWidth / 2, ay = anchor ? anchor.y : wrap.clientHeight / 2;
-  const fx = (wrap.scrollLeft + ax) / old, fy = (wrap.scrollTop + ay) / old;
+  // the point under the mouse (or in the middle) stays there: it is a point of a page, since
+  // the space around the pages does not grow with them
+  const X = wrap.scrollLeft + ax, Y = wrap.scrollTop + ay;
+  const P = S.pages.find(p => p.el.offsetTop + p.el.offsetHeight + 28 >= Y) || S.pages[S.pages.length - 1];
+  const fx = (X - P.el.offsetLeft) / P.el.offsetWidth, fy = (Y - P.el.offsetTop) / P.el.offsetHeight;
   S.zoom = z;
+  S.landed = null;
   S.autoFit = false;
   closeEditor(true); closePop();
   layoutPages();
-  wrap.scrollLeft = fx * z - ax;
-  wrap.scrollTop = fy * z - ay;
+  wrap.scrollLeft = P.el.offsetLeft + fx * P.el.offsetWidth - ax;
+  wrap.scrollTop = P.el.offsetTop + fy * P.el.offsetHeight - ay;
 }
 function zoomFit() {
   if (!S.pages.length) return;
-  const w = $("#pages").clientWidth - 90;
+  const wrap = $("#pages"), w = wrap.clientWidth - 90;
   const maxW = Math.max(...S.pages.map(P => P.w));
-  S.zoom = Math.min(2, Math.max(0.3, w / (maxW * PT)));
+  // the page being read stays where it is, whatever its new size
+  const el = (S.pages[S.current] || S.pages[0]).el;
+  const at = (wrap.scrollTop - el.offsetTop) / (el.offsetHeight || 1);
+  S.zoom = Math.min(2, Math.max(0.1, w / (maxW * PT)));      // a poster (A0) fits too
   S.autoFit = true;
   layoutPages();
+  if (at >= 0) wrap.scrollTop = el.offsetTop + at * el.offsetHeight;
+  else wrap.scrollTop = S.current ? el.offsetTop - 24 : 0;
 }
+// Ctrl + wheel is the zoom of the pages, never of the whole window
+document.addEventListener("wheel", e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 $("#pages").addEventListener("wheel", e => {
   if (!e.ctrlKey || !S.doc) return;
   e.preventDefault();
@@ -553,12 +735,16 @@ function bindOverlay(P) {
     if (S.suppressClick && Date.now() - S.suppressClick < 500) return;     // the end of a drag
     if (S.editing) { applyEditor(); return; }
     if (S.pop) { closePop(); return; }
-    setCurrent(P.i);
+    if (!S.goingTo) setCurrent(P.i);               // a followed link is already leading to its page
     const pt = pagePoint(P, e);
     if (S.tool === "edit") {
       const blk = e.target.closest(".blk"), ink = e.target.closest(".ink");
       if (ink) return openInk(P, (P.data.ink || []).find(l => l.id === +ink.dataset.id), ink);
-      if (blk) return startEdit(P, P.data.blocks.find(b => b.id === +blk.dataset.id), e);
+      const b = blk && P.data.blocks.find(b => b.id === +blk.dataset.id);
+      if (b && b.fixed) return toast(b.fixed);
+      if (b) return startEdit(P, b, e);
+      if ((P.data.turned || []).some(r => pt.x >= r[0] && pt.x <= r[2] && pt.y >= r[1] && pt.y <= r[3]))
+        toast("Questo testo è scritto di traverso: per modificarlo ruota la pagina finché è diritto.");
     } else if (S.tool === "text") {
       startNewText(P, pt);
     } else if (toolClick(P, e, pt)) {
@@ -599,16 +785,18 @@ function startRect(P, e, done) {
   r.className = "sel-rect";
   P.overlay.appendChild(r);
   let b = a;
+  const quit = onEscape(() => { stop(); r.remove(); });
+  const stop = () => { quit(); window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
   const move = ev => {
-    b = pagePoint(P, ev);
+    b = inPage(P, pagePoint(P, ev));
     Object.assign(r.style, box([Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)], s));
   };
   const up = async () => {
-    window.removeEventListener("mousemove", move);
-    window.removeEventListener("mouseup", up);
+    stop();
     r.remove();
     const rect = [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)];
-    if (rect[2] - rect[0] < 3 || rect[3] - rect[1] < 3) return;
+    if (rect[2] - rect[0] < 3 && rect[3] - rect[1] < 3) return;
+    if (flatRect(rect)) return;
     await done(rect);
   };
   window.addEventListener("mousemove", move);
@@ -665,7 +853,7 @@ function startNewText(P, pt) {
   ed.contentEditable = "plaintext-only";
   ed.spellcheck = false;
   Object.assign(ed.style, {
-    left: pt.x * s + "px", top: pt.y * s + "px", minWidth: "40px", maxWidth: (P.w - pt.x - 10) * s + "px",
+    left: pt.x * s + "px", top: pt.y * s + "px", minWidth: Math.max(4, Math.min(40, (P.w - pt.x - 10) * s)) + "px", maxWidth: Math.max(4, (P.w - pt.x - 10) * s) + "px",
     fontFamily: `'${st.family}'`, fontSize: st.size * s + "px", lineHeight: st.size * 1.25 * s + "px",
     color: st.color, fontWeight: st.bold ? 700 : 400, fontStyle: st.italic ? "italic" : "normal",
     background: "transparent",
@@ -675,6 +863,22 @@ function startNewText(P, pt) {
   ed.focus();
   openEditBar({ css: st.family, size: st.size, color: st.color, bold: st.bold, italic: st.italic, align: "left" }, true);
   ed.addEventListener("keydown", editorKeys);
+  ed.addEventListener("input", fitNewText);
+}
+// near the edge of the page a word too long for the room left begins further left, as it will be written
+function fitNewText() {
+  const E = S.editing;
+  if (!E || E.kind !== "new") return;
+  const s = scale(), ed = E.ed, end = (E.P.w - 10) * s;
+  ed.style.left = E.pt.x * s + "px";
+  ed.style.maxWidth = Math.max(4, end - E.pt.x * s) + "px";
+  ed.style.wordWrap = "normal";
+  const over = ed.scrollWidth - ed.clientWidth;
+  ed.style.wordWrap = "";
+  if (over < 1) return;
+  const left = Math.max(Math.min(10, E.pt.x) * s, E.pt.x * s - over - 1);
+  ed.style.left = left + "px";
+  ed.style.maxWidth = end - left + "px";
 }
 function placeCaret(ed, ev) {
   try {
@@ -688,11 +892,15 @@ function placeCaret(ed, ev) {
 function editorKeys(e) {
   if (e.key === "Escape") { e.preventDefault(); closeEditor(false); }
   else if (e.key === "Enter" && e.ctrlKey) { e.preventDefault(); applyEditor(); }
+  if (e.ctrlKey && ["n", "w", "tab"].includes(e.key.toLowerCase())) return;       // of the window, not of the text
   e.stopPropagation();
 }
 function openEditBar(b, isNew) {
   const bar = $("#editBar");
   bar.hidden = false;
+  // a new text has no original font to keep
+  const orig = $('#ebFont option[value="Originale"]');
+  if (orig) orig.hidden = orig.disabled = !!isNew;
   $("#ebFont").value = isNew ? b.css : "Originale";
   $("#ebSize").value = b.size;
   $("#ebColor").value = toHex(b.color);
@@ -708,6 +916,7 @@ function positionEditBar() {
   const bw = bar.offsetWidth, bh = bar.offsetHeight;
   let top = r.top - bh - 12;
   if (top < 100) top = r.bottom + 12;
+  top = Math.max(100, Math.min(top, window.innerHeight - bh - 34));       // scrolled away: at the edge of the pages
   let left = Math.min(Math.max(r.left, 12), window.innerWidth - bw - 12);
   bar.style.top = top + "px"; bar.style.left = left + "px";
 }
@@ -726,6 +935,7 @@ function editStyle(key, value, css) {
   if (E.kind === "new") {
     const map = { family: "family", size: "size", color: "color", bold: "bold", italic: "italic" };
     if (map[key]) S.newStyle[map[key]] = value;
+    fitNewText();
   }
   positionEditBar();
   E.ed.focus();
@@ -737,7 +947,7 @@ $("#ebFont").onchange = e => {
 };
 $("#ebSize").oninput = e => {
   const v = parseFloat(e.target.value);
-  if (!v || !S.editing) return;
+  if (!(v >= 1 && v <= 400) || !S.editing) return;
   const s = scale(), E = S.editing;
   const ratio = E.b ? (E.b.nlines > 1 ? E.b.lineHeight / E.b.size : 1.18) : 1.25;
   editStyle("size", v, { fontSize: v * s + "px", lineHeight: v * ratio * s + "px" });
@@ -768,6 +978,15 @@ function closeEditor(apply) {
   $("#editBar").hidden = true;
   $$(".blk", E.P.overlay).forEach(n => n.style.visibility = "");
 }
+// "Annulla" while writing takes back what is being written, not the change made before it
+function dropTyped() {
+  const E = S.editing;
+  if (!E) return false;
+  const text = E.ed.innerText.replace(/\u00a0/g, " ").trim();
+  if (text === (E.kind === "edit" ? E.b.text.trim() : "")) return false;
+  closeEditor(false);
+  return true;
+}
 async function applyEditor() {
   const E = S.editing;
   if (!E) return;
@@ -788,13 +1007,13 @@ async function applyEditor() {
     setTimeout(restore, 120);
   } else {
     if (!text.trim()) return restore();
-    const st = { ...S.newStyle };
+    const st = { ...S.newStyle, align: E.style.align };
     await guarded(async () => { await call("add_text", E.P.i, E.pt.x, E.pt.y, text, st); await afterChange(); toast("Testo aggiunto", "ok"); });
     setTimeout(restore, 120);
   }
 }
 document.addEventListener("mousedown", e => {
-  if (S.editing && !e.target.closest(".editor, #editBar, .modal")) {
+  if (S.editing && !e.target.closest(".editor, #editBar, .modal, .ctx-menu")) {
     if (e.target.closest(".page")) return; // handled by overlay click
     applyEditor();
   }
@@ -803,13 +1022,20 @@ document.addEventListener("mousedown", e => {
 // ---------------------------------------------------------------- handwriting popover
 function positionPop() {
   if (!S.pop || !S.pop.anchor) return;
-  const pop = $("#inkPop"), r = S.pop.anchor.getBoundingClientRect();
-  const h = pop.offsetHeight, w = pop.offsetWidth;
+  // the page was drawn again: the line has a new element
+  if (!S.pop.anchor.isConnected && S.pop.line) S.pop.anchor = $(`.ink[data-id="${S.pop.line.id}"]`, S.pop.P.overlay) || S.pop.anchor;
+  const pop = $("#inkPop"), h = pop.offsetHeight, w = pop.offsetWidth;
+  // (a line that is no longer there: it stays where it is, inside the window)
+  const now = pop.getBoundingClientRect(), r = S.pop.anchor.isConnected ? S.pop.anchor.getBoundingClientRect() : { left: now.left, bottom: now.top - 10, top: now.top };
   let top = r.bottom + 10;
-  if (top + h > window.innerHeight - 30) top = Math.max(100, r.top - h - 10);
+  if (S.pop.anchor.isConnected && top + h > window.innerHeight - 30) top = r.top - h - 10;
+  top = Math.max(56, Math.min(top, window.innerHeight - h - 30));
   pop.style.top = top + "px";
   pop.style.left = Math.min(Math.max(r.left, 12), window.innerWidth - w - 12) + "px";
+  placeToasts();
 }
+// its pictures arrive later and make it taller: it must not leave the window
+if (window.ResizeObserver) new ResizeObserver(positionPop).observe($("#inkPop"));
 function closePop() {
   if (!S.pop) return;
   // give the keyboard back to the page, so the shortcuts work again
@@ -817,6 +1043,7 @@ function closePop() {
   if (S.pop.temp) S.pop.temp.remove();
   S.pop = null;
   $("#inkPop").hidden = true;
+  placeToasts();
 }
 async function openInk(P, line, anchor) {
   if (!line) return;
@@ -974,14 +1201,16 @@ $("#inkApply").onclick = async () => {
   if (p.kind === "new" && !text) return closePop();
   closePop();
   await guarded(async () => {
-    if (p.kind === "ink") await call("edit_ink", p.P.i, p.line.id, text, color);
+    let r = null;
+    if (p.kind === "ink") r = await call("edit_ink", p.P.i, p.line.id, text, color);
     else await call("add_hand", p.P.i, p.pt.x, p.pt.y, text, S.handHeight, color, +$("#newStyle").value || null);
     await afterChange();
-    toast(p.kind === "ink" ? "Testo riscritto con le lettere della sua scrittura" : "Testo inserito", "ok");
+    if (r && r.over) toast("Il testo nuovo è più lungo dello spazio e finisce sopra la scritta accanto: togli prima quella, oppure annulla con Ctrl+Z.", "warn");
+    else toast(p.kind !== "ink" ? "Testo inserito" : text ? "Testo riscritto con le lettere della sua scrittura" : "Scritta cancellata", "ok");
   }, "Composizione della calligrafia…");
 };
 document.addEventListener("mousedown", e => {
-  if (S.pop && !e.target.closest("#inkPop, .ink, .page, .modal")) closePop();
+  if (S.pop && !e.target.closest("#inkPop, .ink, .page, .modal, .ctx-menu")) closePop();
 });
 $$("#inkKind button").forEach(b => b.onclick = async () => {
   const p = S.pop;
@@ -1011,7 +1240,7 @@ function renderInkList() {
   $("#inkPageLabel").textContent = S.doc ? `· pagina ${S.current + 1}` : "";
   const ink = S.inkCache[S.current] || [];
   if (!S.doc || !ink.length) {
-    list.innerHTML = `<div class="empty">${S.doc && (S.doc.analyzed || []).includes(S.current) ? "Nessuna scrittura a mano trovata in questa pagina." :
+    list.innerHTML = `<div class="empty">${S.doc && (S.doc.analyzed || []).includes(S.current) ? "Nessuna scritta da leggere trovata in questa pagina." :
       "Nessuna analisi per questa pagina.<br>Premi <b>Analizza pagina</b> per leggere la scrittura a mano."}</div>`;
     return;
   }
@@ -1054,7 +1283,7 @@ function highlightInkItem(id) {
 function flashInk(page, id) {
   const l = (S.inkCache[page] || []).find(x => x.id === id);
   if (!l) return;
-  goToPage(page, l.bbox[1]);
+  goToPage(page, l.bbox);
   const el = $(`.ink[data-id="${id}"]`, S.pages[page].overlay);
   if (el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
 }
@@ -1120,7 +1349,7 @@ async function analyze(all) {
       const doubt = all.filter(isDoubt).length, printed = all.filter(l => l.kind === "print").length;
       const unread = all.filter(l => l.source === "unread").length;
       const writers = pageStyles(S.current).filter(st => st.kind === "hand").length;
-      toast(`Ho letto ${found - unread} righe${writers > 1 ? ` di ${writers} scritture a mano diverse` : ""}${printed ? `, ${printed} stampate` : ""}${doubt ? `, ${doubt} da verificare` : ""}${unread ? `; ${unread} non riesco a leggerle (in arancione): scrivi tu cosa c'è` : ""}.`, "ok");
+      toast(`Ho letto ${plural(found - unread, "riga", "righe")}${writers > 1 ? ` di ${writers} scritture a mano diverse` : ""}${printed ? `, ${plural(printed, "stampata", "stampate")}` : ""}${doubt ? `, ${doubt} da verificare` : ""}${unread ? `; ${unread === 1 ? "1 non riesco a leggerla" : `${unread} non riesco a leggerle`} (in arancione): scrivi tu cosa c'è` : ""}.`, "ok");
       if (S.tool !== "edit") setTool("edit");
       $$("#tabs button")[0].click();
     }
@@ -1145,7 +1374,7 @@ function applyHand(info, page) {
   S.handInk = h.ink;
   $("#inkSwatch").style.background = h.ink;
   $("#handMeta").textContent = h.glyphs.length
-    ? `${h.glyphs.length} caratteri appresi${h.words ? ` da ${h.words} parole` : ""}${h.manual ? ` · ${h.manual} segnati da te` : ""}`
+    ? `${plural(h.glyphs.length, "carattere appreso", "caratteri appresi")}${h.words ? ` da ${plural(h.words, "parola", "parole")}` : ""}${h.manual ? ` · ${plural(h.manual, "segnato", "segnati")} da te` : ""}`
     : "Nessuna lettera appresa";
   const lo = $("#styleLoaded");
   lo.hidden = !h.loadedName;
@@ -1153,7 +1382,7 @@ function applyHand(info, page) {
     lo.innerHTML = `<svg><use href="#i-pen"/></svg><span>Usa anche “<b>${esc(h.loadedName)}</b>” per le lettere mancanti</span><button title="Smetti di usarla su questa pagina">Togli</button>`;
     $("button", lo).onclick = () => applyStyle(null);
   }
-  $("#glyphs").innerHTML = h.glyphs.map(g => `<div class="glyph${g.manual ? " manual" : ""}${g.loaded ? " loaded" : ""}" data-char="${esc(g.char)}" title="“${esc(g.char)}” · ${g.count} esempi${g.manual ? `, ${g.manual} segnati da te` : ""}${g.loaded ? " (dalla calligrafia ricordata)" : ""}"><img src="${g.img}"><span>${esc(g.char)}</span></div>`).join("");
+  $("#glyphs").innerHTML = h.glyphs.map(g => `<div class="glyph${g.manual ? " manual" : ""}${g.loaded ? " loaded" : ""}" data-char="${esc(g.char)}" title="“${esc(g.char)}” · ${plural(g.count, "esempio", "esempi")}${g.manual ? `, ${plural(g.manual, "segnato", "segnati")} da te` : ""}${g.loaded ? " (dalla calligrafia ricordata)" : ""}"><img src="${g.img}"><span>${esc(g.char)}</span></div>`).join("");
   $$("#glyphs .glyph").forEach(el => el.onclick = () => openGlyph(el.dataset.char));
 }
 async function refreshHand(sid) {
@@ -1178,7 +1407,7 @@ function renderSuspects(sus) {
     <div class="kind-hint-actions"><button class="btn sm" data-a="show">Mostra</button><button class="btn sm primary" data-a="sep">Separa</button><button class="btn sm ghost" data-a="keep">Vanno bene così</button></div>`;
   box.hidden = false;
   const page = S.current;
-  $('[data-a="show"]', box).onclick = () => { const P = S.pages[page]; ids.forEach(id => { const el = $(`.ink[data-id="${id}"]`, P.overlay); if (el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); } }); const l = (P.data.ink || []).find(x => x.id === ids[0]); if (l) goToPage(page, l.bbox[1]); };
+  $('[data-a="show"]', box).onclick = () => { const P = S.pages[page]; ids.forEach(id => { const el = $(`.ink[data-id="${id}"]`, P.overlay); if (el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); } }); const l = ((P.data && P.data.ink) || S.inkCache[page] || []).find(x => x.id === ids[0]); if (l) goToPage(page, l.bbox[1]); };
   $('[data-a="sep"]', box).onclick = () => guarded(async () => { const r = await call("separate_lines", page, ids, kind); applyInkResult(page, r); toast(kind === "print" ? "Righe spostate nello stampato: non insegnano più lettere alla scrittura a mano" : "Righe spostate in una scrittura a mano", "ok"); });
   $('[data-a="keep"]', box).onclick = () => guarded(async () => { const r = await call("keep_lines", page, ids); applyHand(r, page); });
 }
@@ -1190,7 +1419,7 @@ function renderWritings(styles, selected) {
     return;
   }
   box.innerHTML = styles.map(st => `<button class="wchip${st.id === selected ? " active" : ""}" data-id="${st.id}" style="--c:${st.color}"
-    title="${st.kind === "print" ? "Testo stampato" : "Scritto a mano"} · ${st.lines} righe · ${st.glyphs} caratteri"><i></i>${esc(st.name)}<small>${st.lines}</small></button>`).join("");
+    title="${st.kind === "print" ? "Testo stampato" : "Scritto a mano"} · ${plural(st.lines, "riga", "righe")} · ${plural(st.glyphs, "carattere", "caratteri")}"><i></i>${esc(st.name)}<small>${st.lines}</small></button>`).join("");
   $$(".wchip", box).forEach(b => {
     b.onclick = () => { S.style = +b.dataset.id; refreshHand(S.style); };
     // drag a writing onto another: they are the same person
@@ -1224,7 +1453,7 @@ async function applyStyle(name) {
 }
 function renderStyles(list) {
   const box = $("#styleList");
-  box.innerHTML = list.length ? list.map(st => `<div class="style-item"><span>${esc(st.name)}</span><small>${st.chars} caratteri</small>
+  box.innerHTML = list.length ? list.map(st => `<div class="style-item"><span>${esc(st.name)}</span><small>${plural(st.chars, "carattere", "caratteri")}</small>
     <button class="icon-btn danger" data-name="${esc(st.name)}" title="Dimentica questa calligrafia"><svg><use href="#i-trash"/></svg></button></div>`).join("")
     : `<p class="muted small">Nessuna calligrafia ricordata.</p>`;
   $$("button", box).forEach(b => b.onclick = async () => {
@@ -1297,7 +1526,7 @@ function drawLetters() {
     wrap.appendChild(b);
   });
   const done = L.segs.filter(x => x.char).length;
-  $("#lettersCount").textContent = `${done} di ${L.segs.length} riquadri con un carattere`;
+  $("#lettersCount").textContent = `${done} di ${plural(L.segs.length, "riquadro", "riquadri")} con un carattere`;
   if (document.activeElement !== $("#lettersSeq")) $("#lettersSeq").value = L.segs.map(x => x.char || "?").join("");
   const sel = $(".lbox.sel", wrap);
   if (sel) sel.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -1315,6 +1544,7 @@ $("#lettersCanvas").addEventListener("mousedown", e => {
     const i = +boxEl.dataset.i, left = handle.classList.contains("l"), sg = L.segs[i];
     L.sel = i;
     const move = ev => {
+      if (!L.data) return up();                   // closed (Esc) with the button still down
       const x = lettersPoint(ev);
       if (left) sg.x0 = Math.min(Math.max(x, i > 0 ? L.segs[i - 1].x0 + minW : L.data.rect[0]), sg.x1 - minW);
       else sg.x1 = Math.max(Math.min(x, i < L.segs.length - 1 ? L.segs[i + 1].x1 - minW : L.data.rect[2]), sg.x0 + minW);
@@ -1337,22 +1567,29 @@ $("#lettersCanvas").addEventListener("mousedown", e => {
   L.segs.sort((p, q) => p.x0 - q.x0);
   L.sel = L.segs.indexOf(sg);
   const move = ev => {
+    if (!L.data) return up();
     const x = lettersPoint(ev);
     sg.x0 = Math.min(a, x); sg.x1 = Math.max(a, x, sg.x0 + minW);
     L.segs.sort((p, q) => p.x0 - q.x0);
     L.sel = L.segs.indexOf(sg);
     drawLetters();
   };
-  const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+  const up = () => {
+    window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up);
+    if (L.data && sg.x1 - sg.x0 <= minW * 1.01) {          // a click, not a drag: no box, the choice goes
+      L.segs.splice(L.segs.indexOf(sg), 1);
+      L.sel = -1;
+      drawLetters();
+    }
+  };
   window.addEventListener("mousemove", move);
   window.addEventListener("mouseup", up);
   drawLetters();
 });
 document.addEventListener("keydown", e => {
-  if ($("#lettersModal").hidden) return;
+  if ($("#lettersModal").hidden || !$("#modal").hidden) return;       // a question over it has the keys
   if (e.target === $("#lettersSeq")) return;
   e.stopPropagation();
-  if (e.key === "Escape") { e.preventDefault(); return cmd("lettersClose"); }
   if (e.key === "Enter") { e.preventDefault(); return cmd("lettersSave"); }
   if (!L.segs.length) return;
   if (e.key === "ArrowRight" || e.key === "Tab") { e.preventDefault(); L.sel = Math.min(L.sel + 1, L.segs.length - 1); return drawLetters(); }
@@ -1360,7 +1597,7 @@ document.addEventListener("keydown", e => {
   if (L.sel < 0) return;
   if (e.key === "Delete") { e.preventDefault(); return cmd("letterDelete"); }
   if (e.key === "Backspace") { e.preventDefault(); L.segs[L.sel].char = ""; L.sel = Math.max(L.sel - 1, 0); return drawLetters(); }
-  if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.altKey) {
+  if (e.key.length === 1 && e.key !== " " && (!e.ctrlKey && !e.altKey || e.getModifierState("AltGraph"))) {      // AltGr writes @ # € [ ]
     e.preventDefault();
     L.segs[L.sel].char = e.key;
     if (L.sel < L.segs.length - 1) L.sel++;
@@ -1369,7 +1606,7 @@ document.addEventListener("keydown", e => {
 }, true);
 $("#lettersSeq").addEventListener("input", e => {
   const chars = [...e.target.value.replace(/\s/g, "")];
-  L.segs.forEach((sg, i) => { sg.char = chars[i] && chars[i] !== "?" ? chars[i] : ""; });
+  L.segs.forEach((sg, i) => { sg.char = chars[i] && (chars[i] !== "?" || sg.char === "?") ? chars[i] : ""; });
   drawLetters();
 });
 $("#lettersSeq").addEventListener("keydown", e => {
@@ -1412,7 +1649,7 @@ const LETTER_COMMANDS = {
     if (!marked.length) return toast("Scrivi almeno un carattere in un riquadro.", "warn");
     const missing = L.segs.length - marked.length;
     if (missing) {
-      const ok = await modal("Riquadri senza carattere", `${missing} riquadri non hanno un carattere e verranno ignorati. Continuare?`,
+      const ok = await modal("Riquadri senza carattere", `${missing === 1 ? "1 riquadro non ha un carattere e verrà ignorato" : `${missing} riquadri non hanno un carattere e verranno ignorati`}. Continuare?`,
         [["Torna indietro", false, "ghost"], ["Salva comunque", true, "primary"]]);
       if (!ok) return;
     }
@@ -1424,7 +1661,7 @@ const LETTER_COMMANDS = {
       applyInkResult(page, r);
       updateLearning(r.stats);
       renderInkList();
-      toast(`Salvate ${r.stored} lettere e numeri nella calligrafia della pagina ${page + 1}.`, "ok");
+      toast(`${r.stored === 1 ? "Salvato 1 carattere" : `Salvati ${r.stored} caratteri`} nella calligrafia della pagina ${page + 1}.`, "ok");
     });
   },
 };
@@ -1459,7 +1696,7 @@ async function checkUpdate(manual) {
       if (!manual) toast(`È disponibile Calamo ${u.version}.`, "", { label: "Scarica", run: () => call("open_release_page") });
     }
   } catch (e) {
-    if (manual) st.textContent = "Impossibile contattare GitHub: " + e.message.slice(0, 80);
+    if (manual) st.textContent = "Non riesco a cercare gli aggiornamenti. " + e.message;
   }
 }
 async function restartToUpdate() {
@@ -1468,14 +1705,27 @@ async function restartToUpdate() {
 
 // ---------------------------------------------------------------- search
 const runSearch = debounce(async () => {
-  const term = $("#findInput").value;
-  try {
-    S.hits = term ? await call("search", term) : [];
-  } catch (e) { S.hits = []; }
+  const term = $("#findInput").value, doc = S.docGen;
+  let hits = [];
+  try { hits = term && S.doc ? await call("search", term) : []; } catch (e) { /* none */ }
+  if (doc !== S.docGen || $("#findbar").hidden || term !== $("#findInput").value) return;    // meanwhile the document or the word changed
+  S.hits = hits;
   S.hitIdx = S.hits.length ? 0 : -1;
   $("#findCount").textContent = term ? (S.hits.length ? `1 di ${S.hits.length}` : "0") : "";
   S.pages.forEach(drawOverlay);
   if (S.hits.length) goToHit();
+}, 250);
+// the same search on a document that changed (or on the one of another tab): the page stays where it is
+const searchAgain = debounce(async () => {
+  const term = $("#findInput").value, doc = S.docGen;
+  if (!term || !S.doc || $("#findbar").hidden) return;
+  let hits = [];
+  try { hits = await call("search", term); } catch (e) { /* none */ }
+  if (doc !== S.docGen || $("#findbar").hidden || term !== $("#findInput").value) return;
+  S.hits = hits;
+  S.hitIdx = hits.length ? Math.min(Math.max(S.hitIdx, 0), hits.length - 1) : -1;
+  $("#findCount").textContent = hits.length ? `${S.hitIdx + 1} di ${hits.length}` : "0";
+  S.pages.forEach(drawOverlay);
 }, 250);
 function goToHit() {
   const h = S.hits[S.hitIdx];
@@ -1483,7 +1733,7 @@ function goToHit() {
   $("#findCount").textContent = `${S.hitIdx + 1} di ${S.hits.length}${h.fuzzy ? " · simile" : ""}`;
   $("#findCount").title = h.fuzzy ? "Parola scritta a mano quasi uguale a quella cercata (la lettura può contenere errori)" : "";
   S.pages.forEach(drawOverlay);
-  goToPage(h.page, h.bbox[1]);
+  goToPage(h.page, h.bbox);
 }
 $("#findInput").addEventListener("input", runSearch);
 $("#findInput").addEventListener("keydown", e => {
@@ -1491,18 +1741,40 @@ $("#findInput").addEventListener("keydown", e => {
   if (e.key === "Escape") cmd("findClose");
   e.stopPropagation();
 });
-$("#replaceInput").addEventListener("keydown", e => { if (e.key === "Escape") cmd("findClose"); e.stopPropagation(); });
+$("#replaceInput").addEventListener("keydown", e => {
+  if (e.key === "Escape") cmd("findClose");
+  if (e.key === "Enter") { e.preventDefault(); cmd("replaceAll"); }
+  e.stopPropagation();
+});
 
 // ---------------------------------------------------------------- commands
 async function save() {
   await commitPending();
   return guarded(async () => {
-    const info = await call("save");
+    let info = await call("save");
+    if (info && info.changedOutside) {
+      busy(false);
+      const r = await modal("Il file è cambiato", `Un altro programma ha modificato “${S.doc.name}” dopo che l'hai aperto. Se lo salvi qui, quelle modifiche si perdono.`,
+        [["Annulla", null, "ghost"], ["Sovrascrivi", "over", "ghost"], ["Salva una copia…", "copy", "primary"]]);
+      if (!r) return null;
+      if (r === "copy") return saveAs();
+      busy("Salvataggio…");
+      info = await call("save", true);
+    }
     if (!info) return null;
     updateInfo(info);
     toast("Documento salvato", "ok");
     return info;
   }, "Salvataggio…");
+}
+async function saveAs() {
+  $("#exportMenu").hidden = true;
+  await commitPending();
+  return guarded(async () => {
+    const info = await call("save_as");
+    if (info) { updateInfo(info); toast("Copia salvata", "ok"); }
+    return info;
+  });
 }
 // scanned pages read on the way (an export reads them first): show what was read
 function pagesRead() {
@@ -1512,31 +1784,31 @@ function pagesRead() {
 async function doExport(kind) {
   $("#exportMenu").hidden = true;
   await commitPending();
-  try {
+  await guarded(async () => {
     const r = await call(kind === "docx" ? "export_docx" : "export_xlsx");
-    busy(false);
     if (!r) return;
     pagesRead();
-    const extra = kind === "xlsx" ? ` (${r.sheets} fogli)` : "";
+    const extra = kind === "xlsx" ? ` (${plural(r.sheets, "foglio", "fogli")})` : "";
+    if (kind === "xlsx" && !r.sheets) return toast(`In questo documento non c'è testo da mettere in un foglio: “${r.name}” è vuoto.`, "warn");
     toast(`Esportato “${r.name}”${extra}`, "ok", { label: "Apri", run: () => call("reveal", r.path) });
-  } catch (e) { busy(false); toast(e.message, "err"); }
+  }, `Esportazione in ${kind === "docx" ? "Word" : "Excel"}…`);
 }
 
 const COMMANDS = {
   togglePanel: () => setPanel(document.body.classList.contains("panel-closed"), true),
   open: openDialog, newDoc,
   save: () => save(),
-  saveAs: async () => { $("#exportMenu").hidden = true; await commitPending(); await guarded(async () => { const i = await call("save_as"); if (i) { updateInfo(i); toast("Copia salvata", "ok"); } }); },
-  undo: () => guarded(async () => { closeEditor(false); afterChange(await call("undo")); }),
-  redo: () => guarded(async () => { closeEditor(false); afterChange(await call("redo")); }),
+  saveAs: () => saveAs(),
+  undo: () => guarded(async () => { if (dropTyped()) return; closeEditor(false); closePop(); S.sel = null; S.multi = []; await afterChange(await call("undo")); updateObjButtons(); updateMulti(); }),
+  redo: () => guarded(async () => { closeEditor(false); closePop(); S.sel = null; S.multi = []; await afterChange(await call("redo")); updateObjButtons(); updateMulti(); }),
   zoomIn: () => setZoom(S.zoom * 1.2), zoomOut: () => setZoom(S.zoom / 1.2), zoomFit,
-  find: () => { $("#findbar").hidden = false; $("#findInput").focus(); $("#findInput").select(); },
+  find: () => { const was = $("#findbar").hidden; $("#findbar").hidden = false; $("#findInput").focus(); $("#findInput").select(); if (was && $("#findInput").value) searchAgain(); },
   findNext: () => { if (S.hits.length) { S.hitIdx = (S.hitIdx + 1) % S.hits.length; goToHit(); } },
   findPrev: () => { if (S.hits.length) { S.hitIdx = (S.hitIdx - 1 + S.hits.length) % S.hits.length; goToHit(); } },
-  findClose: () => { $("#findbar").hidden = true; document.activeElement && document.activeElement.blur(); S.hits = []; S.pages.forEach(drawOverlay); },
+  findClose: () => { $("#findbar").hidden = true; document.activeElement && document.activeElement.blur(); S.hits = []; S.hitIdx = -1; $("#findCount").textContent = ""; S.pages.forEach(drawOverlay); },
   replaceAll: () => guarded(async () => {
     const term = $("#findInput").value, repl = $("#replaceInput").value;
-    if (!term) return;
+    if (!term) { $("#findInput").focus(); return toast("Scrivi prima il testo da trovare.", "warn"); }
     const r = await call("replace_all", term, repl);
     await afterChange(r.info);
     toast(r.count ? (r.count === 1 ? "Sostituita 1 occorrenza" : `Sostituite ${r.count} occorrenze`) : "Nessuna occorrenza nel testo digitale", r.count ? "ok" : "");
@@ -1548,6 +1820,7 @@ const COMMANDS = {
   rotatePage: () => guarded(async () => afterChange(await call("rotate_page", S.current))),
   insertPage: () => guarded(async () => { await afterChange(await call("insert_blank", S.current)); goToPage(S.current + 1); }),
   deletePage: async () => {
+    if (S.pages.length <= 1) return toast("Il documento deve avere almeno una pagina.", "warn");
     const ok = await modal("Eliminare la pagina?", `La pagina ${S.current + 1} verrà rimossa. Puoi annullare con Ctrl+Z.`, [["Annulla", false, "ghost"], ["Elimina", true, "primary"]]);
     if (ok) guarded(async () => afterChange(await call("delete_page", S.current)));
   },
@@ -1585,7 +1858,7 @@ const COMMANDS = {
     const menu = $("#styleMenu");
     if (!menu.hidden) { menu.hidden = true; return; }
     const list = await call("styles").catch(() => []);
-    menu.innerHTML = list.length ? list.map(st => `<button data-name="${esc(st.name)}"><svg><use href="#i-pen"/></svg><div><b>${esc(st.name)}</b><small>${st.chars} caratteri</small></div></button>`).join("")
+    menu.innerHTML = list.length ? list.map(st => `<button data-name="${esc(st.name)}"><svg><use href="#i-pen"/></svg><div><b>${esc(st.name)}</b><small>${plural(st.chars, "carattere", "caratteri")}</small></div></button>`).join("")
       : `<div class="empty">Nessuna calligrafia ricordata.<br>Usa <b>Ricorda…</b> su una pagina già letta.</div>`;
     $$("button", menu).forEach(b => b.onclick = () => { menu.hidden = true; applyStyle(b.dataset.name); });
     menu.hidden = false;
@@ -1595,7 +1868,13 @@ const COMMANDS = {
     if (ok) guarded(async () => updateLearning(await call("reset_learning")));
   },
 };
-function cmd(name) { const f = COMMANDS[name]; if (f) f(); }
+function cmd(name) {
+  const f = COMMANDS[name];
+  if (!f) return;
+  // the text being written goes in before anything else happens (another document opens, a page moves…)
+  if (S.editing && name !== "undo" && name !== "redo") Promise.resolve(closeEditor(true)).then(f);
+  else f();
+}
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-cmd]");
   if (b && !b.disabled) { cmd(b.dataset.cmd); return; }
@@ -1610,7 +1889,8 @@ $$("#tabs button").forEach(b => b.onclick = () => {
 
 // new-text style panel
 $("#newFont").onchange = e => S.newStyle.family = e.target.value;
-$("#newSize").oninput = e => S.newStyle.size = parseFloat(e.target.value) || 12;
+$("#newSize").oninput = e => { const v = parseFloat(e.target.value); if (v >= 1 && v <= 400) S.newStyle.size = v; };
+$("#newSize").onchange = e => { e.target.value = S.newStyle.size; };      // empty or out of limits: the size really used
 $("#newColor").oninput = e => S.newStyle.color = e.target.value;
 $("#newBold").onclick = e => { S.newStyle.bold = e.currentTarget.classList.toggle("on"); };
 $("#newItalic").onclick = e => { S.newStyle.italic = e.currentTarget.classList.toggle("on"); };
@@ -1665,32 +1945,43 @@ document.addEventListener("keydown", e => {
   if (S.pres) return;                    // presenting: more.js has the keys
   const typing = e.target.closest("input, textarea, select, [contenteditable]");
   const k = e.key.toLowerCase();
+  const win = topModal();
+  // a window is open: the keys are its own, the document under it does not move
+  if (win && win.id !== "tour") return;
   if (e.ctrlKey) {
-    const map = { o: "open", s: e.shiftKey ? "saveAs" : "save", z: e.shiftKey ? "redo" : "undo", y: "redo", f: "find",
+    const map = { o: "open", n: "newDoc", s: e.shiftKey ? "saveAs" : "save", z: e.shiftKey ? "redo" : "undo", y: "redo", f: "find",
       "+": "zoomIn", "=": "zoomIn", "-": "zoomOut", "0": "zoomFit" };
     if (map[k] && !(typing && (k === "z" || k === "y"))) {
       e.preventDefault();
-      if (map[k] !== "open" && !S.doc) return;
+      if (win || (!["open", "newDoc"].includes(map[k]) && !S.doc)) return;
       cmd(map[k]);
     }
     return;
   }
   if (!$("#tour").hidden) {
-    if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); $("#tourNext").click(); }
+    if (e.key === "ArrowRight" || (e.key === "Enter" && !e.target.closest("#tour button"))) { e.preventDefault(); $("#tourNext").click(); }
     if (e.key === "ArrowLeft") { e.preventDefault(); $("#tourPrev").click(); }
-    if (e.key === "Escape") { e.preventDefault(); endTour(); }
     return;
   }
-  if (e.key === "Escape" && !$("#glyphModal").hidden) { $("#glyphModal").hidden = true; return; }
-  if (e.key === "Escape" && !$("#filesModal").hidden) { $("#filesModal").hidden = true; return; }
   if (typing || !S.doc) return;
   const tools = { n: "view", m: "edit", t: "text", h: "hand", e: "erase", r: "mark", a: "annotate", f: "insert", x: "redact", o: "select" };
   if (tools[k]) setTool(tools[k]);
   if ((e.key === "Delete" || e.key === "Backspace") && S.sel) { e.preventDefault(); deleteSelected(); }
-  if (e.key === "Escape") { closePop(); $("#exportMenu").hidden = true; $("#printMenu").hidden = true; }
+  else if (e.key === "Delete" && S.tool === "select" && S.multi.length) toast("Testi e disegni della pagina si cancellano con la Gomma (E).");
+  if (e.key === "Escape") { if (!$("#findbar").hidden) cmd("findClose"); closePop(); }
   if (e.key === "F6" && S.doc) { e.preventDefault(); cmd("togglePanel"); }
   if (e.key === "PageDown") goToPage(Math.min(S.current + 1, S.pages.length - 1));
   if (e.key === "PageUp") goToPage(Math.max(S.current - 1, 0));
+  if (e.key === "Home") { e.preventDefault(); goToPage(0); }
+  if (e.key === "End") { e.preventDefault(); goToPage(S.pages.length - 1); }
+  // the arrows and the space bar move the pages, as in every reader (on a button the space presses it)
+  const wrap = $("#pages"), page = wrap.clientHeight * 0.85;
+  const by = { ArrowDown: [0, 60], ArrowUp: [0, -60], ArrowRight: [60, 0], ArrowLeft: [-60, 0], " ": [0, e.shiftKey ? -page : page] }[e.key];
+  if (by && !e.altKey && !(e.key === " " && e.target.closest("button, a, summary"))) {
+    e.preventDefault();
+    arrived();                                    // the user takes over, as with the wheel
+    wrap.scrollBy({ left: by[0], top: by[1], behavior: e.key === " " ? "smooth" : "instant" });
+  }
 });
 
 // tooltips
@@ -1711,7 +2002,7 @@ document.addEventListener("mouseover", e => {
 });
 
 // drag & drop (the file path is resolved by the Python side)
-document.addEventListener("dragover", e => { e.preventDefault(); if (S.dragPage == null && S.dragSide == null) document.body.classList.add("drag-over"); });
+document.addEventListener("dragover", e => { e.preventDefault(); if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) document.body.classList.add("drag-over"); });
 document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("drag-over"); });
 document.addEventListener("drop", e => { e.preventDefault(); document.body.classList.remove("drag-over"); });
 window.addEventListener("resize", debounce(() => { positionEditBar(); positionPop(); }, 50));
@@ -1727,6 +2018,28 @@ if (window.ResizeObserver) {
     if (S.autoFit && S.pages && S.pages.length) zoomFit();
   }, 120)).observe($("#pages"));
 }
+
+// the bar of the options of a tool may take two or three rows on a narrow window: the pages
+// start under it
+function fitOpts() {
+  const bar = $("#toolOpts"), st = $("#stage"), wrap = $("#pages");
+  if (bar.hidden) return;
+  const h = Math.max(bar.offsetHeight, 40), old = parseFloat(st.style.getPropertyValue("--opts-h")) || 40;
+  if (Math.abs(h - old) < 1) return;
+  const top = wrap.scrollTop;
+  st.style.setProperty("--opts-h", h + "px");
+  if (top > 0) wrap.scrollTop = top + h - old;        // what one is reading does not move
+}
+// the names of the tools leave room when the bar is longer than the window
+function fitToolbar() {
+  const bar = $("#toolbar"), tools = $("#tools");
+  tools.classList.remove("tight");
+  // the last button keeps its distance from the edge too (scrollWidth does not count the padding)
+  const end = bar.getBoundingClientRect().right - 10, last = [...bar.children].filter(e => e.offsetWidth).pop();
+  if (last && last.getBoundingClientRect().right > end) tools.classList.add("tight");
+}
+window.addEventListener("resize", fitToolbar);
+if (window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(fitOpts)).observe($("#toolOpts"));
 
 // ---------------------------------------------------------------- first-run tutorial
 const TOUR = [
@@ -1752,11 +2065,11 @@ const TOUR = [
     text: "Quando su GitHub esce una nuova versione, Calamo la scarica da solo e la installa alla chiusura. Puoi disattivarlo nelle Impostazioni." },
 ];
 let tourIdx = 0;
-function startTour() { tourIdx = 0; $("#tour").hidden = false; drawTour(); }
+function startTour() { tourIdx = 0; $("#tour").hidden = false; drawTour(); $("#tourNext").focus(); }
 function drawTour() {
   const t = TOUR[tourIdx];
   $("#tourArt").innerHTML = `<svg><use href="#${t.icon}"/></svg>` +
-    (t.keys ? `<div class="tour-keys">${t.keys.map(k => `<kbd>${k}</kbd>`).join("<span class='muted'>+</span>")}</div>` : "");
+    (t.keys ? `<div class="tour-keys">${t.keys.map(k => `<kbd>${k}</kbd>`).join(t.keys[0] === "Ctrl" ? "<span class='muted'>+</span>" : "")}</div>` : "");
   $("#tourStep").textContent = `Passo ${tourIdx + 1} di ${TOUR.length}`;
   $("#tourTitle").textContent = t.title;
   $("#tourText").textContent = t.text;
@@ -1775,10 +2088,33 @@ $("#tourSkip").onclick = endTour;
 
 // API used by Python
 window.app = {
-  progress(label, i, n) { busy(`${label}… ${i + 1}/${n}`, (i + 1) / n); },
+  progress(label, i, n) { busy(`${label}… ${i + 1}/${n}`, (i + 1) / n, () => call("stop_job").catch(() => {})); },
   // more.js replaces these with the versions that know about the tabs: look them up when called
   requestClose: () => requestClose(),
   openPath: path => openPath(path),
+  toast: (msg, kind) => toast(msg, kind),
+  // files dropped on the window: every PDF in its own tab, or in the list of the window that is
+  // open; the others can be converted. Not under a question or a work that is about this document
+  async dropped(paths, kinds) {
+    const win = topModal(), into = win && window.app.dropInto(win);
+    if (!$("#busy").hidden || S.pres || (win && !into)) return toast("Finisci prima quello che è aperto, poi trascina di nuovo i file.", "warn");
+    const ext = p => p.split(".").pop().toLowerCase();
+    const pdfs = paths.filter(p => ext(p) === "pdf"), others = paths.filter(p => kinds.includes(ext(p)));
+    if (into && into !== "convert") { if (pdfs.length) await guarded(async () => into(readable(await call("describe_pdfs", pdfs)))); }
+    else if (pdfs.length) { if (win) win.hidden = true; for (const p of pdfs) await openPath(p); }
+    if (others.length) {
+      if (into === "convert") return convertDropped(others);
+      toast(others.length === 1 ? `“${others[0].split(/[\\/]/).pop()}” non è un PDF.` : `${others.length} file non sono PDF.`, "", { label: "Converti in PDF", run: () => convertDropped(others) });
+    }
+    const no = paths.length - pdfs.length - others.length;
+    if (no) toast(no === 1 ? "Calamo non sa aprire uno dei file trascinati." : `Calamo non sa aprire ${no} dei file trascinati.`, "warn");
+  },
+  // where the files dropped on an open window go: a function of the PDFs, "convert", or nothing
+  dropInto(win) {
+    if (win.id === "batchModal") return addBatch;
+    if (win.id !== "filesModal") return null;
+    return !$("#mergeBox").hidden ? addMerge : !$("#splitBox").hidden ? ([f]) => f && setSplit(f) : "convert";
+  },
   updateProgress(f) {
     const v = S.update ? S.update.version : "";
     status(`Scaricamento aggiornamento ${v}… ${Math.round(f * 100)}%`);

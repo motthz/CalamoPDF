@@ -8,6 +8,7 @@ import traceback
 
 import ctypes
 from ctypes import wintypes
+from urllib.parse import unquote
 
 
 from engine.cppruntime import load_newest  # noqa: E402  (before anything that loads C++ libraries)
@@ -33,10 +34,10 @@ from engine.handreader import READER  # noqa: E402
 from engine.document import Session  # noqa: E402
 from engine.sync import PDF_LOCK  # noqa: E402
 from engine.ocr import available_languages  # noqa: E402
-from engine.storage import load_json, save_json  # noqa: E402
+from engine.storage import friendly, load_json, save_json, work_folder  # noqa: E402
 import updater  # noqa: E402
 
-VERSION = "1.7.3"
+VERSION = "1.7.4"
 
 _user32 = ctypes.windll.user32
 _user32.FindWindowW.restype = wintypes.HWND
@@ -68,8 +69,11 @@ def _dialog_kind(name):
 UNLOCKED = {"tabs", "dirty_tabs", "boot", "check_update", "download_update", "progress", "restart_to_update",
             "open_release_page", "install_pending_update", "set_settings", "minimize", "toggle_maximize", "close",
             "analyze", "mark_ink", "cancel_analysis", "model_status", "model_download", "open_url", "reveal",
-            "languages_translate", "translate_doc", "log_error", "print_now", "printer",
-            "export_docx", "export_xlsx", "export_other", "image_base", "learn_page"}
+            "languages_translate", "translate_doc", "log_error", "writing", "clipboard_text", "stop_job", "print_now", "printer",
+            "export_docx", "export_xlsx", "export_other", "export_images", "image_base", "learn_page"}
+
+
+STOPPED = "Operazione interrotta."          # (app.js knows it: not an error)
 
 
 def safe(fn):
@@ -79,11 +83,17 @@ def safe(fn):
         try:
             if lock:
                 with PDF_LOCK:           # PyMuPDF is used by one thread at a time (sync.py)
-                    return {"ok": True, "data": fn(self, *args)}
+                    s = self._s
+                    mark = s.undo_mark()
+                    try:
+                        return {"ok": True, "data": fn(self, *args)}
+                    except Exception:
+                        s.undo_failed(mark)     # nothing stays half done, nor an undo step that undoes nothing
+                        raise
             return {"ok": True, "data": fn(self, *args)}
         except Exception as e:  # surface every engine error as a toast in the UI
             traceback.print_exc()
-            return {"ok": False, "error": str(e) or e.__class__.__name__}
+            return {"ok": False, "error": friendly(e)}
     wrapper.__name__ = fn.__name__
     return wrapper
 
@@ -107,6 +117,8 @@ class Api:
         self._closing_ok = False
         self._max = False
         self._restore_rect = None
+        self._writing = False           # texts begun in the window: closing asks there first
+        self._stop = False              # the user stopped the long work in progress (stop_job)
         self._cancel_gen = 0             # bumped to stop the page readings in progress
         self._model = {"downloading": False, "progress": 0.0, "error": None}
         # the dictionary takes a moment to load: do it now, not on the first page read
@@ -141,7 +153,7 @@ class Api:
     def _tabs_public(self):
         return {"active": self._ti, "tabs": [{"i": k, "name": t.info()["name"] if t.doc else "Nuova scheda",
                                               "dirty": bool(t.doc and t.dirty), "pages": len(t.doc) if t.doc else 0,
-                                              "path": t.path} for k, t in enumerate(self._tabs)]}
+                                              "path": t.path, "sid": t.sid} for k, t in enumerate(self._tabs)]}
 
     @safe
     def tabs(self):
@@ -200,22 +212,37 @@ class Api:
 
     def _progress(self, label):
         def cb(i, n):
+            if self._stop:
+                raise RuntimeError(STOPPED)
             self._js(f"app.progress({json.dumps(label)}, {i}, {n})")
         return cb
+
+    @safe
+    def stop_job(self):
+        """Stop the long work in progress (export, translation, print, reading) at its next page."""
+        self._stop = True
+        self._cancel_gen += 1
+        return True
 
     def _remember(self, path):
         rec = [p for p in self._settings.get("recent", []) if p != path and os.path.exists(p)]
         self._settings["recent"] = [path] + rec[:7]
         save_json("settings.json", self._settings)
 
+    def _recent(self):
+        return [{"path": p, "name": os.path.basename(p), "folder": os.path.dirname(p)}
+                for p in self._settings.get("recent", []) if os.path.exists(p)]
+
     # ---------------------------------------------------------------- app / window
     @safe
+    def recent(self):
+        return self._recent()
+
+    @safe
     def boot(self):
-        recent = [{"path": p, "name": os.path.basename(p), "folder": os.path.dirname(p)}
-                  for p in self._settings.get("recent", []) if os.path.exists(p)]
         return {"version": VERSION, "settings": {k: v for k, v in self._settings.items() if k != "recent"},
                 "canUpdate": updater.frozen(),
-                "recent": recent, "fonts": F.UI_FAMILIES, "languages": available_languages(),
+                "recent": self._recent(), "fonts": F.UI_FAMILIES, "languages": available_languages(),
                 "startup": self.startup_path, "learning": self._s.learning.stats()}
 
     # ---------------------------------------------------------------- updates
@@ -264,7 +291,7 @@ class Api:
             self._js(f"app.updateReady({json.dumps(info)})")
         except Exception as e:
             traceback.print_exc()
-            self._js(f"app.updateFailed({json.dumps(str(e))})")
+            self._js(f"app.updateFailed({json.dumps(friendly(e))})")
         finally:
             self._downloading = False
 
@@ -337,8 +364,14 @@ class Api:
         self._closing_ok = True
         self._window.destroy()
 
+    @safe
+    def writing(self):
+        """Something was written in the window that may not be in a document yet."""
+        self._writing = True
+        return True
+
     def _on_closing(self):
-        if self._closing_ok or not any(t.doc and t.dirty for t in self._tabs):
+        if self._closing_ok or not (self._writing or any(t.doc and t.dirty for t in self._tabs)):
             return True
         # not from this (window) thread: it would wait for itself and the window would freeze
         threading.Thread(target=self._js, args=("app.requestClose()",), daemon=True).start()
@@ -361,7 +394,7 @@ class Api:
         for k, t in enumerate(self._tabs):
             if t.path and t.doc and os.path.normcase(os.path.abspath(t.path)) == os.path.normcase(os.path.abspath(path)):
                 self._ti = k
-                if reload:
+                if reload or (not t.dirty and t.changed_outside()):
                     t.open(path, password)
                     self._remember(path)
                 return t.info()
@@ -390,9 +423,11 @@ class Api:
         return self._s.info()
 
     @safe
-    def save(self):
+    def save(self, over=False):
         if not self._s.path:
             return self._save_as()
+        if self._s.dirty and not over and self._s.changed_outside():
+            return {"changedOutside": True}
         return self._s.save()
 
     def _save_as(self):
@@ -404,6 +439,7 @@ class Api:
         path = res if isinstance(res, str) else res[0]
         if not path.lower().endswith(".pdf"):
             path += ".pdf"
+        self._not_open(path, but_this=True)
         info = self._s.save(path)
         self._remember(path)
         return info
@@ -421,16 +457,26 @@ class Api:
             return None
         return list(res) if multiple else res[0]
 
-    def _pick_save(self, suggested, label="Documenti PDF", ext="pdf"):
+    def _pick_save(self, suggested, label="Documenti PDF", ext="pdf", but_this=False):
         res = self._window.create_file_dialog(_dialog_kind("SAVE"), save_filename=suggested,
                                              file_types=(f"{label} (*.{ext})",))
         if not res:
             return None
         path = res if isinstance(res, str) else res[0]
-        return path if path.lower().endswith("." + ext) else path + "." + ext
+        path = path if path.lower().endswith("." + ext) else path + "." + ext
+        self._not_open(path, but_this)
+        return path
+
+    def _not_open(self, path, but_this=False):
+        """A new file never takes the place of a document open in a tab: the tab would go on
+        with the old one, and the first of the two to be saved would erase the other."""
+        real = os.path.normcase(os.path.abspath(path))
+        for t in self._tabs:
+            if t.doc and t.path and os.path.normcase(os.path.abspath(t.path)) == real and not (but_this and t is self._s):
+                raise RuntimeError(f"“{os.path.basename(path)}” è aperto in una scheda: scegli un altro nome, oppure chiudi prima quella scheda.")
 
     def _base(self):
-        return os.path.splitext(os.path.basename(self._s.path or "Documento.pdf"))[0]
+        return os.path.splitext(os.path.basename(self._s.path or self._s.title or "Documento.pdf"))[0]
 
     # ---------------------------------------------------------------- pages
     @safe
@@ -463,14 +509,29 @@ class Api:
         if not self._s.doc:
             raise RuntimeError("Nessun documento aperto.")
         with self._s.lock:
-            return (os.path.basename(self._s.path or "Documento.pdf"), self._s.doc.tobytes())
+            return (os.path.basename(self._s.path or self._s.title or "Documento.pdf"), self._s.doc.tobytes())
 
     @safe
     def pick_pdfs(self, multiple=True):
         paths = self._pick("Documenti PDF", ["pdf"], multiple=multiple)
         if not paths:
             return []
-        return [FILES.describe(p) for p in (paths if multiple else [paths])]
+        return self._describe(paths) if multiple else [FILES.describe(paths)]
+
+    @safe
+    def describe_pdfs(self, paths):
+        """The same for files dropped on the window."""
+        return self._describe(paths)
+
+    @staticmethod
+    def _describe(paths):
+        out = []
+        for p in paths:         # a file that cannot be read does not stop the others
+            try:
+                out.append(FILES.describe(p))
+            except Exception as e:
+                out.append({"path": p, "name": os.path.basename(p), "error": str(e)})
+        return out
 
     @safe
     def merge_files(self, items, open_after=False):
@@ -504,7 +565,7 @@ class Api:
         if not res:
             return None
         folder = res[0] if isinstance(res, (list, tuple)) else res
-        return FILES.split(src, base, folder, mode, value)
+        return FILES.split(src, base, folder, mode, value, self._s._crypt() if source == "@current" else None)
 
     # ---------------------------------------------------------------- convert
     def _adopt_bytes(self, data, title):
@@ -515,11 +576,16 @@ class Api:
     @safe
     def convert_files(self):
         """Word, Excel, PowerPoint, images, web pages... to PDF: opened in a new tab."""
-        import tempfile
         paths = self._pick("Documenti e immagini", CONVERT.ALL_EXT, multiple=True)
-        if not paths:
-            return None
-        out = os.path.join(tempfile.mkdtemp(prefix="calamo-conv-"), "conv.pdf")
+        return self._convert(paths) if paths else None
+
+    @safe
+    def convert_paths(self, paths):
+        """The same for files dropped on the window."""
+        return self._convert(paths)
+
+    def _convert(self, paths):
+        out = os.path.join(work_folder("conv"), "conv.pdf")
         res = CONVERT.files_to_pdf(paths, out)
         with open(out, "rb") as f:
             data = f.read()
@@ -529,16 +595,22 @@ class Api:
 
     @safe
     def convert_url(self, url):
-        import tempfile
-        out = os.path.join(tempfile.mkdtemp(prefix="calamo-web-"), "web.pdf")
+        out = os.path.join(work_folder("web"), "web.pdf")
         try:
             CONVERT.url_to_pdf(url, out)
+        except RuntimeError:
+            raise
         except Exception as e:
-            raise RuntimeError(f"Non riesco a scaricare la pagina: {e}")
+            if getattr(e, "code", None):
+                raise RuntimeError(f"Il sito non dà questa pagina (errore {e.code}). Controlla l'indirizzo.")
+            raise RuntimeError("Non riesco a scaricare la pagina: controlla l'indirizzo e la connessione a Internet.")
         with open(out, "rb") as f:
             data = f.read()
-        host = re.sub(r"^https?://", "", url).split("/")[0] or "Pagina web"
-        return {"info": self._adopt_bytes(data, host + ".pdf")}
+        host, _, rest = re.split(r"[?#]", re.sub(r"^https?://", "", url.strip(), flags=re.I))[0].partition("/")
+        name, ext = os.path.splitext(unquote(rest).rsplit("/", 1)[-1])
+        if ext.lower().lstrip(".") in {"pdf", *CONVERT.ALL_EXT} - {"html", "htm", "xhtml"}:       # a file: its own name
+            host = re.sub(r'[\\:*?"<>|]', "_", name)
+        return {"info": self._adopt_bytes(data, (host.replace(":", "_") or "Pagina web") + ".pdf")}
 
     @safe
     def export_images(self, spec, fmt="png", dpi=150):
@@ -548,8 +620,9 @@ class Api:
         if not res:
             return None
         folder = res[0] if isinstance(res, (list, tuple)) else res
+        self._stop = False
         with self._s.lock:
-            return CONVERT.pdf_to_images(self._s.doc, pages, folder, self._base(), fmt, dpi)
+            return CONVERT.pdf_to_images(self._s.doc, pages, folder, self._base(), fmt, dpi, self._progress("Esportazione delle immagini"))
 
     # ---------------------------------------------------------------- searchable, tables, arrange, reading, translation
     @safe
@@ -577,6 +650,10 @@ class Api:
         return self._s.arrange(index, moves)
 
     @safe
+    def page_words(self, index):
+        return self._s.page_words(index)
+
+    @safe
     def reading_order(self, index):
         return self._s.reading_order(index)
 
@@ -588,6 +665,7 @@ class Api:
     def translate_doc(self, target):
         """A translated copy of the document, in a new tab (the original is not touched)."""
         import copy
+        self._stop = False
         src = self._s
         with src.lock:
             data = src.doc.tobytes()
@@ -596,9 +674,9 @@ class Api:
         s = self._new_session()
         s.open_bytes(data, f"{base} ({target.split('-')[0].upper()}).pdf")
         s.ink, s.hands = ink, hands
-        done = s.translate_into(target, EX.translate_texts, self._progress("Traduzione"))
+        done, left = s.translate_into(target, EX.translate_texts, self._progress("Traduzione"))
         info = self._adopt(s)
-        return {"info": info, "translated": done}
+        return {"info": info, "translated": done, "left": left}
 
     @safe
     def move_block(self, index, bbox, dx, dy):
@@ -650,8 +728,8 @@ class Api:
         return self._s.delete_object(index, src, oid)
 
     @safe
-    def edit_object(self, index, oid, content=None, color=None):
-        return self._s.edit_object(index, oid, content, color)
+    def edit_object(self, index, oid, content):
+        return self._s.edit_object(index, oid, content)
 
     @safe
     def insert_picture(self, index, x, y):
@@ -732,7 +810,8 @@ class Api:
     @safe
     def compare_with(self):
         path = self._pick("Documenti PDF", ["pdf"])
-        return self._s.compare_with(path) if path else None
+        self._stop = False
+        return self._s.compare_with(path, self._progress("Confronto delle versioni")) if path else None
 
     @safe
     def save_optimized(self, quality="media"):
@@ -747,7 +826,7 @@ class Api:
         return self._s.save_protected(path, user_pw, owner_pw, allow_print, allow_copy, allow_edit) if path else None
 
     def _ask_export_path(self, ext, label):
-        base = os.path.splitext(os.path.basename(self._s.path or "Documento.pdf"))[0]
+        base = os.path.splitext(os.path.basename(self._s.path or self._s.title or "Documento.pdf"))[0]
         res = self._window.create_file_dialog(_dialog_kind("SAVE"), save_filename=f"{base}.{ext}",
                                              file_types=(f"{label} (*.{ext})",))
         if not res:
@@ -762,14 +841,16 @@ class Api:
         handwriting reader too), so their text is exported as text and not as a picture.
         Pages with a text layer of their own (a scanner's OCR) are left as they are."""
         s = self._s
+        self._stop = False
         with PDF_LOCK:
             todo = [i for i in range(len(s.doc)) if i not in s.ink and s._is_scan(s.doc[i])
                     and len(s.doc[i].get_text("text").strip()) < 20]
         reader, lang = self._reader(), self._settings.get("ocrLang") or None
+        progress = self._progress("Lettura delle pagine scansionate")
         for k, i in enumerate(todo):
-            self._js(f"app.progress({json.dumps('Lettura delle pagine scansionate')}, {k}, {len(todo)})")
+            progress(k, len(todo))
             try:
-                s.analyze(i, lang, reader=reader)
+                s.analyze(i, lang, reader=reader, cancelled=lambda: self._stop)
             except Exception:
                 traceback.print_exc()          # a page that cannot be read is exported as it is
         return len(todo)
@@ -817,7 +898,8 @@ class Api:
 
     @safe
     def detect_fields(self, spec=""):
-        return self._s.detect_fields(spec)
+        self._stop = False
+        return self._s.detect_fields(spec, self._progress("Cerco i campi da compilare"))
 
     @safe
     def flatten(self, forms=True, annots=True):
@@ -908,6 +990,7 @@ class Api:
     @safe
     def save_pdfa(self):
         path = self._pick_save(f"{self._base()} - PDF-A.pdf")
+        self._stop = False
         return self._s.save_pdfa(path, self._progress("Creazione del PDF/A")) if path else None
 
     @safe
@@ -923,7 +1006,7 @@ class Api:
             if kind == "pptx":
                 return self._s.export_pptx(path, self._progress("Esportazione in PowerPoint"))
             if kind == "html":
-                return self._s.export_html(path)
+                return self._s.export_html(path, self._progress("Esportazione in pagina web"))
             return self._s.export_text(path)
 
     # ---------------------------------------------------------------- digital signatures
@@ -942,6 +1025,7 @@ class Api:
         path = self._pick("Certificati digitali", ["p12", "pfx"])
         if not path:
             return None
+        SIGN.check_certificate_file(path)
         dst = os.path.join(SIGN.cert_dir(), os.path.basename(path))
         if os.path.normcase(os.path.abspath(dst)) != os.path.normcase(os.path.abspath(path)):
             # a certificate with the same name is not overwritten: the copy gets a new name
@@ -961,15 +1045,16 @@ class Api:
     @safe
     def sign_digital(self, cert_path, password, index=0, rect=None, field=None, reason="", location="", tsa=""):
         """Signed into a new file, opened in a tab: a signed PDF must not be changed after."""
-        path = self._pick_save(f"{self._base()} - firmato.pdf")
+        path = self._pick_save(f"{self._base()} - firmato.pdf", but_this=True)
         if not path:
             return None
+        pw = getattr(self._s, "_password", None)       # the signed file stays protected by it
         res = self._s.sign_digital(path, cert_path, password, index, rect, field, reason, location, tsa)
         if self._s.path and os.path.normcase(os.path.abspath(self._s.path)) == os.path.normcase(os.path.abspath(path)):
-            self._s.open(path)                   # the file under the open document was replaced
+            self._s.open(path, pw)               # the file under the open document was replaced
             res["info"] = self._s.info()
         else:
-            res["info"] = self._open(path)
+            res["info"] = self._open(path, pw)
         return res
 
     @safe
@@ -996,7 +1081,8 @@ class Api:
         if not res:
             return None
         folder = res[0] if isinstance(res, (list, tuple)) else res
-        return BATCH.run(paths, action, opts or {}, folder, self._progress("Elaborazione dei file"))
+        self._stop = False
+        return BATCH.run(paths, action, opts or {}, folder, self._progress("Elaborazione dei file"), lambda: self._stop)
 
     @safe
     def reveal(self, path):
@@ -1070,7 +1156,8 @@ class Api:
 
     @safe
     def replace_all(self, term, repl):
-        return self._s.replace_all(term, repl)
+        self._stop = False
+        return self._s.replace_all(term, repl, self._progress("Sostituzione"))
 
     # ---------------------------------------------------------------- handwriting
     def _reader(self):
@@ -1132,7 +1219,7 @@ class Api:
                 READER.error = None
             except Exception as e:
                 traceback.print_exc()
-                self._model["error"] = str(e)
+                self._model["error"] = friendly(e)
             finally:
                 self._model["downloading"] = False
         threading.Thread(target=run, daemon=True).start()
@@ -1151,9 +1238,15 @@ class Api:
         s = self._s
         if not s.doc:
             return None
+        self._stop = False
         todo = list(range(len(s.doc))) if pages in (None, "all") else [int(p) for p in pages]
         name = printing.print_pages(s.doc, todo, s.info()["name"], progress=self._progress("Stampa"))
         return {"printer": name, "pages": len(todo)}
+
+    @safe
+    def clipboard_text(self):
+        from engine import clipboard
+        return clipboard.text()
 
     @safe
     def log_error(self, text):
@@ -1270,12 +1363,10 @@ class Api:
 def on_drop(api):
     def handler(e):
         try:
-            files = e.get("dataTransfer", {}).get("files", [])
-            for f in files:
-                p = f.get("pywebviewFullPath")
-                if p and p.lower().endswith(".pdf"):
-                    api._js(f"app.openPath({json.dumps(p)})")
-                    break
+            paths = [f.get("pywebviewFullPath") for f in e.get("dataTransfer", {}).get("files", [])]
+            paths = [p for p in paths if p]
+            if paths:
+                api._js(f"app.dropped({json.dumps(paths)}, {json.dumps(CONVERT.ALL_EXT)})")
         except Exception:
             traceback.print_exc()
     return handler
@@ -1374,7 +1465,7 @@ def main():
         pass
     window = webview.create_window(
         "Calamo PDF Studio", ui, js_api=api, width=width, height=height, min_size=(1000, 640),
-        frameless=True, easy_drag=False, background_color="#111113", text_select=True,
+        frameless=True, easy_drag=False, background_color="#F6F6F5" if api._settings.get("theme") == "light" else "#111113", text_select=True,
     )
     if maximized:
         window.events.shown += lambda: api._win_maximize()
