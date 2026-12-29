@@ -1159,13 +1159,27 @@ def fractions(page, lines, taken=()):
     of what comes before or after it. The boxes of the whole formulas. taken: the boxes of the tables."""
     out = []
     for r, t, _ in _drawn(page)[0]:
-        if not 5 < r.width < 220 or t > 1.6 or any((q + (-3, -3, 3, 3)).contains(r) for q in taken):
+        if not 3.5 < r.width < 220 or t > 1.6 or any((q + (-3, -3, 3, 3)).contains(r) for q in taken):
             continue
         mid = (r.x0 + r.x1) / 2
         ink = [(l, [c[1] for c in l["chars"] if not c[0].isspace()]) for l in lines if l["bbox"].y1 > r.y0 - 40 and l["bbox"].y0 < r.y0 + 40]
         within = lambda some: [q for q in some if q.x0 > r.x0 - 3 and q.x1 < r.x1 + 3]                 # noqa: E731,B023
         over = [q for _, some in ink for q in within(some) if q.y1 < r.y0 + q.height * 0.35 and q.y1 > r.y0 - q.height]
         under = [q for _, some in ink for q in within(some) if q.y0 > r.y0 - q.height * 0.35 and q.y0 < r.y0 + q.height]
+        root = next((c[1] for l in lines for c in l["chars"] if c[0] == "\u221a" and abs(c[1].x1 - r.x0) < 1.5 and c[1].y0 - max(3, c[1].height * 1.2) < r.y0 < c[1].y1), None)
+        if root and any(abs(q.x0 - root.x1) < 1.5 and k < 1.6 and 3 < r.y0 - q.y0 < 30 for q, k, _ in _drawn(page)[0]):
+            root = None                             # (the line of a fraction under that of the root)
+        if root and under:                          # (a root, whose sign and whose number are not on one line)
+            own = [l["bbox"] for l, some in ink if any(q is o for q in some for o in under)]
+            near = [l["bbox"] for l, some in ink if some and any(min(l["bbox"].y1, b.y1) - max(l["bbox"].y0, b.y0) > l["bbox"].height * 0.6 and max(l["bbox"].x0 - b.x1, root.x0 - l["bbox"].x1) < root.height * 1.2 for b in own)]
+            box = fitz.Rect(root.x0, r.y0, r.x1, r.y1)
+            for bar, thick, _ in _drawn(page)[0]:       # (a fraction in it: what is under its line too)
+                if thick <= 1.6 and bar.width > 3.5 and r.x0 - 1 < bar.x0 and bar.x1 < r.x1 + 1 and 3 < bar.y0 - r.y0 < 30:
+                    own += [l["bbox"] for l, some in ink if some and all(bar.x0 - 3 < q.x0 and q.x1 < bar.x1 + 3 and -q.height * 0.35 < q.y0 - bar.y0 < q.height for q in some)]
+            for q in own + near:
+                box |= fitz.Rect(q.x0, max(q.y0, r.y0), q.x1, q.y1)
+            out.append(box + (-1, -0.5, 1, 1))
+            continue
         # (not under a word, whose line is that of the words beside it)
         high = max((q.y1 for q in over), default=0)
         beside = [l for l, some in ink if any(q.y0 < r.y0 < q.y1 and high < q.y1 - q.height * 0.2 and (0 <= r.x0 - q.x1 + 1 < 12 or 0 <= q.x0 - r.x1 + 1 < 12) for q in some)]
@@ -1173,6 +1187,9 @@ def fractions(page, lines, taken=()):
             continue
         if any(b.x0 - a.x1 > a.height * 1.6 for s in (over, under) for q in [sorted(s, key=lambda c: c.x0)] for a, b in zip(q, q[1:])):
             continue                                # (a thing and, far from it, how much of it: a row of a list over its line)
+        letters = [c[1] for l, _ in ink for c in l["chars"] if c[0].isalnum() and (c[1].x0 > r.x1 - 1 or c[1].x1 < r.x0 + 1)]
+        if any(abs(q.y1 - (max if s is over else min)(o.y1 for o in s)) < 1 and -1 < max(q.x0 - max(o.x1 for o in s), min(o.x0 for o in s) - q.x1) < q.height * 0.4 for s in (over, under) for q in letters):
+            continue                                # (some letters of the text over the line of a root)
         box = fitz.Rect(r)
         for l, some in ink:
             if any(l is o for o in beside) or any(q is o for q in some for o in over + under):
@@ -1613,12 +1630,19 @@ def by_cards(page, items, box, tall, sides=None):
     # two columns whose parts have a line under their name, as wide as the column, not all at the same heights (a menu)
     lines = [r for r in (d["rect"] for d in PG.seen(page) if d["rect"].height < 3) if (x1 - x0) * 0.3 < r.width < (x1 - x0) * 0.52]
     one, two = [r for r in lines if abs(r.x0 - x0) < 4], [r for r in lines if abs(r.x1 - x1) < 4]
+    if min(len(one), len(two)) < 2:                 # (the text of the second one never comes to its side: two columns as wide)
+        lines = [r for r in (d["rect"] for d in PG.seen(page) if d["rect"].height < 3) if (x1 - x0) * 0.3 < r.width < (x1 - x0) * 0.62] or [fitz.Rect()]
+        first = min(lines, key=lambda r: r.x0)
+        one, two = [r for r in lines if abs(r.x0 - first.x0) < 1], [r for r in lines if 4 < r.x0 - first.x1 < 60 and abs(r.width - first.width) < 3]
+        one, two = (one, two) if len(one) + len(two) == len(lines) else ([], [])
     if min(len(one), len(two)) > 1 and max(r.x1 for r in one) < min(r.x0 for r in two) - 4 and max(r.x1 for r in one) - min(r.x1 for r in one) < 2 and max(r.x0 for r in two) - min(r.x0 for r in two) < 2 \
             and any(all(abs(r.y0 - q.y0) > 3 for q in other) for some, other in ((one, two), (two, one)) for r in some):
         top, a, b = min(r.y0 for r in one + two), one[0].x1, two[0].x0
         cross = [it for it in items if box(it)[0] < a - 5 and box(it)[2] > b + 5]
         low = min((box(it)[1] for it in cross if box(it)[1] > top), default=math.inf)
         over = [it for it in items if box(it)[3] < top - 6]
+        start = min((box(it)[1] for it in items if box(it)[2] < b - 2 and not any(it is q for q in over)), default=0)
+        over = [it for it in over if box(it)[0] < a + 2 or box(it)[3] < start + 0.5]        # (the end of what is said at the foot of the first column)
         under = [it for it in items if box(it)[1] >= low - 1]
         sides_ = [[it for it in items if test(it) and not any(it is q for q in over + under)] for test in (lambda it: box(it)[2] < b - 2, lambda it: box(it)[0] > a + 2)]
         if all(len(s) > 3 for s in sides_) and len(over) + len(under) + sum(map(len, sides_)) == len(items):

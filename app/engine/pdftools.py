@@ -595,6 +595,9 @@ class PdfToolsMixin:
             for i, items in found.items():
                 page = self.doc[i]
                 for kind, rect, label in items:
+                    if kind == "text" and re.fullmatch(r"\d[\d.,]*\s?(mm|cm|m|km)", label or ""):
+                        total -= 1
+                        continue                        # (the measure of a drawing, under its line)
                     kind, _, cells = kind.partition(" ")
                     several = kind == "area"            # room for some lines
                     kind = "text" if cells or several else kind

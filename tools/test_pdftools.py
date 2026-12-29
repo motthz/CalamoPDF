@@ -8708,6 +8708,97 @@ def t_price_list_with_pictures():
     ok("Excel: un listino con le foto, tutti i prodotti", all(n in said for n in names), said)
 
 
+def t_roots_fractions_plan_and_glossary():
+    """A root whose sign hangs over the line stays with its number; a fraction of two figures is one picture in Word; the
+    plan of a flat is as high as it is; two columns with a line under each name are read one after the other."""
+    from docx import Document
+    from docx.oxml.ns import qn
+    from engine import export, looks
+    d = fitz.open()
+    page = d.new_page()
+    many = fitz.Font(ordering=0)
+    def put(x, y, word, size=11):
+        w = fitz.TextWriter(page.rect)
+        w.append((x, y), word, font=many, fontsize=size)
+        w.write_text(page)
+        return x + many.text_length(word, size)
+    put(57, 97, "1. Calcola:")
+    put(122, 93, "3", 7)
+    put(122, 101, "4", 7)
+    page.draw_line((122, 94), (126.4, 94), width=0.5)
+    put(130, 97, "+ 2 =")
+    put(57, 150, "4. Vero o falso?")
+    x = put(150, 141, "\u221a")
+    y = put(x, 150, "50")
+    put(y + 3, 150, "vale di certo pi\u00f9 di sette.")
+    page.draw_line((x, 140.5), (y, 140.5), width=0.5)
+    s = Session()
+    s.open_bytes(d.tobytes(), "a.pdf")
+    ok("copia: la radice con il suo numero", "\u221a50 vale" in looks.page_text(s.doc[0]), looks.page_text(s.doc[0]))
+    export.to_docx(s, P("compito.docx"))
+    body = Document(P("compito.docx")).element.body
+    said = "".join(t.text or "" for t in body.iter(qn("w:t")))
+    ok("Word: la frazione e la radice sono immagini", len(list(body.iter(qn("w:drawing")))) == 2 and "3" not in said and "50" not in said, said)
+    b = next(b for b in s.blocks(0)["blocks"] if "sette" in b["text"])
+    s.edit_block(0, b["bbox"], b["text"].replace("sette", "otto"))
+    raw = "".join(c for c in s.doc[0].get_text() if c.strip())
+    ok("testo: riscritta una riga con la radice, resta una volta sola", raw.count("50") == 1 and raw.count("\u221a") == 1 and "otto" in raw and "sette" not in raw, raw)
+
+    d = fitz.open()
+    page = d.new_page()
+    page.insert_text((57, 180), "Il periodo del pendolo vale", fontsize=11)
+    x = put(270, 231, "T = 2\u03c0")                 # (the root of a fraction: two lines beside the same sign)
+    x = put(x + 1, 230, "\u221a")
+    page.draw_line((x, 211), (x + 10, 211), width=0.5)
+    put(x + 1.5, 223, "L")
+    page.draw_line((x + 1, 228), (x + 9, 228), width=0.5)
+    put(x + 1.5, 239, "g")
+    put(57, 300, "a) 3x + 25x = 8")                 # (an equation close over a fraction)
+    put(76, 317, "2x", 7)
+    put(77, 325, "3", 7)
+    page.draw_line((75, 318.5), (86, 318.5), width=0.5)
+    put(90, 321, "= 4")
+    page.insert_text((57, 380), "Consegnare entro le dieci.", fontsize=11)
+    s = Session()
+    s.open_bytes(d.tobytes(), "a.pdf")
+    export.to_docx(s, P("pendolo.docx"))
+    body = Document(P("pendolo.docx")).element.body
+    said = "".join(t.text or "" for t in body.iter(qn("w:t")))
+    ok("Word: la radice di una frazione è una sola immagine", len(list(body.iter(qn("w:drawing")))) == 2 and "T =" not in said and "g" not in said.replace("Consegnare", "") and "= 4" not in said, said)
+
+    d = fitz.open()
+    page = d.new_page(width=595, height=420)
+    page.draw_rect((40, 60, 360, 330), width=3)
+    for a, b in (((200, 60), (200, 330)), ((40, 190), (200, 190)), ((200, 220), (360, 220))):
+        page.draw_line(a, b, width=2)
+    for x, y, word in ((95, 125, "Soggiorno"), (103, 262, "Cucina"), (260, 142, "Camera"), (264, 277, "Bagno")):
+        page.insert_text((x, y), word, fontsize=11)
+    for k, word in enumerate(("Altezza: 2,85 m", "Classe energetica: D", "Esposizione: sud-est", "Cantina: 8 m")):
+        page.insert_text((390, 98 + k * 15), word, fontsize=9)
+    s = Session()
+    s.open_bytes(d.tobytes(), "b.pdf")
+    export.to_docx(s, P("pianta.docx"))
+    high = [int(h.get(qn("w:val"))) / 20 for h in Document(P("pianta.docx")).element.body.iter(qn("w:trHeight"))]
+    ok("Word: la pianta di una casa, alta quanto è", 250 < sum(high) < 275, high)
+    b = next(b for b in s.blocks(0)["blocks"] if "Classe" in b["text"])
+    s.edit_block(0, b["bbox"], b["text"].replace("Classe", "La classe"))
+    at = [w[0] for w in s.doc[0].get_text("words") if w[4] == "La"]
+    ok("testo: la voce di un elenco comincia dove cominciava", at and abs(at[0] - 390) < 1, at)
+
+    d = fitz.open()
+    page = d.new_page()
+    page.insert_text((63, 85), "Glossario del vino", fontsize=17)
+    for x, y, word in ((63, 126, "A"), (63, 228, "B"), (305, 137, "C"), (305, 228, "T")):
+        page.insert_text((x, y), word, fontsize=14, fontname="hebo")
+        page.draw_rect((x, y + 3, x + 227, y + 3.7), color=None, fill=(0.4, 0.1, 0.6))
+    for x, y, word, bold in ((63, 149, "Affinamento", 1), (79, 161, "Il tempo passato in botte.", 0), (63, 190, "Allegagione", 1), (79, 202, "Dal fiore al frutto, a giugno.", 0), (63, 251, "Barrique", 1),
+                             (79, 263, "Botte piccola di rovere.", 0), (63, 280, "Rimontaggio", 1), (321, 112, "Rimescolare le fecce con un bastone.", 0), (305, 161, "Cru", 1), (321, 173, "Un singolo vigneto.", 0),
+                             (305, 190, "Miscela", 1), (321, 202, "Vini di vigne diverse.", 0), (305, 251, "Tannino", 1), (321, 263, "Asciuga la bocca.", 0)):
+        page.insert_text((x, y), word, fontsize=10, fontname="hebo" if bold else "helv")
+    said = looks.page_text(page).split("\n")
+    ok("copia: due colonne di un glossario, una dopo l'altra", said.index("Rimontaggio") + 1 == said.index("Rimescolare le fecce con un bastone.") and said.index("C") > said.index("B"), said)
+
+
 def t_gray_form_and_heads():
     """A form in black and white has no colours in its fields; the names of the columns are not titles."""
     d = fitz.open()
@@ -10062,6 +10153,7 @@ for name, fn in (("audit", t_audit), ("secondo audit", t_second_audit), ("conver
               ("migliaia con la virgola", t_thousands_with_a_comma),
               ("schede con una figura rientrata e IBAN", t_cards_with_a_picture_set_in),
               ("scontrino in Excel", t_receipt_in_excel),
+         ("radici, frazioni, piante e glossari", t_roots_fractions_plan_and_glossary),
          ("listino con le foto", t_price_list_with_pictures),
          ("schemi, elenchi e totali", t_slide_shapes_lists_and_totals),
          ("titolo lungo sopra le colonne", t_long_title_near_the_heads),

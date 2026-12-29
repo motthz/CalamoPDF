@@ -1123,7 +1123,7 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
                      for s in l["spans"] if s["text"] and s.get("alpha", 255) > 0]
             if spans:
                 box = _shown(page, l["bbox"])
-                lines.append({"bbox": box, "spans": spans, "text": "".join(s["text"] for s in spans), "parts": [_shown(page, l.get("whole", l["bbox"]))],
+                lines.append({"bbox": box, "spans": spans, "text": "".join(s["text"] for s in spans), "parts": [_shown(page, q) for q in l.get("pieces") or [l.get("whole", l["bbox"])]],
                               "slope": fitz.Point(d) * fitz.Matrix(page.rotation), "flows": l.get("flows", False), "item": l.get("item", False)})
         return Session._rows(lines, _shown(page, b["bbox"]))
 
@@ -1882,7 +1882,8 @@ class Session(EditingMixin, ExtrasMixin, GraphicsMixin, PdfToolsMixin):
             return "center"
         # some lines almost as long as each other that end with the page, far from where the text begins
         far = [r.x1 for r in texts] + [r.x1 for r in (_shown(page, d["rect"]) for d in PG.seen(page)) if W * 0.5 < r.width < W * 0.96]
-        if q.x0 > W * 0.6 and any(by(r.x1, q.x1) for r in near) and q.x1 > max(far, default=0) - 1.2:
+        listed = sum(abs(r.x0 - q.x0) < 0.3 and abs(r.x1 - q.x1) > 1.5 for r in texts) > 1         # (a list, of which two lines are as long by chance)
+        if q.x0 > W * 0.6 and not listed and any(by(r.x1, q.x1) for r in near) and q.x1 > max(far, default=0) - 1.2:
             return "right"
         if any(r.height < 2.5 and 60 < r.width < W * 0.6 and -2.5 < q.y0 - r.y1 < q.height and mid(q, r.x0, r.x1) < 2 and q.x0 - r.x0 > 8 for r in (_shown(page, d["rect"]) for d in PG.seen(page))):
             return "center"                                 # (who signs, under the line to sign on)

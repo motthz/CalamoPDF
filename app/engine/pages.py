@@ -733,11 +733,32 @@ def together(d, page=None, flags=None):
 _ITEM = re.compile(r"\s*(\d{1,3}[.)]|\[\d{1,3}\]|[a-zA-Z][.)]|[•◦▪■●○‣▷▶▸►➢➤✓✔–])\s*")
 
 
+def _roots_in_line(d, said, flat):
+    """The sign of a root, that hangs over the line and is one of its own, goes before its number. d itself, changed."""
+    for b in list(d["blocks"]):
+        for l in [l for l in b.get("lines", []) if flat(l) and said(l).strip() == "\u221a"]:
+            s = l["spans"][0]
+            after = next(((c, m) for c in d["blocks"] for m in c.get("lines", []) if m is not l and flat(m) and said(m).strip() and abs(m["bbox"][0] - l["bbox"][2]) < 1.5
+                          and s["size"] * 0.3 < m["spans"][0]["origin"][1] - s["origin"][1] < s["size"] * 1.3), None)
+            if not after:
+                continue
+            c, m = after
+            for q in l["spans"]:                    # (it is no small number set higher)
+                q["origin"] = (q["origin"][0], m["spans"][0]["origin"][1])
+            m["pieces"] = [l["bbox"], m["bbox"]]    # (what is really on the page)
+            m["spans"] = l["spans"] + m["spans"]
+            for o in (m, c):
+                o["bbox"] = tuple(fitz.Rect(o["bbox"]) | fitz.Rect(l["bbox"]))
+            b["lines"].remove(l)
+    d["blocks"] = [b for b in d["blocks"] if b.get("lines") or "lines" not in b]
+
+
 def _marks_in_place(d, of):
     """The numbers of a list written all together after (or before) its text, in a block of their own, go back each
     to the row it is on. d itself, changed."""
     said = lambda l: "".join(of(s) for s in l["spans"])             # noqa: E731
     flat = lambda l: l["spans"] and l["dir"][0] > 0.99              # noqa: E731
+    _roots_in_line(d, said, flat)
     marks = [b for b in d["blocks"] if b.get("lines") and all(flat(l) and _ITEM.fullmatch(said(l)) for l in b["lines"])]
     if not marks:
         return

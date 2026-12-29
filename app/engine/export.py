@@ -646,7 +646,10 @@ def _write_table(word, cells, box, left, line=None):
                 _shade(cell._tc.get_or_add_tcPr(), fill)
                 c["lines"] = [[(t, r, s, (look[0], look[1], None if look[2] == fill else look[2])) for t, r, s, look in l] for l in c["lines"]]
             if ci == 0 or not any(row[:ci]):
-                tbl.rows[ri].height = Pt(max(min(d["bbox"].height for d in row if d) - 1, 4))      # at least
+                top = min(d["bbox"].y0 for d in row if d)
+                # (where all its cells are higher than it, the next ones begin before their end: the plan of a flat)
+                step = min((d["bbox"].y0 - top for o in cells[ri + 1:] for d in o if d and d["bbox"].y0 > top + 3), default=1e9)
+                tbl.rows[ri].height = Pt(max(min([step] + [d["bbox"].height for d in row if d]) - 1, 4))      # at least
             para = cell.paragraphs[0]
             seen = sorted(c.get("pictures", []), key=lambda p: (round(p[0].y0 / 8), p[0].x0))
             if seen:                                # its picture: over the words, or before them
@@ -726,7 +729,7 @@ def _write_table(word, cells, box, left, line=None):
                 apart = None
             above, below = top_of(c) - q.y0, q.y1 - foot_of(c)
             level = [o for o in row if o and o["lines"] and o is not c and abs(top_of(o) - top_of(c)) < 1 and o["bbox"].y1 - foot_of(o) > above + 4]
-            if above > 3 and abs(above - below) < 4 and not level:
+            if above > 3 and abs(above - below) < (4 if above < 20 else (above + below) * 0.1) and not level:
                 cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
             elif 1.5 < above < 12 and below > above - 1:
                 para.paragraph_format.space_before = Pt(above - 1)
